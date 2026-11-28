@@ -796,6 +796,38 @@
     body.mode-desktop.panel-collapsed:not(.panel-closing) .desktop-chat-bubble {
       display: none !important;
     }
+    .window-layer-hint {
+      margin-top: 5px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: #8c96b2;
+    }
+    body.window-layer-top #petStage,
+    body.mode-desktop.window-layer-top #petStage {
+      z-index: 99999;
+    }
+    body.window-layer-top .avatar-comic-bubble,
+    body.mode-desktop.window-layer-top .avatar-comic-bubble,
+    body.window-layer-top #avatarComicBubble {
+      z-index: 99999;
+    }
+    body.window-layer-top .desktop-chat-bubble,
+    body.mode-desktop.window-layer-top .desktop-chat-bubble {
+      z-index: 99998;
+    }
+    body.window-layer-normal #petStage,
+    body.mode-desktop.window-layer-normal #petStage {
+      z-index: 120;
+    }
+    body.window-layer-normal .avatar-comic-bubble,
+    body.mode-desktop.window-layer-normal .avatar-comic-bubble,
+    body.window-layer-normal #avatarComicBubble {
+      z-index: 145;
+    }
+    body.window-layer-normal .desktop-chat-bubble,
+    body.mode-desktop.window-layer-normal .desktop-chat-bubble {
+      z-index: 130;
+    }
     .wa-settings-section {
       margin-top: 12px;
       padding: 10px 12px;

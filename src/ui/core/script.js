@@ -33,8 +33,11 @@
     var modalEl = document.getElementById('settingsModal');
     var tokenInput = document.getElementById('tokenInput');
     var uidInput = document.getElementById('uidInput');
+    var windowLayerSelectEl = document.getElementById('windowLayerSelect');
+    var windowLayerHintEl = document.getElementById('windowLayerHint');
     var lastUserActivityAt = Date.now();
     var CARE_STORAGE_KEY = 'pet_care_game_store_v1';
+    var WINDOW_LAYER_STORAGE_KEY = 'pet_window_layer';
 
     function markUserActivity() {
       lastUserActivityAt = Date.now();
@@ -55,9 +58,112 @@
     function getConfig() {
       return {
         token: localStorage.getItem('pet_bff_token') || '',
-        uid: localStorage.getItem('pet_user_id') || 'zero_main'
+        uid: localStorage.getItem('pet_user_id') || 'zero_main',
+        windowLayer: getWindowLayerSetting()
       };
     }
+
+    function normalizeWindowLayer(layer) {
+      var val = String(layer || '').toLowerCase().trim();
+      if (val === 'normal' || val === 'default' || val === 'false' || val === '0') {
+        return 'normal';
+      }
+      return 'top';
+    }
+
+    function getWindowLayerSetting() {
+      try {
+        var saved = localStorage.getItem(WINDOW_LAYER_STORAGE_KEY);
+        if (!saved) return 'top';
+        return normalizeWindowLayer(saved);
+      } catch (e) {
+        return 'top';
+      }
+    }
+
+    function updateWindowLayerHint(layer) {
+      if (!windowLayerHintEl) return;
+      var normalized = normalizeWindowLayer(layer);
+      if (normalized === 'top') {
+        windowLayerHintEl.textContent = '目前為「永遠置頂」：桌寵容器與漫畫氣泡保持最高層級 (z-index: 99999)，並通知桌面外殼置頂 (screen-saver / floating)。';
+      } else {
+        windowLayerHintEl.textContent = '目前為「一般層級」：桌寵依一般視窗順序顯示，不強制覆蓋其他應用程式視窗。';
+      }
+    }
+
+    function applyWindowLayer(layer, shouldPersist) {
+      var normalized = normalizeWindowLayer(layer);
+      var isTop = normalized === 'top';
+      var electronLevel = isTop ? 'screen-saver' : 'normal';
+
+      if (shouldPersist !== false) {
+        try {
+          localStorage.setItem(WINDOW_LAYER_STORAGE_KEY, normalized);
+        } catch (e) {}
+      }
+
+      if (windowLayerSelectEl && windowLayerSelectEl.value !== normalized) {
+        windowLayerSelectEl.value = normalized;
+      }
+      updateWindowLayerHint(normalized);
+
+      if (document.documentElement) {
+        document.documentElement.classList.toggle('window-layer-top', isTop);
+        document.documentElement.classList.toggle('window-layer-normal', !isTop);
+        document.documentElement.setAttribute('data-window-layer', normalized);
+      }
+      if (document.body) {
+        document.body.classList.toggle('window-layer-top', isTop);
+        document.body.classList.toggle('window-layer-normal', !isTop);
+        document.body.setAttribute('data-window-layer', normalized);
+      }
+
+      if (petStageEl) {
+        petStageEl.style.zIndex = isTop ? '99999' : '120';
+      }
+      if (avatarComicBubbleEl) {
+        avatarComicBubbleEl.style.zIndex = isTop ? '99999' : '145';
+      }
+      var desktopBubbleEl = document.getElementById('desktopChatBubble');
+      if (desktopBubbleEl) {
+        desktopBubbleEl.style.zIndex = isTop ? '99998' : '130';
+      }
+
+      // 通知外部桌面端外殼 (Electron / Antigravity / Preload IPC Bridge)
+      try {
+        if (typeof window !== 'undefined') {
+          if (window.electronAPI) {
+            if (typeof window.electronAPI.setWindowLayer === 'function') {
+              window.electronAPI.setWindowLayer(normalized, electronLevel);
+            }
+            if (typeof window.electronAPI.setAlwaysOnTop === 'function') {
+              window.electronAPI.setAlwaysOnTop(isTop, electronLevel);
+            }
+          }
+          if (window.electronPet) {
+            if (typeof window.electronPet.setWindowLayer === 'function') {
+              window.electronPet.setWindowLayer(normalized, electronLevel);
+            }
+            if (typeof window.electronPet.setAlwaysOnTop === 'function') {
+              window.electronPet.setAlwaysOnTop(isTop, electronLevel);
+            }
+          }
+          if (typeof window.postMessage === 'function') {
+            window.postMessage({
+              type: 'SET_WINDOW_LAYER',
+              layer: normalized,
+              alwaysOnTop: isTop,
+              level: electronLevel
+            }, '*');
+          }
+        }
+      } catch (e) {}
+
+      return normalized;
+    }
+
+    window.applyWindowLayer = applyWindowLayer;
+    window.getWindowLayerSetting = getWindowLayerSetting;
 
     function loadLocalLog() {
       try {
@@ -209,6 +315,7 @@
     }
 
     initDesktopBubbleLayout();
+    applyWindowLayer(getWindowLayerSetting(), false);
 
     function setPetMood(mood) {
       var m = normalizeMood(mood);
@@ -856,10 +963,20 @@
       var cfg = getConfig();
       tokenInput.value = cfg.token;
       uidInput.value = cfg.uid;
+      if (windowLayerSelectEl) {
+        windowLayerSelectEl.value = cfg.windowLayer || 'top';
+      }
+      updateWindowLayerHint(cfg.windowLayer || 'top');
       if (hasElectronWhatsApp() && typeof window.electronPet.waGetStatus === 'function') {
         Promise.resolve(window.electronPet.waGetStatus()).then(renderWaStatus).catch(function () {});
       }
       modalEl.classList.add('open');
+    }
+
+    if (windowLayerSelectEl) {
+      windowLayerSelectEl.addEventListener('change', function () {
+        applyWindowLayer(windowLayerSelectEl.value, true);
+      });
     }
 
     document.getElementById('settingsBtn').onclick = openSettings;
@@ -874,6 +991,9 @@
     document.getElementById('saveSettingsBtn').onclick = function () {
       localStorage.setItem('pet_bff_token', tokenInput.value.trim());
       localStorage.setItem('pet_user_id', uidInput.value.trim() || 'zero_main');
+      if (windowLayerSelectEl) {
+        applyWindowLayer(windowLayerSelectEl.value, true);
+      }
       lastSyncedActiveAt = '';
       modalEl.classList.remove('open');
       if (typeof window.refreshUpgradeStatusOnce === 'function') {
