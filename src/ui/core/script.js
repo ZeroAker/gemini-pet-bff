@@ -346,6 +346,9 @@
       ) {
         window.electronPet.setExpanded(true);
       }
+      if (window.electronPet && typeof window.electronPet.ensureOnTop === 'function') {
+        window.electronPet.ensureOnTop();
+      }
 
       avatarComicBubbleContentEl.innerHTML = '';
       avatarComicBubbleContentEl.scrollTop = 0;
@@ -441,6 +444,9 @@
         document.body.classList.remove('panel-collapsed');
         if (window.electronPet && typeof window.electronPet.setExpanded === 'function') {
           window.electronPet.setExpanded(true);
+        }
+        if (window.electronPet && typeof window.electronPet.ensureOnTop === 'function') {
+          window.electronPet.ensureOnTop();
         }
         if (chatEl) {
           setTimeout(function () {

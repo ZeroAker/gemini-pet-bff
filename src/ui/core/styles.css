@@ -527,7 +527,7 @@
       user-select: none;
       -webkit-user-select: none;
       cursor: pointer;
-      z-index: 120;
+      z-index: 140;
     }
     .pet-stage-avatar-wrap {
       position: relative;
