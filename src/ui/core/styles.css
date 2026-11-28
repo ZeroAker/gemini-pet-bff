@@ -796,6 +796,62 @@
     body.mode-desktop.panel-collapsed:not(.panel-closing) .desktop-chat-bubble {
       display: none !important;
     }
+    .wa-settings-section {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(124, 111, 247, 0.28);
+    }
+    .wa-settings-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #e6e8f2;
+    }
+    .wa-status-badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      color: #b7bdd6;
+    }
+    .wa-status-badge.connected {
+      background: rgba(46, 204, 113, 0.2);
+      color: #6ee7a0;
+    }
+    .wa-status-badge.qr {
+      background: rgba(241, 196, 15, 0.2);
+      color: #f9d86c;
+    }
+    .wa-status-detail {
+      margin-top: 6px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: #aeb5cc;
+    }
+    .wa-qr-wrap {
+      margin-top: 10px;
+      display: flex;
+      justify-content: center;
+      padding: 8px;
+      background: #ffffff;
+      border-radius: 8px;
+    }
+    .wa-qr-img {
+      width: 168px;
+      height: 168px;
+      display: block;
+    }
+    .wa-actions {
+      margin-top: 10px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
     .avatar-comic-bubble {
       display: none;
       position: absolute;

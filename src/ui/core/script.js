@@ -850,6 +850,9 @@
       var cfg = getConfig();
       tokenInput.value = cfg.token;
       uidInput.value = cfg.uid;
+      if (hasElectronWhatsApp() && typeof window.electronPet.waGetStatus === 'function') {
+        Promise.resolve(window.electronPet.waGetStatus()).then(renderWaStatus).catch(function () {});
+      }
       modalEl.classList.add('open');
     }
 
@@ -1512,6 +1515,105 @@
     }
 
     var isPollingWaAlerts = false;
+    var waSettingsSectionEl = document.getElementById('waSettingsSection');
+    var waStatusBadgeEl = document.getElementById('waStatusBadge');
+    var waStatusDetailEl = document.getElementById('waStatusDetail');
+    var waQrWrapEl = document.getElementById('waQrWrap');
+    var waQrImgEl = document.getElementById('waQrImg');
+    var waConnectBtnEl = document.getElementById('waConnectBtn');
+    var waDisconnectBtnEl = document.getElementById('waDisconnectBtn');
+
+    function hasElectronWhatsApp() {
+      return Boolean(
+        typeof window !== 'undefined' &&
+        window.electronPet &&
+        typeof window.electronPet.waConnect === 'function'
+      );
+    }
+
+    function renderWaStatus(payload) {
+      if (!waSettingsSectionEl || !payload) return;
+      var status = payload.status || 'disconnected';
+      if (waStatusBadgeEl) {
+        waStatusBadgeEl.className = 'wa-status-badge';
+        if (status === 'connected') {
+          waStatusBadgeEl.classList.add('connected');
+          waStatusBadgeEl.textContent = '已連線';
+        } else if (status === 'qr') {
+          waStatusBadgeEl.classList.add('qr');
+          waStatusBadgeEl.textContent = '等待掃碼';
+        } else if (status === 'connecting') {
+          waStatusBadgeEl.textContent = '連線中...';
+        } else {
+          waStatusBadgeEl.textContent = '未連結';
+        }
+      }
+      if (waStatusDetailEl) {
+        if (status === 'connected') {
+          waStatusDetailEl.textContent = '已連結 WhatsApp' + (payload.accountName ? '（' + payload.accountName + '）' : '') + '，有新私訊或群組 Tag / 回覆時會自動於桌寵氣泡提示。';
+        } else if (status === 'qr') {
+          waStatusDetailEl.textContent = '請用手機 WhatsApp「設定 > 已連結裝置」掃描下方 QR Code：';
+        } else if (status === 'connecting') {
+          waStatusDetailEl.textContent = '正在建立 WhatsApp 連線，請稍候...';
+        } else {
+          waStatusDetailEl.textContent = payload.error
+            ? ('連線失敗：' + payload.error)
+            : '點擊下方按鈕產生 QR Code，用手機 WhatsApp 掃描即可接收私訊與群組 Tag / 回覆提示。';
+        }
+      }
+      if (waQrWrapEl && waQrImgEl) {
+        if (status === 'qr' && payload.qrDataUrl) {
+          waQrImgEl.src = payload.qrDataUrl;
+          waQrWrapEl.style.display = 'flex';
+        } else {
+          waQrImgEl.removeAttribute('src');
+          waQrWrapEl.style.display = 'none';
+        }
+      }
+      if (waConnectBtnEl) {
+        waConnectBtnEl.style.display = status === 'connected' ? 'none' : 'inline-flex';
+        waConnectBtnEl.disabled = status === 'connecting';
+        waConnectBtnEl.textContent = status === 'qr' ? '重新整理 QR' : '連結 WhatsApp';
+      }
+      if (waDisconnectBtnEl) {
+        waDisconnectBtnEl.style.display = (status === 'connected' || status === 'qr' || status === 'connecting') ? 'inline-flex' : 'none';
+      }
+    }
+
+    function initElectronWhatsAppUi() {
+      if (!hasElectronWhatsApp() || !waSettingsSectionEl) return;
+      waSettingsSectionEl.style.display = 'block';
+
+      if (waConnectBtnEl) {
+        waConnectBtnEl.onclick = function () {
+          renderWaStatus({ status: 'connecting' });
+          window.electronPet.waConnect();
+        };
+      }
+      if (waDisconnectBtnEl) {
+        waDisconnectBtnEl.onclick = function () {
+          window.electronPet.waDisconnect();
+        };
+      }
+      if (typeof window.electronPet.onWaStatus === 'function') {
+        window.electronPet.onWaStatus(renderWaStatus);
+      }
+      if (typeof window.electronPet.onWaAlert === 'function') {
+        window.electronPet.onWaAlert(function (alertItem) {
+          if (!alertItem || !desktopModeActive) return;
+          var msgText = formatWhatsAppAlertsText([alertItem]);
+          if (!msgText) return;
+          setPetMood('caring');
+          triggerAvatarBounce();
+          if (isDesktopChatBubbleClosed()) {
+            showAvatarComicBubble(msgText, null);
+          }
+        });
+      }
+      if (typeof window.electronPet.waGetStatus === 'function') {
+        Promise.resolve(window.electronPet.waGetStatus()).then(renderWaStatus).catch(function () {});
+      }
+    }
 
     function formatWhatsAppAlertsText(alerts) {
       if (!Array.isArray(alerts) || alerts.length === 0) return '';
@@ -1538,7 +1640,7 @@
     }
 
     async function pollWhatsAppAlerts() {
-      if (!desktopModeActive || isPollingWaAlerts) return;
+      if (!desktopModeActive || isPollingWaAlerts || hasElectronWhatsApp()) return;
       if (!isDesktopChatBubbleClosed()) return;
       var cfg = getConfig();
       if (!cfg.token) return;
@@ -1575,11 +1677,12 @@
     loadStickerPack();
     applyTimeBasedTheme();
     updateHeaderStatsDisplay();
+    initElectronWhatsAppUi();
     if (!getConfig().token) {
       openSettings();
     } else {
       syncPetState(false);
-      if (desktopModeActive) {
+      if (desktopModeActive && !hasElectronWhatsApp()) {
         setTimeout(pollWhatsAppAlerts, 1500);
       }
     }
@@ -1589,6 +1692,6 @@
         syncPetState(false);
       }
     }, 60000);
-    if (desktopModeActive) {
+    if (desktopModeActive && !hasElectronWhatsApp()) {
       setInterval(pollWhatsAppAlerts, 15000);
     }

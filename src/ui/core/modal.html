@@ -9,6 +9,20 @@
         <label>User ID（跨裝置記憶識別碼）</label>
         <input id="uidInput" type="text" placeholder="例如 zero_main" />
       </div>
+      <div id="waSettingsSection" class="wa-settings-section" style="display:none;">
+        <div class="wa-settings-header">
+          <span>💬 WhatsApp 來訊提示（桌面版）</span>
+          <span id="waStatusBadge" class="wa-status-badge">未連結</span>
+        </div>
+        <div id="waStatusDetail" class="wa-status-detail">點擊下方按鈕產生 QR Code，用手機 WhatsApp 掃描即可接收私訊與群組 Tag / 回覆提示。</div>
+        <div id="waQrWrap" class="wa-qr-wrap" style="display:none;">
+          <img id="waQrImg" class="wa-qr-img" alt="WhatsApp QR Code" />
+        </div>
+        <div class="wa-actions">
+          <button type="button" class="btn-icon" id="waConnectBtn">連結 WhatsApp</button>
+          <button type="button" class="btn-icon" id="waDisconnectBtn" style="display:none;">中斷／登出</button>
+        </div>
+      </div>
       <div class="modal-actions">
         <button class="btn-icon" id="clearUiBtn">清空畫面</button>
         <button class="btn-icon" id="closeModalBtn">取消</button>
