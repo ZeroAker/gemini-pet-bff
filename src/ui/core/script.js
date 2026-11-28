@@ -305,15 +305,25 @@
       }
     }
 
+    function scheduleComicBubbleAutoHide(delayMs) {
+      if (comicBubbleFadeTimer) {
+        clearTimeout(comicBubbleFadeTimer);
+      }
+      comicBubbleFadeTimer = setTimeout(function () {
+        comicBubbleFadeTimer = null;
+        hideAvatarComicBubble(false);
+      }, typeof delayMs === 'number' ? delayMs : 12000);
+    }
+
     function showAvatarComicBubble(text, stickerObj) {
       if (!desktopModeActive || !avatarComicBubbleEl || !avatarComicBubbleContentEl) return;
       if (!isDesktopChatBubbleClosed()) return;
 
-      var cleanText = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
+      var cleanText = typeof text === 'string' ? text.trim() : '';
       if (cleanText) {
         var comicChars = Array.from(cleanText);
-        if (comicChars.length > 50) {
-          cleanText = comicChars.slice(0, 50).join('') + '...';
+        if (comicChars.length > 500) {
+          cleanText = comicChars.slice(0, 500).join('') + '...';
         }
       }
       var hasSticker = Boolean(stickerObj && stickerObj.url);
@@ -338,6 +348,7 @@
       }
 
       avatarComicBubbleContentEl.innerHTML = '';
+      avatarComicBubbleContentEl.scrollTop = 0;
 
       if (hasSticker) {
         var stImg = document.createElement('img');
@@ -359,10 +370,7 @@
       void avatarComicBubbleEl.offsetWidth;
       avatarComicBubbleEl.classList.add('show');
 
-      comicBubbleFadeTimer = setTimeout(function () {
-        comicBubbleFadeTimer = null;
-        hideAvatarComicBubble(false);
-      }, 10000);
+      scheduleComicBubbleAutoHide(12000);
     }
 
     window.showAvatarComicBubble = showAvatarComicBubble;
@@ -372,6 +380,23 @@
       avatarComicBubbleEl.addEventListener('mousedown', function (e) {
         e.stopPropagation();
       });
+      avatarComicBubbleEl.addEventListener('wheel', function (e) {
+        e.stopPropagation();
+        scheduleComicBubbleAutoHide(12000);
+      }, { passive: true });
+      avatarComicBubbleEl.addEventListener('touchstart', function (e) {
+        e.stopPropagation();
+        scheduleComicBubbleAutoHide(12000);
+      }, { passive: true });
+      avatarComicBubbleEl.addEventListener('touchmove', function (e) {
+        e.stopPropagation();
+        scheduleComicBubbleAutoHide(12000);
+      }, { passive: true });
+      if (avatarComicBubbleContentEl) {
+        avatarComicBubbleContentEl.addEventListener('scroll', function () {
+          scheduleComicBubbleAutoHide(12000);
+        }, { passive: true });
+      }
       avatarComicBubbleEl.addEventListener('click', function (e) {
         e.stopPropagation();
         hideAvatarComicBubble(true);
