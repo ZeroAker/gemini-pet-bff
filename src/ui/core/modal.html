@@ -9,6 +9,14 @@
         <label>User ID（跨裝置記憶識別碼）</label>
         <input id="uidInput" type="text" placeholder="例如 zero_main" />
       </div>
+      <div>
+        <label for="windowLayerSelect">📌 桌寵視窗層級（Window Layer / 置頂設定）</label>
+        <select id="windowLayerSelect">
+          <option value="top">📌 永遠置頂 (Always on Top / Top Layer)</option>
+          <option value="normal">🪟 一般層級 (Normal)</option>
+        </select>
+        <div class="window-layer-hint" id="windowLayerHint">預設保持於最上層（Top Layer: z-index 99999），桌面端外殼將同步套用視窗置頂狀態。</div>
+      </div>
       <div id="waSettingsSection" class="wa-settings-section" style="display:none;">
         <div class="wa-settings-header">
           <span>💬 WhatsApp 來訊提示（桌面版）</span>
