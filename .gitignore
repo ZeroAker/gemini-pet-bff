@@ -8,6 +8,7 @@ node_modules/
 .wrangler/
 dist/
 coverage/
+.wa-auth/
 
 *.log
 .DS_Store

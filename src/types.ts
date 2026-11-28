@@ -196,3 +196,13 @@ export interface PluginTool {
   execute: (args: Record<string, unknown>, ctx: PluginContext) => Promise<Record<string, unknown>>;
 }
 
+export type WhatsAppAlertType = 'dm' | 'group_mention' | 'group_reply';
+
+export interface WhatsAppAlert {
+  id: string;
+  type: WhatsAppAlertType;
+  sender: string;
+  group_name?: string;
+  ts: number;
+}
+

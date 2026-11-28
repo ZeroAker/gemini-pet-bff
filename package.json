@@ -3,7 +3,8 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "wa-bridge": "node scripts/whatsapp-bridge.mjs"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",

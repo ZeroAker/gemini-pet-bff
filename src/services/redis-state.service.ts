@@ -9,6 +9,7 @@ import type {
   PetState,
   TodoItem,
   UpgradeStatus,
+  WhatsAppAlert,
 } from '../types';
 
 const SKILL_NAME_PATTERN = /^[a-z0-9-]{2,40}$/;
@@ -472,5 +473,38 @@ export class StateService {
 
   async saveProactiveStore(userId: string, store: unknown): Promise<void> {
     await this.command(['SET', `proactive:${userId}`, JSON.stringify(store)]);
+  }
+
+  async getWhatsAppAlerts(userId: string): Promise<WhatsAppAlert[]> {
+    const raw = await this.command<string | null>(['GET', `wa_alerts:${userId}`]);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as WhatsAppAlert[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async pushWhatsAppAlert(userId: string, alert: WhatsAppAlert): Promise<void> {
+    const current = await this.getWhatsAppAlerts(userId);
+    if (current.some((item) => item.id === alert.id)) return;
+    const next = [...current, alert].slice(-20);
+    await this.command(['SET', `wa_alerts:${userId}`, JSON.stringify(next), 'EX', 86400]);
+  }
+
+  async ackWhatsAppAlerts(userId: string, ids?: string[]): Promise<void> {
+    if (!ids || ids.length === 0) {
+      await this.command(['DEL', `wa_alerts:${userId}`]);
+      return;
+    }
+    const idSet = new Set(ids);
+    const current = await this.getWhatsAppAlerts(userId);
+    const remaining = current.filter((item) => !idSet.has(item.id));
+    if (remaining.length === 0) {
+      await this.command(['DEL', `wa_alerts:${userId}`]);
+    } else {
+      await this.command(['SET', `wa_alerts:${userId}`, JSON.stringify(remaining), 'EX', 86400]);
+    }
   }
 }

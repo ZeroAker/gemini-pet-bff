@@ -1486,6 +1486,67 @@
       isInitialHistoryHydrating = false;
     }
 
+    var isPollingWaAlerts = false;
+
+    function formatWhatsAppAlertsText(alerts) {
+      if (!Array.isArray(alerts) || alerts.length === 0) return '';
+      if (alerts.length === 1) {
+        var a = alerts[0];
+        var sender = a.sender || '有人';
+        var groupPart = a.group_name ? '喺「' + a.group_name + '」' : '喺群組';
+        if (a.type === 'group_mention') {
+          return '💬 WhatsApp：**' + sender + '** ' + groupPart + 'tag 咗你！';
+        }
+        if (a.type === 'group_reply') {
+          return '💬 WhatsApp：**' + sender + '** ' + groupPart + '回覆咗你！';
+        }
+        return '💬 WhatsApp：**' + sender + '** 搵你！';
+      }
+      var seenSenders = [];
+      for (var i = 0; i < alerts.length; i++) {
+        var s = alerts[i] && alerts[i].sender ? alerts[i].sender : '有人';
+        if (seenSenders.indexOf(s) < 0) seenSenders.push(s);
+        if (seenSenders.length >= 2) break;
+      }
+      var whoText = seenSenders.map(function (name) { return '**' + name + '**'; }).join('、');
+      return '💬 WhatsApp：' + whoText + ' 等搵你（共 ' + alerts.length + ' 則）！';
+    }
+
+    async function pollWhatsAppAlerts() {
+      if (!desktopModeActive || isPollingWaAlerts) return;
+      if (!isDesktopChatBubbleClosed()) return;
+      var cfg = getConfig();
+      if (!cfg.token) return;
+
+      isPollingWaAlerts = true;
+      try {
+        var res = await fetch('/v1/pet/whatsapp/alerts?uid=' + encodeURIComponent(cfg.uid), {
+          headers: { 'Authorization': 'Bearer ' + cfg.token }
+        });
+        var data = await res.json();
+        if (!data || !data.ok || !Array.isArray(data.alerts) || data.alerts.length === 0) return;
+
+        var msgText = formatWhatsAppAlertsText(data.alerts);
+        if (!msgText) return;
+
+        setPetMood('caring');
+        triggerAvatarBounce();
+        showAvatarComicBubble(msgText, null);
+
+        var ackIds = data.alerts.map(function (item) { return item.id; }).filter(Boolean);
+        await fetch('/v1/pet/whatsapp/alerts/ack', {
+          method: 'POST',
+          headers: {
+            'Authorization': 'Bearer ' + cfg.token,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ uid: cfg.uid, ids: ackIds })
+        });
+      } catch (e) {} finally {
+        isPollingWaAlerts = false;
+      }
+    }
+
     loadStickerPack();
     applyTimeBasedTheme();
     updateHeaderStatsDisplay();
@@ -1493,6 +1554,9 @@
       openSettings();
     } else {
       syncPetState(false);
+      if (desktopModeActive) {
+        setTimeout(pollWhatsAppAlerts, 1500);
+      }
     }
     setInterval(function () {
       applyTimeBasedTheme();
@@ -1500,3 +1564,6 @@
         syncPetState(false);
       }
     }, 60000);
+    if (desktopModeActive) {
+      setInterval(pollWhatsAppAlerts, 15000);
+    }
