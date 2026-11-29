@@ -352,10 +352,74 @@
     var comicBubbleFadeTimer = null;
     var comicBubbleRemoveTimer = null;
     var isInitialHistoryHydrating = false;
+    var lastShownComicBubbleSignature = '';
+    var lastShownComicBubbleAt = 0;
+    var recentComicBubbleDedupMap = {};
     var supportsClickThrough = Boolean(
       window.electronPet && typeof window.electronPet.setIgnoreMouseEvents === 'function'
     );
     var lastElectronMouseIgnored = null;
+
+    function isProactiveTriggerPromptMessage(role, text) {
+      if (role !== 'user') return false;
+      var trimmed = typeof text === 'string' ? text.trim() : '';
+      if (!trimmed) return false;
+      if (trimmed.indexOf('【主動關懷觸發】') === 0 || trimmed.indexOf('[主動關懷觸發]') === 0) {
+        return true;
+      }
+      if (trimmed.indexOf('【主動關懷觸發】') >= 0 && trimmed.indexOf('即時隨機生成') >= 0) {
+        return true;
+      }
+      return false;
+    }
+
+    function filterChatHistoryItems(list) {
+      if (!Array.isArray(list)) return [];
+      return list.filter(function (item) {
+        if (!item || typeof item !== 'object') return false;
+        return !isProactiveTriggerPromptMessage(item.role, item.text);
+      });
+    }
+
+    function buildComicBubbleSignature(text, stickerObj) {
+      var cleanText = typeof text === 'string' ? text.trim() : '';
+      var stickerKey = (stickerObj && (stickerObj.id || stickerObj.url)) ? String(stickerObj.id || stickerObj.url) : '';
+      return cleanText + '||' + stickerKey;
+    }
+
+    function markComicBubbleShown(text, stickerObj, customId) {
+      var now = Date.now();
+      var sig = buildComicBubbleSignature(text, stickerObj);
+      if (sig && sig !== '||') {
+        lastShownComicBubbleSignature = sig;
+        lastShownComicBubbleAt = now;
+        recentComicBubbleDedupMap['sig:' + sig] = now;
+      }
+      if (customId) {
+        recentComicBubbleDedupMap['id:' + String(customId)] = now;
+      }
+    }
+
+    function isDuplicateComicBubble(text, stickerObj, customId) {
+      var now = Date.now();
+      if (customId) {
+        var idKey = 'id:' + String(customId);
+        if (recentComicBubbleDedupMap[idKey] && (now - recentComicBubbleDedupMap[idKey] < 180000)) {
+          return true;
+        }
+      }
+      var sig = buildComicBubbleSignature(text, stickerObj);
+      if (sig && sig !== '||') {
+        if (lastShownComicBubbleSignature === sig && (now - lastShownComicBubbleAt < 90000)) {
+          return true;
+        }
+        var sigKey = 'sig:' + sig;
+        if (recentComicBubbleDedupMap[sigKey] && (now - recentComicBubbleDedupMap[sigKey] < 90000)) {
+          return true;
+        }
+      }
+      return false;
+    }
 
     function isDesktopChatBubbleClosed() {
       if (!desktopModeActive) return false;
@@ -422,7 +486,7 @@
       }, typeof delayMs === 'number' ? delayMs : 12000);
     }
 
-    function showAvatarComicBubble(text, stickerObj) {
+    function showAvatarComicBubble(text, stickerObj, dedupId) {
       if (!desktopModeActive || !avatarComicBubbleEl || !avatarComicBubbleContentEl) return;
       if (!isDesktopChatBubbleClosed()) return;
 
@@ -435,6 +499,11 @@
       }
       var hasSticker = Boolean(stickerObj && stickerObj.url);
       if (!cleanText && !hasSticker) return;
+
+      if (isDuplicateComicBubble(cleanText, stickerObj, dedupId)) {
+        return;
+      }
+      markComicBubbleShown(cleanText, stickerObj, dedupId);
 
       if (comicBubbleFadeTimer) {
         clearTimeout(comicBubbleFadeTimer);
@@ -908,6 +977,9 @@
     }
 
     function renderMessage(role, text, metaText, timestamp, stickerObj) {
+      if (isProactiveTriggerPromptMessage(role, text)) {
+        return null;
+      }
       var wrap = document.createElement('div');
       wrap.className = 'msg ' + role;
       var hasText = typeof text === 'string' && text.length > 0;
@@ -953,6 +1025,12 @@
       }
       chatEl.appendChild(wrap);
       chatEl.scrollTop = chatEl.scrollHeight;
+      if (role === 'bot') {
+        var renderedBotKey = (text || '') + '|' + (timestamp || '');
+        if (renderedBotKey && renderedBotKey !== '|') {
+          lastKnownSyncedBotKey = renderedBotKey;
+        }
+      }
       if (role === 'bot' && !isInitialHistoryHydrating && isDesktopChatBubbleClosed()) {
         showAvatarComicBubble(text, stickerObj);
       }
@@ -1128,31 +1206,39 @@
         });
         var data = await res.json();
         if (data && data.ok && Array.isArray(data.history)) {
-          saveLocalLog(data.history);
+          var filteredHistory = filterChatHistoryItems(data.history);
+          saveLocalLog(filteredHistory);
           var nextLastBot = null;
-          for (var n = data.history.length - 1; n >= 0; n--) {
-            if (data.history[n] && data.history[n].role === 'bot') {
-              nextLastBot = data.history[n];
+          for (var n = filteredHistory.length - 1; n >= 0; n--) {
+            if (filteredHistory[n] && filteredHistory[n].role === 'bot') {
+              nextLastBot = filteredHistory[n];
               break;
             }
           }
           var nextKey = nextLastBot ? ((nextLastBot.text || '') + '|' + (nextLastBot.time || '')) : '';
+          var isSameBotContent = Boolean(
+            prevLastBot &&
+            nextLastBot &&
+            (prevLastBot.text || '').trim() === (nextLastBot.text || '').trim() &&
+            ((prevLastBot.sticker && prevLastBot.sticker.id) || '') === ((nextLastBot.sticker && nextLastBot.sticker.id) || '') &&
+            Math.abs((Number(nextLastBot.time) || 0) - (Number(prevLastBot.time) || 0)) < 120000
+          );
           if (nextKey) {
             lastKnownSyncedBotKey = nextKey;
           }
 
           if (!sendBtn.disabled) {
             chatEl.innerHTML = '';
-            if (data.history.length === 0) {
+            if (filteredHistory.length === 0) {
               renderMessage('bot', '嗨主人！點右上角「設定」填入你的連線 Token 後，就可以正式開始聊天或點「🎮 餵食與遊戲」陪我玩囉！', '', Date.now());
             } else {
               isInitialHistoryHydrating = true;
-              data.history.forEach(function (item) {
+              filteredHistory.forEach(function (item) {
                 renderMessage(item.role, item.text, item.meta, item.time, item.sticker || null);
               });
               isInitialHistoryHydrating = false;
-              if (prevKey && nextKey && nextKey !== prevKey && isDesktopChatBubbleClosed()) {
-                showAvatarComicBubble(nextLastBot.text, nextLastBot.sticker || null);
+              if (prevKey && nextKey && nextKey !== prevKey && !isSameBotContent && isDesktopChatBubbleClosed()) {
+                showAvatarComicBubble(nextLastBot.text, nextLastBot.sticker || null, nextKey);
               }
             }
           }
@@ -1303,10 +1389,12 @@
       var userStickerLog = chosenSticker
         ? { id: chosenSticker.id, url: chosenSticker.url, label: chosenSticker.label }
         : null;
-      var log = loadLocalLog();
-      log.push({ role: 'user', text: text, meta: '', time: userTime, sticker: userStickerLog });
-      saveLocalLog(log);
-      renderMessage('user', text, '', userTime, userStickerLog);
+      if (!isProactiveTriggerPromptMessage('user', text)) {
+        var log = loadLocalLog();
+        log.push({ role: 'user', text: text, meta: '', time: userTime, sticker: userStickerLog });
+        saveLocalLog(log);
+        renderMessage('user', text, '', userTime, userStickerLog);
+      }
 
       var loadingEl = renderMessage('bot', '思考中...', '', null);
       setPetMood('thinking');
@@ -1629,7 +1717,7 @@
       }
     });
 
-    var initialLog = loadLocalLog();
+    var initialLog = filterChatHistoryItems(loadLocalLog());
     if (initialLog.length === 0) {
       renderMessage('bot', '嗨主人！點右上角「設定」填入你的連線 Token 後，就可以正式開始聊天或點「🎮 餵食與遊戲」陪我玩囉！', '', Date.now());
     } else {
