@@ -127,6 +127,30 @@ export const STICKER_PACK: StickerItem[] = [
     owner: 'both',
     enabled: true,
   },
+  {
+    id: 'thinking',
+    file: '/stickers/thinking.webp',
+    rev: 1,
+    label: '認真思考',
+    category: '情緒',
+    meaning: '思考中、考慮緊、諗緊辦法、分析問題',
+    bot_hint: '幫主人分析問題、構思方案、或者認真回憶緊事情時使用',
+    moods: ['thinking'],
+    owner: 'both',
+    enabled: true,
+  },
+  {
+    id: 'caring',
+    file: '/stickers/caring.webp',
+    rev: 1,
+    label: '溫柔治癒',
+    category: '互動',
+    meaning: '安慰、拍拍、辛苦晒、溫暖陪伴、加油打氣',
+    bot_hint: '主人覺得攰、心情低落、收工辛苦或者需要鼓勵同治癒時使用',
+    moods: ['caring'],
+    owner: 'both',
+    enabled: true,
+  },
 ];
 
 const STICKER_MAP = new Map<string, StickerItem>(
