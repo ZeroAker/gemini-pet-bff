@@ -27,6 +27,40 @@
     var isCheckingDueRules = false;
     var isCheckingUpgradeTrack = false;
     var upgradeWatchTimer = null;
+    var recentTriggeredProactiveKeys = {};
+
+    function buildProactiveDedupKey(rule) {
+      if (!rule || typeof rule !== 'object') return '';
+      var ruleId = rule.id || rule.title || 'rule';
+      var trigTag = rule.lastTriggeredAt || '';
+      return ruleId + '@' + trigTag;
+    }
+
+    function hasRecentlyTriggeredProactiveRule(rule) {
+      if (!rule || typeof rule !== 'object') return false;
+      var now = Date.now();
+      var ruleId = rule.id || rule.title || 'rule';
+      var idTs = recentTriggeredProactiveKeys['id:' + ruleId];
+      if (idTs && (now - idTs < 45000)) {
+        return true;
+      }
+      var exactKey = buildProactiveDedupKey(rule);
+      if (exactKey && rule.lastTriggeredAt && recentTriggeredProactiveKeys['key:' + exactKey]) {
+        return true;
+      }
+      return false;
+    }
+
+    function markProactiveRuleTriggered(rule) {
+      if (!rule || typeof rule !== 'object') return;
+      var now = Date.now();
+      var ruleId = rule.id || rule.title || 'rule';
+      recentTriggeredProactiveKeys['id:' + ruleId] = now;
+      var exactKey = buildProactiveDedupKey(rule);
+      if (exactKey && rule.lastTriggeredAt) {
+        recentTriggeredProactiveKeys['key:' + exactKey] = now;
+      }
+    }
 
     function createDefaultProactiveStore() {
       var nowIso = new Date().toISOString();
@@ -653,8 +687,13 @@
         var prompt = '【主動關懷觸發】請根據主題「' + (rule.title || '日常關懷') + '」與參考提示「' + fallbackMsg + '」，以桌寵溫暖可愛的語氣，即時隨機生成一句自然且不重複的繁體中文關懷句子（約 20～60 字，請直接輸出那句給主人的關懷話語，不要加引號或其他解釋）。';
         var data = await sendInteractionRequest(prompt, '主動關懷 AI 隨機生成');
         if (data && !data.error && typeof data.reply === 'string' && data.reply.trim().length > 0) {
-          if (data.pet_state && typeof window.syncPetStatsFromBackend === 'function') {
-            window.syncPetStatsFromBackend(data.pet_state.affection, data.pet_state.energy);
+          if (data.pet_state) {
+            if (data.pet_state.last_active_at) {
+              lastSyncedActiveAt = data.pet_state.last_active_at;
+            }
+            if (typeof window.syncPetStatsFromBackend === 'function') {
+              window.syncPetStatsFromBackend(data.pet_state.affection, data.pet_state.energy);
+            }
           }
           return { text: data.reply.trim(), aiUsed: true };
         }
@@ -690,7 +729,11 @@
       }));
     }
 
-    async function triggerProactiveRule(rule) {
+    async function triggerProactiveRule(rule, forceTrigger) {
+      if (!forceTrigger && hasRecentlyTriggeredProactiveRule(rule)) {
+        return;
+      }
+      markProactiveRuleTriggered(rule);
       if (!rule.aiGenerated) {
         showProactiveNotification(rule, rule.message, false);
         return;
@@ -829,7 +872,7 @@
         } else if (claimRes.rule) {
           triggeredRule = claimRes.rule;
         }
-        triggerProactiveRule(triggeredRule);
+        await triggerProactiveRule(triggeredRule, Boolean(forceTriggerFirst));
         return true;
       } finally {
         isCheckingDueRules = false;
