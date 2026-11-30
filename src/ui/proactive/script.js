@@ -345,7 +345,7 @@
       proactiveBubbleTitleEl.textContent = titleText;
       proactiveBubbleTextEl.textContent = fullMsg;
       proactiveBubbleEl.classList.add('show');
-      petEmojiEl.textContent = isSuccess ? EMOJI_MAP.happy : EMOJI_MAP.caring;
+      setPetMood(isSuccess ? 'happy' : 'caring');
       triggerAvatarBounce();
       trySendSystemNotification(titleText, fullMsg);
 
@@ -711,7 +711,7 @@
       proactiveBubbleTitleEl.textContent = titleText;
       proactiveBubbleTextEl.textContent = finalMsg;
       proactiveBubbleEl.classList.add('show');
-      petEmojiEl.textContent = EMOJI_MAP.caring;
+      setPetMood('caring');
       triggerAvatarBounce();
       trySendSystemNotification(titleText, finalMsg);
 

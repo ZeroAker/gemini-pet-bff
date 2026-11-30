@@ -1,10 +1,26 @@
 // ==================== [CONFIG] ====================
+    var MOOD_STICKER_MAP = {
+      idle: '/stickers/happy.webp?v=1',
+      happy: '/stickers/happy.webp?v=1',
+      thinking: '/stickers/thinking.webp?v=1',
+      sleepy: '/stickers/sleep.webp?v=1',
+      caring: '/stickers/caring.webp?v=1'
+    };
+
     var EMOJI_MAP = {
-      idle: '🐱',
-      happy: '😸',
-      thinking: '🤔',
-      sleepy: '😪',
-      caring: '🥰'
+      idle: '/stickers/happy.webp?v=1',
+      happy: '/stickers/happy.webp?v=1',
+      thinking: '/stickers/thinking.webp?v=1',
+      sleepy: '/stickers/sleep.webp?v=1',
+      caring: '/stickers/caring.webp?v=1'
+    };
+
+    var EMOJI_CHAR_TO_MOOD = {
+      '🐱': 'idle',
+      '😸': 'happy',
+      '🤔': 'thinking',
+      '😪': 'sleepy',
+      '🥰': 'caring'
     };
 
     var chatEl = document.getElementById('chat');
@@ -184,15 +200,26 @@
     }
 
     function getMoodLabel(energy, affection) {
-      if (energy >= 80 && affection >= 80) return '元氣滿滿・超級撒嬌 🥰';
-      if (energy >= 70) return '活力充沛・心情愉快 😸';
-      if (energy >= 40) return '悠閒放鬆・期待互動 🐱';
-      if (energy >= 20) return '肚子微餓・想吃點心 🐾';
-      return '昏昏欲睡・急需補充能量 😪';
+      if (energy >= 80 && affection >= 80) return '元氣滿滿・超級撒嬌';
+      if (energy >= 70) return '活力充沛・心情愉快';
+      if (energy >= 40) return '悠閒放鬆・期待互動';
+      if (energy >= 20) return '肚子微餓・想吃點心';
+      return '昏昏欲睡・急需補充能量';
+    }
+
+    function getMoodFromStats(energy, affection, fallbackMood) {
+      if (fallbackMood && VALID_MOODS && VALID_MOODS.indexOf(String(fallbackMood).toLowerCase()) >= 0) {
+        return String(fallbackMood).toLowerCase();
+      }
+      if (energy >= 80 && affection >= 80) return 'caring';
+      if (energy >= 70) return 'happy';
+      if (energy >= 40) return 'idle';
+      if (energy >= 20) return 'thinking';
+      return 'sleepy';
     }
 
     function getFallbackActivityText(energy, boredom) {
-      if (energy < 35) return '趴喺鍵盤上面瞇眼抖緊氣 😪';
+      if (energy < 35) return '趴喺鍵盤上面瞇眼抖緊氣';
       if (boredom >= 80) return '追緊雷射筆紅點狂奔解悶 🔴';
       if (boredom >= 50) return '趴喺鍵盤上面偷睇主人做緊咩 👀';
       if (boredom >= 24) return '追緊雷射筆、自己撲蝶仔玩 🦋';
@@ -203,9 +230,45 @@
     var VALID_MOODS = ['idle', 'happy', 'thinking', 'sleepy', 'caring'];
 
     function normalizeMood(mood) {
+      if (mood && EMOJI_CHAR_TO_MOOD[mood]) {
+        return EMOJI_CHAR_TO_MOOD[mood];
+      }
       var m = String(mood || '').toLowerCase();
       return VALID_MOODS.indexOf(m) >= 0 ? m : 'idle';
     }
+
+    function resolveMoodStickerUrl(moodOrUrl) {
+      if (!moodOrUrl) return MOOD_STICKER_MAP.idle;
+      var raw = String(moodOrUrl).trim();
+      if (raw.indexOf('/stickers/') === 0) return raw;
+      var m = normalizeMood(raw);
+      return MOOD_STICKER_MAP[m] || MOOD_STICKER_MAP.idle;
+    }
+
+    function renderMoodStickerInto(containerEl, moodOrUrl, imgClassName) {
+      if (!containerEl) return null;
+      var stickerUrl = resolveMoodStickerUrl(moodOrUrl);
+      var m = normalizeMood(moodOrUrl);
+      var existingImg = containerEl.querySelector('img.mood-sticker-img');
+      if (!existingImg) {
+        containerEl.textContent = '';
+        existingImg = document.createElement('img');
+        existingImg.className = 'mood-sticker-img' + (imgClassName ? ' ' + imgClassName : '');
+        existingImg.draggable = false;
+        containerEl.appendChild(existingImg);
+      } else if (imgClassName && !existingImg.classList.contains(imgClassName)) {
+        existingImg.classList.add(imgClassName);
+      }
+      if (existingImg.getAttribute('src') !== stickerUrl) {
+        existingImg.src = stickerUrl;
+      }
+      existingImg.alt = m;
+      existingImg.setAttribute('data-mood', m);
+      return existingImg;
+    }
+
+    window.resolveMoodStickerUrl = resolveMoodStickerUrl;
+    window.renderMoodStickerInto = renderMoodStickerInto;
 
     function loadCareLocalStore() {
       try {
@@ -320,11 +383,21 @@
     function setPetMood(mood) {
       var m = normalizeMood(mood);
       if (petEmojiEl) {
-        petEmojiEl.textContent = EMOJI_MAP[m] || '🐱';
+        renderMoodStickerInto(petEmojiEl, m, 'avatar-sticker-img');
+        petEmojiEl.setAttribute('data-mood', m);
         VALID_MOODS.forEach(function (k) {
           petEmojiEl.classList.remove('mood-' + k);
         });
         petEmojiEl.classList.add('mood-' + m);
+      }
+      var careAvatarEl = document.getElementById('careStageAvatar');
+      if (careAvatarEl) {
+        renderMoodStickerInto(careAvatarEl, m, 'care-stage-sticker-img');
+        careAvatarEl.setAttribute('data-mood', m);
+        VALID_MOODS.forEach(function (k) {
+          careAvatarEl.classList.remove('mood-' + k);
+        });
+        careAvatarEl.classList.add('mood-' + m);
       }
       if (!desktopModeActive) return;
 
@@ -724,10 +797,10 @@
       }
     }
 
-    function triggerQuickAvatarReaction(tempEmoji) {
+    function triggerQuickAvatarReaction(tempMoodOrSticker) {
       if (!petEmojiEl) return;
-      if (tempEmoji) {
-        petEmojiEl.textContent = tempEmoji;
+      if (tempMoodOrSticker) {
+        setPetMood(tempMoodOrSticker);
       }
       petEmojiEl.classList.remove('quick-react');
       void petEmojiEl.offsetWidth;
@@ -1118,7 +1191,19 @@
       }
       if (petStatusNoteEl) {
         var displayNote = st.statusNote || getMoodLabel(st.energy, st.affection);
-        petStatusNoteEl.textContent = displayNote ? ('💬 ' + displayNote) : '';
+        var currentMood = getMoodFromStats(st.energy, st.affection, st.mood);
+        petStatusNoteEl.innerHTML = '';
+        if (displayNote) {
+          var noteIcon = document.createElement('img');
+          noteIcon.className = 'mood-sticker-img status-note-sticker-img';
+          noteIcon.src = resolveMoodStickerUrl(currentMood);
+          noteIcon.alt = currentMood;
+          noteIcon.draggable = false;
+          var noteSpan = document.createElement('span');
+          noteSpan.textContent = displayNote;
+          petStatusNoteEl.appendChild(noteIcon);
+          petStatusNoteEl.appendChild(noteSpan);
+        }
         petStatusNoteEl.title = displayNote || '';
       }
       setPetMood(st.mood || 'idle');
@@ -1639,17 +1724,17 @@
 
     if (quickPatBtnEl) {
       quickPatBtnEl.onclick = function () {
-        triggerQuickInteract('👋 輕輕摸下你個頭，同你撒個嬌～', '🥰', 'caring');
+        triggerQuickInteract('👋 輕輕摸下你個頭，同你撒個嬌～', 'caring', 'caring');
       };
     }
     if (quickFeedBtnEl) {
       quickFeedBtnEl.onclick = function () {
-        triggerQuickInteract('🐟 餵你食塊香脆小魚乾零食，快啲補充活力啦！', '😸', 'happy');
+        triggerQuickInteract('🐟 餵你食塊香脆小魚乾零食，快啲補充活力啦！', 'happy', 'happy');
       };
     }
     if (quickSleepBtnEl) {
       quickSleepBtnEl.onclick = function () {
-        triggerQuickInteract('💤 拍拍枕頭哄你瞓覺，乖乖合埋眼休息叉電啦～', '😪', 'sleepy');
+        triggerQuickInteract('💤 拍拍枕頭哄你瞓覺，乖乖合埋眼休息叉電啦～', 'sleepy', 'sleepy');
       };
     }
     if (quickRefreshBtnEl) {
