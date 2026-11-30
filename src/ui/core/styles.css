@@ -454,8 +454,6 @@
       color: #fff;
     }
     .btn-text-short { display: none; }
-    .desktop-only-btn { display: none; }
-    body.mode-desktop .desktop-only-btn { display: inline-flex; }
     .btn-primary {
       background: #6c5ce7; color: #fff; border: none;
       border-radius: 8px; padding: 6px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
@@ -544,576 +542,6 @@
       }
       .btn-text-short {
         display: inline;
-      }
-    }
-    #petStage {
-      display: none;
-    }
-    body.mode-desktop #petStage {
-      position: fixed;
-      right: 10px;
-      bottom: 10px;
-      width: 180px;
-      height: 200px;
-      background: transparent;
-      border: none;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      overflow: visible;
-      user-select: none;
-      -webkit-user-select: none;
-      cursor: pointer;
-      z-index: 140;
-    }
-    body.mode-desktop .pet-stage-avatar-wrap {
-      position: relative;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      width: 100%;
-      height: 100%;
-      pointer-events: auto;
-    }
-    body.mode-desktop .pet-breathe {
-      position: relative;
-      width: 100%;
-      height: 100%;
-      transform-origin: bottom center;
-      animation: petStageBreath 3.6s ease-in-out infinite;
-      will-change: transform;
-    }
-    body.mode-desktop .pet-breathe.mood-happy {
-      animation: petStageBreath 2.2s ease-in-out infinite;
-    }
-    body.mode-desktop .pet-breathe.mood-thinking {
-      animation: petStageBreath 3.2s ease-in-out infinite;
-    }
-    body.mode-desktop .pet-breathe.mood-sleepy {
-      animation: petStageSleepyBreath 4.6s ease-in-out infinite;
-    }
-    body.mode-desktop .pet-breathe.mood-caring {
-      animation: petStageBreath 2.6s ease-in-out infinite;
-    }
-    body.mode-desktop .pet-breathe.mood-crashed {
-      animation: none;
-    }
-    body.mode-desktop .pet-react {
-      position: relative;
-      width: 100%;
-      height: 100%;
-      transform-origin: bottom center;
-      will-change: transform;
-    }
-    body.mode-desktop .pet-react.fx-chibi-pop {
-      animation: fxChibiPop 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
-    }
-    body.mode-desktop .pet-avatar-img {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      max-width: 100%;
-      max-height: 100%;
-      object-fit: contain;
-      opacity: 0;
-      pointer-events: none;
-      filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.5));
-      will-change: opacity, filter;
-      user-select: none;
-      -webkit-user-drag: none;
-      transition: opacity 140ms ease-out, filter 0.35s ease;
-    }
-    body.mode-desktop .pet-avatar-img.active {
-      opacity: 1;
-    }
-    body.mode-desktop .pet-stage-avatar-wrap:hover .pet-avatar-img.active {
-      filter: drop-shadow(0 10px 22px rgba(162, 155, 254, 0.65));
-    }
-    body.mode-desktop .pet-avatar-img[data-emotion="happy"].active {
-      filter: drop-shadow(0 8px 20px rgba(253, 121, 168, 0.52));
-    }
-    body.mode-desktop .pet-avatar-img[data-emotion="thinking"].active {
-      filter: drop-shadow(0 8px 20px rgba(116, 185, 255, 0.48));
-    }
-    body.mode-desktop .pet-avatar-img[data-emotion="sleepy"].active {
-      filter: drop-shadow(0 6px 16px rgba(129, 236, 236, 0.32));
-    }
-    body.mode-desktop .pet-avatar-img[data-emotion="caring"].active {
-      filter: drop-shadow(0 8px 22px rgba(255, 118, 117, 0.58));
-    }
-    body.mode-desktop .pet-avatar-img[data-emotion="crashed"].active {
-      filter: drop-shadow(0 8px 20px rgba(255, 118, 117, 0.65));
-    }
-    @keyframes petStageBreath {
-      0%, 100% { transform: translateY(0) scale(1); }
-      50% { transform: translateY(-1.8px) scale(1.012, 0.992); }
-    }
-    @keyframes petStageSleepyBreath {
-      0%, 100% { transform: translateY(0.5px) scale(0.992); opacity: 0.95; }
-      50% { transform: translateY(-1px) scale(1.008); opacity: 1; }
-    }
-    @keyframes fxChibiPop {
-      0%   { transform: scale(1, 1) translateY(0); }
-      35%  { transform: scale(1.035, 0.965) translateY(1px); }
-      70%  { transform: scale(0.99, 1.015) translateY(-1.5px); }
-      100% { transform: scale(1, 1) translateY(0); }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      body.mode-desktop .pet-breathe,
-      body.mode-desktop .pet-breathe.mood-happy,
-      body.mode-desktop .pet-breathe.mood-thinking,
-      body.mode-desktop .pet-breathe.mood-sleepy,
-      body.mode-desktop .pet-breathe.mood-caring {
-        animation: none !important;
-      }
-      body.mode-desktop .pet-react.fx-chibi-pop {
-        animation: none !important;
-      }
-    }
-    .no-drag,
-    button,
-    input,
-    textarea,
-    select,
-    a,
-    #chat,
-    .msg,
-    .bubble,
-    footer,
-    .quick-actions-bar,
-    .sticker-drawer,
-    .sticker-attach-bar,
-    .header-actions,
-    .pet-bars-row,
-    .pet-activity-badge,
-    .modal,
-    .modal-card,
-    #proactiveBubble,
-    #avatarComicBubble,
-    .avatar-comic-bubble,
-    .avatar-comic-bubble-content,
-    .comic-bubble,
-    .pet-comic-bubble,
-    #upgradeBar,
-    #titleProgressSlot {
-      -webkit-app-region: no-drag;
-    }
-    html.mode-desktop,
-    body.mode-desktop,
-    body.mode-desktop.theme-day,
-    body.mode-desktop.theme-dusk,
-    body.mode-desktop.theme-night {
-      background: transparent !important;
-      overflow: hidden;
-    }
-    .desktop-chat-bubble {
-      position: fixed;
-      right: 175px;
-      bottom: 155px;
-      width: min(390px, calc(100vw - 185px));
-      height: min(560px, calc(100dvh - 165px));
-      background: linear-gradient(180deg, rgba(19, 23, 38, 0.97) 0%, rgba(14, 17, 29, 0.98) 100%);
-      border: 1.5px solid rgba(124, 111, 247, 0.55);
-      border-radius: 18px;
-      border-bottom-right-radius: 6px;
-      box-shadow: 0 16px 38px rgba(0, 0, 0, 0.62), 0 0 18px rgba(108, 92, 231, 0.22);
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-      z-index: 130;
-      transform-origin: bottom right;
-      animation: desktopBubblePopIn 0.24s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-      -webkit-app-region: no-drag;
-    }
-    body.mode-desktop.panel-closing .desktop-chat-bubble {
-      pointer-events: none;
-      animation: desktopBubblePopOut 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
-    }
-    body.mode-desktop .desktop-chat-bubble header {
-      padding: 8px 10px;
-      gap: 6px;
-    }
-    body.mode-desktop .desktop-chat-bubble .pet-info {
-      flex: 1 1 100%;
-      min-width: 0;
-    }
-    body.mode-desktop .desktop-chat-bubble .pet-meta {
-      min-width: 0;
-    }
-    body.mode-desktop .desktop-chat-bubble .avatar {
-      width: 36px;
-      height: 36px;
-      font-size: 18px;
-      padding: 2px;
-    }
-    body.mode-desktop .desktop-chat-bubble .title {
-      font-size: 14px;
-    }
-    body.mode-desktop .desktop-chat-bubble .pet-activity-badge {
-      font-size: 10.5px;
-      padding: 1px 7px;
-    }
-    body.mode-desktop .desktop-chat-bubble .stat-pill,
-    body.mode-desktop .desktop-chat-bubble .boredom-meter {
-      font-size: 10.5px;
-      padding: 1px 6px;
-      gap: 4px;
-    }
-    body.mode-desktop .desktop-chat-bubble .stat-pill-track,
-    body.mode-desktop .desktop-chat-bubble .boredom-track {
-      width: 36px;
-    }
-    body.mode-desktop .desktop-chat-bubble .status-note-text {
-      max-width: 100%;
-      font-size: 10.5px;
-    }
-    body.mode-desktop .desktop-chat-bubble .header-actions {
-      flex: 1 1 100%;
-      width: 100%;
-      justify-content: flex-start;
-      flex-wrap: wrap;
-      gap: 4px;
-      overflow-x: visible;
-    }
-    body.mode-desktop .desktop-chat-bubble .header-actions .btn-icon {
-      flex: 1 1 auto;
-      min-width: 0;
-      padding: 4px 7px;
-      font-size: 11.5px;
-      border-radius: 7px;
-    }
-    body.mode-desktop .desktop-chat-bubble .btn-text-full {
-      display: none;
-    }
-    body.mode-desktop .desktop-chat-bubble .btn-text-short {
-      display: inline;
-    }
-    body.mode-desktop .desktop-chat-bubble #chat {
-      padding: 12px;
-      gap: 10px;
-    }
-    body.mode-desktop .desktop-chat-bubble .msg {
-      max-width: 88%;
-    }
-    body.mode-desktop .desktop-chat-bubble .bubble {
-      padding: 8px 12px;
-      font-size: 14px;
-    }
-    body.mode-desktop .desktop-chat-bubble .chat-sticker-img {
-      width: 104px;
-      height: 104px;
-    }
-    body.mode-desktop .desktop-chat-bubble .quick-actions-bar {
-      flex-wrap: wrap;
-      gap: 5px;
-      padding: 6px 10px;
-    }
-    body.mode-desktop .desktop-chat-bubble .quick-action-btn {
-      flex: 1 1 auto;
-      justify-content: center;
-      padding: 4px 8px;
-      font-size: 11.5px;
-    }
-    body.mode-desktop .desktop-chat-bubble .quick-action-btn.refresh {
-      margin-left: 0;
-    }
-    body.mode-desktop .desktop-chat-bubble footer {
-      padding: 8px 10px;
-      gap: 6px;
-    }
-    body.mode-desktop .desktop-chat-bubble textarea {
-      min-width: 0;
-      font-size: 14px;
-      padding: 8px 10px;
-    }
-    body.mode-desktop .desktop-chat-bubble #sendBtn {
-      padding: 8px 12px;
-      font-size: 13.5px;
-    }
-    body.mode-desktop .desktop-chat-bubble .sticker-toggle-btn {
-      padding: 8px 9px;
-      font-size: 16px;
-    }
-    body.mode-desktop .desktop-chat-bubble .sticker-drawer {
-      padding: 8px 10px;
-    }
-    body.mode-desktop .desktop-chat-bubble .sticker-grid {
-      grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
-      max-height: 150px;
-    }
-    body.mode-desktop .desktop-chat-bubble .sticker-item img {
-      width: 46px;
-      height: 46px;
-    }
-    body.mode-desktop .desktop-chat-bubble .proactive-form-row {
-      flex-wrap: wrap;
-    }
-    body.mode-desktop .desktop-chat-bubble .snack-grid {
-      grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
-    }
-    @media (max-width: 560px) {
-      body.mode-desktop .desktop-chat-bubble {
-        left: 10px;
-        right: 10px;
-        bottom: 165px;
-        width: auto;
-        height: min(520px, calc(100dvh - 185px));
-      }
-    }
-    @keyframes desktopBubblePopIn {
-      0% { opacity: 0; transform: scale(0.76) translate(22px, 22px); }
-      100% { opacity: 1; transform: scale(1) translate(0, 0); }
-    }
-    @keyframes desktopBubblePopOut {
-      0% { opacity: 1; transform: scale(1) translate(0, 0); }
-      100% { opacity: 0; transform: scale(0.76) translate(22px, 22px); }
-    }
-    body.mode-desktop .desktop-chat-bubble .modal {
-      position: absolute;
-      inset: 0;
-      border-radius: 16px;
-      z-index: 150;
-    }
-    body.mode-desktop .desktop-chat-bubble .modal-card,
-    body.mode-desktop .desktop-chat-bubble .modal-card.wide {
-      max-width: 100%;
-      max-height: 92%;
-      padding: 14px;
-      gap: 10px;
-    }
-    body.mode-desktop.panel-collapsed:not(.panel-closing) .desktop-chat-bubble {
-      display: none !important;
-    }
-    .window-layer-hint {
-      margin-top: 5px;
-      font-size: 11.5px;
-      line-height: 1.45;
-      color: #8c96b2;
-    }
-    body.window-layer-top #petStage,
-    body.mode-desktop.window-layer-top #petStage {
-      z-index: 99999;
-    }
-    body.window-layer-top .avatar-comic-bubble,
-    body.mode-desktop.window-layer-top .avatar-comic-bubble,
-    body.window-layer-top #avatarComicBubble {
-      z-index: 99999;
-    }
-    body.window-layer-top .desktop-chat-bubble,
-    body.mode-desktop.window-layer-top .desktop-chat-bubble {
-      z-index: 99998;
-    }
-    body.window-layer-normal #petStage,
-    body.mode-desktop.window-layer-normal #petStage {
-      z-index: 120;
-    }
-    body.window-layer-normal .avatar-comic-bubble,
-    body.mode-desktop.window-layer-normal .avatar-comic-bubble,
-    body.window-layer-normal #avatarComicBubble {
-      z-index: 145;
-    }
-    body.window-layer-normal .desktop-chat-bubble,
-    body.mode-desktop.window-layer-normal .desktop-chat-bubble {
-      z-index: 130;
-    }
-    .wa-settings-section {
-      margin-top: 12px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid rgba(124, 111, 247, 0.28);
-    }
-    .wa-settings-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 13px;
-      font-weight: 600;
-      color: #e6e8f2;
-    }
-    .wa-status-badge {
-      font-size: 11px;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.1);
-      color: #b7bdd6;
-    }
-    .wa-status-badge.connected {
-      background: rgba(46, 204, 113, 0.2);
-      color: #6ee7a0;
-    }
-    .wa-status-badge.qr {
-      background: rgba(241, 196, 15, 0.2);
-      color: #f9d86c;
-    }
-    .wa-status-detail {
-      margin-top: 6px;
-      font-size: 12px;
-      line-height: 1.45;
-      color: #aeb5cc;
-    }
-    .wa-qr-wrap {
-      margin-top: 10px;
-      display: flex;
-      justify-content: center;
-      padding: 8px;
-      background: #ffffff;
-      border-radius: 8px;
-    }
-    .wa-qr-img {
-      width: 168px;
-      height: 168px;
-      display: block;
-    }
-    .wa-actions {
-      margin-top: 10px;
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .avatar-comic-bubble {
-      display: none;
-      position: absolute;
-      bottom: calc(100% - 14px);
-      right: 56%;
-      min-width: 180px;
-      max-width: min(340px, calc(100vw - 120px));
-      background: #fffdf9;
-      color: #1e2235;
-      border: 2.5px solid #1e2235;
-      border-radius: 20px 20px 4px 20px;
-      padding: 14px 18px;
-      box-shadow: 4px 5px 0px #1e2235, 0 10px 24px rgba(0, 0, 0, 0.36);
-      z-index: 145;
-      cursor: pointer;
-      user-select: none;
-      -webkit-user-select: none;
-      -webkit-app-region: no-drag;
-      pointer-events: auto;
-      transform-origin: bottom right;
-      transition: transform 0.16s ease, box-shadow 0.16s ease;
-    }
-    body.mode-desktop .avatar-comic-bubble.show {
-      display: block;
-      animation: comicBubblePopIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-    }
-    body.mode-desktop .avatar-comic-bubble.hiding {
-      display: block;
-      pointer-events: none;
-      animation: comicBubbleFadeOut 0.24s ease forwards;
-    }
-    body.mode-desktop:not(.panel-collapsed):not(.panel-closing) .avatar-comic-bubble {
-      display: none !important;
-    }
-    .avatar-comic-bubble:hover {
-      transform: translateY(-2px) scale(1.02);
-      box-shadow: 5px 6px 0px #1e2235, 0 12px 26px rgba(0, 0, 0, 0.42);
-    }
-    /* 漫畫風對話框右下角指向 Avatar 的雙層三角形尾巴 */
-    .avatar-comic-bubble::before {
-      content: '';
-      position: absolute;
-      bottom: -14px;
-      right: 10px;
-      width: 0;
-      height: 0;
-      border-style: solid;
-      border-width: 14px 0 0 16px;
-      border-color: #1e2235 transparent transparent transparent;
-    }
-    .avatar-comic-bubble::after {
-      content: '';
-      position: absolute;
-      bottom: -9px;
-      right: 12px;
-      width: 0;
-      height: 0;
-      border-style: solid;
-      border-width: 11px 0 0 13px;
-      border-color: #fffdf9 transparent transparent transparent;
-    }
-    .avatar-comic-bubble-content,
-    .comic-bubble,
-    .pet-comic-bubble {
-      font-size: 15px;
-      font-weight: 600;
-      line-height: 1.55;
-      color: #1e2235;
-      max-height: min(200px, calc(100dvh - 200px));
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      -webkit-overflow-scrolling: touch;
-      word-break: break-word;
-      overflow-wrap: anywhere;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      pointer-events: auto;
-      -webkit-app-region: no-drag;
-      scrollbar-width: none;
-      -ms-overflow-style: none;
-    }
-    .avatar-comic-bubble,
-    .avatar-comic-bubble * {
-      scrollbar-width: none;
-      -ms-overflow-style: none;
-    }
-    .avatar-comic-bubble::-webkit-scrollbar,
-    .avatar-comic-bubble *::-webkit-scrollbar,
-    .avatar-comic-bubble-content::-webkit-scrollbar,
-    .comic-bubble::-webkit-scrollbar,
-    .pet-comic-bubble::-webkit-scrollbar {
-      display: none;
-      width: 0;
-      height: 0;
-    }
-    .avatar-comic-bubble-text {
-      white-space: pre-wrap;
-    }
-    .avatar-comic-bubble-text p {
-      margin: 0 0 4px 0;
-    }
-    .avatar-comic-bubble-text p:last-child {
-      margin-bottom: 0;
-    }
-    .avatar-comic-bubble-sticker {
-      width: 64px;
-      height: 64px;
-      object-fit: contain;
-      align-self: center;
-      filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.18));
-    }
-    @keyframes comicBubblePopIn {
-      0% {
-        opacity: 0;
-        transform: scale(0.55) translate(14px, 14px) rotate(4deg);
-      }
-      70% {
-        opacity: 1;
-        transform: scale(1.04) translate(0, 0) rotate(-1deg);
-      }
-      100% {
-        opacity: 1;
-        transform: scale(1) translate(0, 0) rotate(0deg);
-      }
-    }
-    @keyframes comicBubbleFadeOut {
-      0% {
-        opacity: 1;
-        transform: scale(1) translate(0, 0);
-      }
-      100% {
-        opacity: 0;
-        transform: scale(0.82) translate(8px, 8px);
-      }
-    }
-    @media (max-width: 420px) {
-      .avatar-comic-bubble {
-        right: 45%;
-        max-width: calc(100vw - 40px);
       }
     }
     #chat {
@@ -1548,4 +976,580 @@
     @keyframes stickerPopIn {
       0% { opacity: 0; transform: scale(0.75); }
       100% { opacity: 1; transform: scale(1); }
+    }
+
+    /* [DESKTOP-ADAPTER-ONLY] Do not modify during standard Web Self-Upgrade */
+    .desktop-only-btn,
+    #petStage,
+    .avatar-comic-bubble {
+      display: none;
+    }
+    html.mode-desktop,
+    html.is-desktop,
+    body.mode-desktop,
+    body.is-desktop,
+    body.mode-desktop.theme-day,
+    body.mode-desktop.theme-dusk,
+    body.mode-desktop.theme-night,
+    body.is-desktop.theme-day,
+    body.is-desktop.theme-dusk,
+    body.is-desktop.theme-night {
+      background: transparent !important;
+      overflow: hidden;
+    }
+    body.mode-desktop .desktop-only-btn,
+    body.is-desktop .desktop-only-btn {
+      display: inline-flex;
+    }
+    body.mode-desktop .no-drag,
+    body.mode-desktop button,
+    body.mode-desktop input,
+    body.mode-desktop textarea,
+    body.mode-desktop select,
+    body.mode-desktop a,
+    body.mode-desktop #chat,
+    body.mode-desktop .msg,
+    body.mode-desktop .bubble,
+    body.mode-desktop footer,
+    body.mode-desktop .quick-actions-bar,
+    body.mode-desktop .sticker-drawer,
+    body.mode-desktop .sticker-attach-bar,
+    body.mode-desktop .header-actions,
+    body.mode-desktop .pet-bars-row,
+    body.mode-desktop .pet-activity-badge,
+    body.mode-desktop .modal,
+    body.mode-desktop .modal-card,
+    body.mode-desktop #proactiveBubble,
+    body.mode-desktop #avatarComicBubble,
+    body.mode-desktop .avatar-comic-bubble,
+    body.mode-desktop .avatar-comic-bubble-content,
+    body.mode-desktop .comic-bubble,
+    body.mode-desktop .pet-comic-bubble,
+    body.mode-desktop #upgradeBar,
+    body.mode-desktop #titleProgressSlot {
+      -webkit-app-region: no-drag;
+    }
+    body.mode-desktop #petStage {
+      position: fixed;
+      right: 10px;
+      bottom: 10px;
+      width: 180px;
+      height: 200px;
+      background: transparent;
+      border: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: visible;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: pointer;
+      z-index: 140;
+    }
+    body.mode-desktop .pet-stage-avatar-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      height: 100%;
+      pointer-events: auto;
+    }
+    body.mode-desktop .pet-breathe {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-origin: bottom center;
+      animation: petStageBreath 3.6s ease-in-out infinite;
+      will-change: transform;
+    }
+    body.mode-desktop .pet-breathe.mood-happy {
+      animation: petStageBreath 2.2s ease-in-out infinite;
+    }
+    body.mode-desktop .pet-breathe.mood-thinking {
+      animation: petStageBreath 3.2s ease-in-out infinite;
+    }
+    body.mode-desktop .pet-breathe.mood-sleepy {
+      animation: petStageSleepyBreath 4.6s ease-in-out infinite;
+    }
+    body.mode-desktop .pet-breathe.mood-caring {
+      animation: petStageBreath 2.6s ease-in-out infinite;
+    }
+    body.mode-desktop .pet-breathe.mood-crashed {
+      animation: none;
+    }
+    body.mode-desktop .pet-react {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      transform-origin: bottom center;
+      will-change: transform;
+    }
+    body.mode-desktop .pet-react.fx-chibi-pop {
+      animation: fxChibiPop 260ms cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    body.mode-desktop .pet-avatar-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      opacity: 0;
+      pointer-events: none;
+      filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.5));
+      will-change: opacity, filter;
+      user-select: none;
+      -webkit-user-drag: none;
+      transition: opacity 140ms ease-out, filter 0.35s ease;
+    }
+    body.mode-desktop .pet-avatar-img.active {
+      opacity: 1;
+    }
+    body.mode-desktop .pet-stage-avatar-wrap:hover .pet-avatar-img.active {
+      filter: drop-shadow(0 10px 22px rgba(162, 155, 254, 0.65));
+    }
+    body.mode-desktop .pet-avatar-img[data-emotion="happy"].active {
+      filter: drop-shadow(0 8px 20px rgba(253, 121, 168, 0.52));
+    }
+    body.mode-desktop .pet-avatar-img[data-emotion="thinking"].active {
+      filter: drop-shadow(0 8px 20px rgba(116, 185, 255, 0.48));
+    }
+    body.mode-desktop .pet-avatar-img[data-emotion="sleepy"].active {
+      filter: drop-shadow(0 6px 16px rgba(129, 236, 236, 0.32));
+    }
+    body.mode-desktop .pet-avatar-img[data-emotion="caring"].active {
+      filter: drop-shadow(0 8px 22px rgba(255, 118, 117, 0.58));
+    }
+    body.mode-desktop .pet-avatar-img[data-emotion="crashed"].active {
+      filter: drop-shadow(0 8px 20px rgba(255, 118, 117, 0.65));
+    }
+    @keyframes petStageBreath {
+      0%, 100% { transform: translateY(0) scale(1); }
+      50% { transform: translateY(-1.8px) scale(1.012, 0.992); }
+    }
+    @keyframes petStageSleepyBreath {
+      0%, 100% { transform: translateY(0.5px) scale(0.992); opacity: 0.95; }
+      50% { transform: translateY(-1px) scale(1.008); opacity: 1; }
+    }
+    @keyframes fxChibiPop {
+      0%   { transform: scale(1, 1) translateY(0); }
+      35%  { transform: scale(1.035, 0.965) translateY(1px); }
+      70%  { transform: scale(0.99, 1.015) translateY(-1.5px); }
+      100% { transform: scale(1, 1) translateY(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      body.mode-desktop .pet-breathe,
+      body.mode-desktop .pet-breathe.mood-happy,
+      body.mode-desktop .pet-breathe.mood-thinking,
+      body.mode-desktop .pet-breathe.mood-sleepy,
+      body.mode-desktop .pet-breathe.mood-caring {
+        animation: none !important;
+      }
+      body.mode-desktop .pet-react.fx-chibi-pop {
+        animation: none !important;
+      }
+    }
+    body.mode-desktop .desktop-chat-bubble {
+      position: fixed;
+      right: 175px;
+      bottom: 155px;
+      width: min(390px, calc(100vw - 185px));
+      height: min(560px, calc(100dvh - 165px));
+      background: linear-gradient(180deg, rgba(19, 23, 38, 0.97) 0%, rgba(14, 17, 29, 0.98) 100%);
+      border: 1.5px solid rgba(124, 111, 247, 0.55);
+      border-radius: 18px;
+      border-bottom-right-radius: 6px;
+      box-shadow: 0 16px 38px rgba(0, 0, 0, 0.62), 0 0 18px rgba(108, 92, 231, 0.22);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      z-index: 130;
+      transform-origin: bottom right;
+      animation: desktopBubblePopIn 0.24s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+      -webkit-app-region: no-drag;
+    }
+    body.mode-desktop.panel-closing .desktop-chat-bubble {
+      pointer-events: none;
+      animation: desktopBubblePopOut 0.18s cubic-bezier(0.4, 0, 1, 1) forwards;
+    }
+    body.mode-desktop .desktop-chat-bubble header {
+      padding: 8px 10px;
+      gap: 6px;
+    }
+    body.mode-desktop .desktop-chat-bubble .pet-info {
+      flex: 1 1 100%;
+      min-width: 0;
+    }
+    body.mode-desktop .desktop-chat-bubble .pet-meta {
+      min-width: 0;
+    }
+    body.mode-desktop .desktop-chat-bubble .avatar {
+      width: 36px;
+      height: 36px;
+      font-size: 18px;
+      padding: 2px;
+    }
+    body.mode-desktop .desktop-chat-bubble .title {
+      font-size: 14px;
+    }
+    body.mode-desktop .desktop-chat-bubble .pet-activity-badge {
+      font-size: 10.5px;
+      padding: 1px 7px;
+    }
+    body.mode-desktop .desktop-chat-bubble .stat-pill,
+    body.mode-desktop .desktop-chat-bubble .boredom-meter {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      gap: 4px;
+    }
+    body.mode-desktop .desktop-chat-bubble .stat-pill-track,
+    body.mode-desktop .desktop-chat-bubble .boredom-track {
+      width: 36px;
+    }
+    body.mode-desktop .desktop-chat-bubble .status-note-text {
+      max-width: 100%;
+      font-size: 10.5px;
+    }
+    body.mode-desktop .desktop-chat-bubble .header-actions {
+      flex: 1 1 100%;
+      width: 100%;
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      gap: 4px;
+      overflow-x: visible;
+    }
+    body.mode-desktop .desktop-chat-bubble .header-actions .btn-icon {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding: 4px 7px;
+      font-size: 11.5px;
+      border-radius: 7px;
+    }
+    body.mode-desktop .desktop-chat-bubble .btn-text-full {
+      display: none;
+    }
+    body.mode-desktop .desktop-chat-bubble .btn-text-short {
+      display: inline;
+    }
+    body.mode-desktop .desktop-chat-bubble #chat {
+      padding: 12px;
+      gap: 10px;
+    }
+    body.mode-desktop .desktop-chat-bubble .msg {
+      max-width: 88%;
+    }
+    body.mode-desktop .desktop-chat-bubble .bubble {
+      padding: 8px 12px;
+      font-size: 14px;
+    }
+    body.mode-desktop .desktop-chat-bubble .chat-sticker-img {
+      width: 104px;
+      height: 104px;
+    }
+    body.mode-desktop .desktop-chat-bubble .quick-actions-bar {
+      flex-wrap: wrap;
+      gap: 5px;
+      padding: 6px 10px;
+    }
+    body.mode-desktop .desktop-chat-bubble .quick-action-btn {
+      flex: 1 1 auto;
+      justify-content: center;
+      padding: 4px 8px;
+      font-size: 11.5px;
+    }
+    body.mode-desktop .desktop-chat-bubble .quick-action-btn.refresh {
+      margin-left: 0;
+    }
+    body.mode-desktop .desktop-chat-bubble footer {
+      padding: 8px 10px;
+      gap: 6px;
+    }
+    body.mode-desktop .desktop-chat-bubble textarea {
+      min-width: 0;
+      font-size: 14px;
+      padding: 8px 10px;
+    }
+    body.mode-desktop .desktop-chat-bubble #sendBtn {
+      padding: 8px 12px;
+      font-size: 13.5px;
+    }
+    body.mode-desktop .desktop-chat-bubble .sticker-toggle-btn {
+      padding: 8px 9px;
+      font-size: 16px;
+    }
+    body.mode-desktop .desktop-chat-bubble .sticker-drawer {
+      padding: 8px 10px;
+    }
+    body.mode-desktop .desktop-chat-bubble .sticker-grid {
+      grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+      max-height: 150px;
+    }
+    body.mode-desktop .desktop-chat-bubble .sticker-item img {
+      width: 46px;
+      height: 46px;
+    }
+    body.mode-desktop .desktop-chat-bubble .proactive-form-row {
+      flex-wrap: wrap;
+    }
+    body.mode-desktop .desktop-chat-bubble .snack-grid {
+      grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+    }
+    @media (max-width: 560px) {
+      body.mode-desktop .desktop-chat-bubble {
+        left: 10px;
+        right: 10px;
+        bottom: 165px;
+        width: auto;
+        height: min(520px, calc(100dvh - 185px));
+      }
+    }
+    @keyframes desktopBubblePopIn {
+      0% { opacity: 0; transform: scale(0.76) translate(22px, 22px); }
+      100% { opacity: 1; transform: scale(1) translate(0, 0); }
+    }
+    @keyframes desktopBubblePopOut {
+      0% { opacity: 1; transform: scale(1) translate(0, 0); }
+      100% { opacity: 0; transform: scale(0.76) translate(22px, 22px); }
+    }
+    body.mode-desktop .desktop-chat-bubble .modal {
+      position: absolute;
+      inset: 0;
+      border-radius: 16px;
+      z-index: 150;
+    }
+    body.mode-desktop .desktop-chat-bubble .modal-card,
+    body.mode-desktop .desktop-chat-bubble .modal-card.wide {
+      max-width: 100%;
+      max-height: 92%;
+      padding: 14px;
+      gap: 10px;
+    }
+    body.mode-desktop.panel-collapsed:not(.panel-closing) .desktop-chat-bubble {
+      display: none !important;
+    }
+    body.mode-desktop .window-layer-hint {
+      margin-top: 5px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: #8c96b2;
+    }
+    body.mode-desktop.window-layer-top #petStage {
+      z-index: 99999;
+    }
+    body.mode-desktop.window-layer-top .avatar-comic-bubble,
+    body.mode-desktop.window-layer-top #avatarComicBubble {
+      z-index: 99999;
+    }
+    body.mode-desktop.window-layer-top .desktop-chat-bubble {
+      z-index: 99998;
+    }
+    body.mode-desktop.window-layer-normal #petStage {
+      z-index: 120;
+    }
+    body.mode-desktop.window-layer-normal .avatar-comic-bubble,
+    body.mode-desktop.window-layer-normal #avatarComicBubble {
+      z-index: 145;
+    }
+    body.mode-desktop.window-layer-normal .desktop-chat-bubble {
+      z-index: 130;
+    }
+    body.mode-desktop .wa-settings-section {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(124, 111, 247, 0.28);
+    }
+    body.mode-desktop .wa-settings-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #e6e8f2;
+    }
+    body.mode-desktop .wa-status-badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      color: #b7bdd6;
+    }
+    body.mode-desktop .wa-status-badge.connected {
+      background: rgba(46, 204, 113, 0.2);
+      color: #6ee7a0;
+    }
+    body.mode-desktop .wa-status-badge.qr {
+      background: rgba(241, 196, 15, 0.2);
+      color: #f9d86c;
+    }
+    body.mode-desktop .wa-status-detail {
+      margin-top: 6px;
+      font-size: 12px;
+      line-height: 1.45;
+      color: #aeb5cc;
+    }
+    body.mode-desktop .wa-qr-wrap {
+      margin-top: 10px;
+      display: flex;
+      justify-content: center;
+      padding: 8px;
+      background: #ffffff;
+      border-radius: 8px;
+    }
+    body.mode-desktop .wa-qr-img {
+      width: 168px;
+      height: 168px;
+      display: block;
+    }
+    body.mode-desktop .wa-actions {
+      margin-top: 10px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    body.mode-desktop .avatar-comic-bubble {
+      display: none;
+      position: absolute;
+      bottom: calc(100% - 14px);
+      right: 56%;
+      min-width: 180px;
+      max-width: min(340px, calc(100vw - 120px));
+      background: #fffdf9;
+      color: #1e2235;
+      border: 2.5px solid #1e2235;
+      border-radius: 20px 20px 4px 20px;
+      padding: 14px 18px;
+      box-shadow: 4px 5px 0px #1e2235, 0 10px 24px rgba(0, 0, 0, 0.36);
+      z-index: 145;
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-app-region: no-drag;
+      pointer-events: auto;
+      transform-origin: bottom right;
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+    }
+    body.mode-desktop .avatar-comic-bubble.show {
+      display: block;
+      animation: comicBubblePopIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+    }
+    body.mode-desktop .avatar-comic-bubble.hiding {
+      display: block;
+      pointer-events: none;
+      animation: comicBubbleFadeOut 0.24s ease forwards;
+    }
+    body.mode-desktop:not(.panel-collapsed):not(.panel-closing) .avatar-comic-bubble {
+      display: none !important;
+    }
+    body.mode-desktop .avatar-comic-bubble:hover {
+      transform: translateY(-2px) scale(1.02);
+      box-shadow: 5px 6px 0px #1e2235, 0 12px 26px rgba(0, 0, 0, 0.42);
+    }
+    body.mode-desktop .avatar-comic-bubble::before {
+      content: '';
+      position: absolute;
+      bottom: -14px;
+      right: 10px;
+      width: 0;
+      height: 0;
+      border-style: solid;
+      border-width: 14px 0 0 16px;
+      border-color: #1e2235 transparent transparent transparent;
+    }
+    body.mode-desktop .avatar-comic-bubble::after {
+      content: '';
+      position: absolute;
+      bottom: -9px;
+      right: 12px;
+      width: 0;
+      height: 0;
+      border-style: solid;
+      border-width: 11px 0 0 13px;
+      border-color: #fffdf9 transparent transparent transparent;
+    }
+    body.mode-desktop .avatar-comic-bubble-content,
+    body.mode-desktop .comic-bubble,
+    body.mode-desktop .pet-comic-bubble {
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.55;
+      color: #1e2235;
+      max-height: min(200px, calc(100dvh - 200px));
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: auto;
+      -webkit-app-region: no-drag;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+    body.mode-desktop .avatar-comic-bubble,
+    body.mode-desktop .avatar-comic-bubble * {
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+    body.mode-desktop .avatar-comic-bubble::-webkit-scrollbar,
+    body.mode-desktop .avatar-comic-bubble *::-webkit-scrollbar,
+    body.mode-desktop .avatar-comic-bubble-content::-webkit-scrollbar,
+    body.mode-desktop .comic-bubble::-webkit-scrollbar,
+    body.mode-desktop .pet-comic-bubble::-webkit-scrollbar {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+    body.mode-desktop .avatar-comic-bubble-text {
+      white-space: pre-wrap;
+    }
+    body.mode-desktop .avatar-comic-bubble-text p {
+      margin: 0 0 4px 0;
+    }
+    body.mode-desktop .avatar-comic-bubble-text p:last-child {
+      margin-bottom: 0;
+    }
+    body.mode-desktop .avatar-comic-bubble-sticker {
+      width: 64px;
+      height: 64px;
+      object-fit: contain;
+      align-self: center;
+      filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.18));
+    }
+    @keyframes comicBubblePopIn {
+      0% {
+        opacity: 0;
+        transform: scale(0.55) translate(14px, 14px) rotate(4deg);
+      }
+      70% {
+        opacity: 1;
+        transform: scale(1.04) translate(0, 0) rotate(-1deg);
+      }
+      100% {
+        opacity: 1;
+        transform: scale(1) translate(0, 0) rotate(0deg);
+      }
+    }
+    @keyframes comicBubbleFadeOut {
+      0% {
+        opacity: 1;
+        transform: scale(1) translate(0, 0);
+      }
+      100% {
+        opacity: 0;
+        transform: scale(0.82) translate(8px, 8px);
+      }
+    }
+    @media (max-width: 420px) {
+      body.mode-desktop .avatar-comic-bubble {
+        right: 45%;
+        max-width: calc(100vw - 40px);
+      }
     }

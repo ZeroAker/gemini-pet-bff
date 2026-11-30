@@ -1,4 +1,6 @@
 import type { UiCoreSkeletonModule } from '../ui-module-types';
+/* [DESKTOP-ADAPTER-ONLY] Do not modify during standard Web Self-Upgrade */
+import desktopAdapterScript from './desktop-adapter.js';
 import footerHtml from './footer.html';
 import headerHtml from './header.html';
 import mainHtml from './main.html';
@@ -13,5 +15,5 @@ export const moduleCore: UiCoreSkeletonModule = {
   mainHtml,
   footerHtml,
   modalHtml,
-  script,
+  script: `${desktopAdapterScript}\n${script}`,
 };

@@ -9,7 +9,8 @@
         <label>User ID（跨裝置記憶識別碼）</label>
         <input id="uidInput" type="text" placeholder="例如 zero_main" />
       </div>
-      <div>
+      <!-- [DESKTOP-ADAPTER-ONLY] Do not modify during standard Web Self-Upgrade -->
+      <div id="windowLayerField" style="display:none;">
         <label for="windowLayerSelect">📌 桌寵視窗層級（Window Layer / 置頂設定）</label>
         <select id="windowLayerSelect">
           <option value="top">📌 永遠置頂 (Always on Top / Top Layer)</option>

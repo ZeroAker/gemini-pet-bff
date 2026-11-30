@@ -42,20 +42,11 @@
     var quickFeedBtnEl = document.getElementById('quickFeedBtn');
     var quickSleepBtnEl = document.getElementById('quickSleepBtn');
     var quickRefreshBtnEl = document.getElementById('quickRefreshBtn');
-    var petStageEl = document.getElementById('petStage');
-    var petAvatarImgEl = document.getElementById('petAvatarImg');
-    var petBreatheEl = document.getElementById('petBreatheLayer');
-    var petReactEl = document.getElementById('petReactLayer');
-    var avatarComicBubbleEl = document.getElementById('avatarComicBubble');
-    var avatarComicBubbleContentEl = document.getElementById('avatarComicBubbleContent');
     var modalEl = document.getElementById('settingsModal');
     var tokenInput = document.getElementById('tokenInput');
     var uidInput = document.getElementById('uidInput');
-    var windowLayerSelectEl = document.getElementById('windowLayerSelect');
-    var windowLayerHintEl = document.getElementById('windowLayerHint');
     var lastUserActivityAt = Date.now();
     var CARE_STORAGE_KEY = 'pet_care_game_store_v1';
-    var WINDOW_LAYER_STORAGE_KEY = 'pet_window_layer';
 
     function markUserActivity() {
       lastUserActivityAt = Date.now();
@@ -74,114 +65,15 @@
     }
 
     function getConfig() {
+      var layerSetting = (window.DesktopAdapter && typeof window.DesktopAdapter.getWindowLayerSetting === 'function')
+        ? window.DesktopAdapter.getWindowLayerSetting()
+        : 'top';
       return {
         token: localStorage.getItem('pet_bff_token') || '',
         uid: localStorage.getItem('pet_user_id') || 'zero_main',
-        windowLayer: getWindowLayerSetting()
+        windowLayer: layerSetting
       };
     }
-
-    function normalizeWindowLayer(layer) {
-      var val = String(layer || '').toLowerCase().trim();
-      if (val === 'normal' || val === 'default' || val === 'false' || val === '0') {
-        return 'normal';
-      }
-      return 'top';
-    }
-
-    function getWindowLayerSetting() {
-      try {
-        var saved = localStorage.getItem(WINDOW_LAYER_STORAGE_KEY);
-        if (!saved) return 'top';
-        return normalizeWindowLayer(saved);
-      } catch (e) {
-        return 'top';
-      }
-    }
-
-    function updateWindowLayerHint(layer) {
-      if (!windowLayerHintEl) return;
-      var normalized = normalizeWindowLayer(layer);
-      if (normalized === 'top') {
-        windowLayerHintEl.textContent = '目前為「永遠置頂」：桌寵容器與漫畫氣泡保持最高層級 (z-index: 99999)，並通知桌面外殼置頂 (screen-saver / floating)。';
-      } else {
-        windowLayerHintEl.textContent = '目前為「一般層級」：桌寵依一般視窗順序顯示，不強制覆蓋其他應用程式視窗。';
-      }
-    }
-
-    function applyWindowLayer(layer, shouldPersist) {
-      var normalized = normalizeWindowLayer(layer);
-      var isTop = normalized === 'top';
-      var electronLevel = isTop ? 'screen-saver' : 'normal';
-
-      if (shouldPersist !== false) {
-        try {
-          localStorage.setItem(WINDOW_LAYER_STORAGE_KEY, normalized);
-        } catch (e) {}
-      }
-
-      if (windowLayerSelectEl && windowLayerSelectEl.value !== normalized) {
-        windowLayerSelectEl.value = normalized;
-      }
-      updateWindowLayerHint(normalized);
-
-      if (document.documentElement) {
-        document.documentElement.classList.toggle('window-layer-top', isTop);
-        document.documentElement.classList.toggle('window-layer-normal', !isTop);
-        document.documentElement.setAttribute('data-window-layer', normalized);
-      }
-      if (document.body) {
-        document.body.classList.toggle('window-layer-top', isTop);
-        document.body.classList.toggle('window-layer-normal', !isTop);
-        document.body.setAttribute('data-window-layer', normalized);
-      }
-
-      if (petStageEl) {
-        petStageEl.style.zIndex = isTop ? '99999' : '120';
-      }
-      if (avatarComicBubbleEl) {
-        avatarComicBubbleEl.style.zIndex = isTop ? '99999' : '145';
-      }
-      var desktopBubbleEl = document.getElementById('desktopChatBubble');
-      if (desktopBubbleEl) {
-        desktopBubbleEl.style.zIndex = isTop ? '99998' : '130';
-      }
-
-      // 通知外部桌面端外殼 (Electron / Antigravity / Preload IPC Bridge)
-      try {
-        if (typeof window !== 'undefined') {
-          if (window.electronAPI) {
-            if (typeof window.electronAPI.setWindowLayer === 'function') {
-              window.electronAPI.setWindowLayer(normalized, electronLevel);
-            }
-            if (typeof window.electronAPI.setAlwaysOnTop === 'function') {
-              window.electronAPI.setAlwaysOnTop(isTop, electronLevel);
-            }
-          }
-          if (window.electronPet) {
-            if (typeof window.electronPet.setWindowLayer === 'function') {
-              window.electronPet.setWindowLayer(normalized, electronLevel);
-            }
-            if (typeof window.electronPet.setAlwaysOnTop === 'function') {
-              window.electronPet.setAlwaysOnTop(isTop, electronLevel);
-            }
-          }
-          if (typeof window.postMessage === 'function') {
-            window.postMessage({
-              type: 'SET_WINDOW_LAYER',
-              layer: normalized,
-              alwaysOnTop: isTop,
-              level: electronLevel
-            }, '*');
-          }
-        }
-      } catch (e) {}
-
-      return normalized;
-    }
-
-    window.applyWindowLayer = applyWindowLayer;
-    window.getWindowLayerSetting = getWindowLayerSetting;
 
     function loadLocalLog() {
       try {
@@ -305,91 +197,6 @@
       localStorage.setItem(CARE_STORAGE_KEY, JSON.stringify(st));
     }
 
-    function isDesktopMode() {
-      if (typeof window !== 'undefined' && window.electronPet && window.electronPet.isElectron) {
-        return true;
-      }
-      try {
-        var params = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
-        return (params.get('mode') || '').toLowerCase() === 'desktop';
-      } catch (e) {
-        var search = (typeof location !== 'undefined' && location.search) ? location.search.toLowerCase() : '';
-        return search.indexOf('mode=desktop') >= 0;
-      }
-    }
-
-    var desktopModeActive = isDesktopMode();
-    var currentDesktopAvatarMood = 'idle';
-
-    function preloadDesktopAvatarLayers() {
-      if (!desktopModeActive || !petReactEl) return;
-      var imgs = petReactEl.querySelectorAll('.pet-avatar-img[data-emotion]');
-      for (var i = 0; i < imgs.length; i++) {
-        (function (img) {
-          img.onerror = function () {
-            if (!desktopModeActive) return;
-            var curSrc = img.getAttribute('src') || '';
-            if (curSrc && curSrc !== '/avatar/idle.webp') {
-              img.src = '/avatar/idle.webp';
-            }
-          };
-          var dataSrc = img.getAttribute('data-src');
-          if (dataSrc && !img.getAttribute('src')) {
-            img.src = dataSrc;
-          }
-        })(imgs[i]);
-      }
-    }
-
-    function initDesktopBubbleLayout() {
-      if (!desktopModeActive) {
-        if (petStageEl) {
-          petStageEl.style.display = 'none';
-        }
-        return;
-      }
-
-      document.documentElement.classList.add('mode-desktop', 'panel-collapsed-root');
-      document.body.classList.add('mode-desktop', 'panel-collapsed');
-
-      if (petStageEl) {
-        petStageEl.style.display = 'flex';
-      }
-      preloadDesktopAvatarLayers();
-
-      var bubbleWrap = document.getElementById('desktopChatBubble');
-      if (!bubbleWrap) {
-        bubbleWrap = document.createElement('div');
-        bubbleWrap.id = 'desktopChatBubble';
-        bubbleWrap.className = 'desktop-chat-bubble no-drag';
-
-        var children = Array.prototype.slice.call(document.body.children);
-        for (var i = 0; i < children.length; i++) {
-          var child = children[i];
-          if (child.id === 'petStage' || child.id === 'ui-script' || child.tagName === 'SCRIPT') {
-            continue;
-          }
-          bubbleWrap.appendChild(child);
-        }
-        document.body.insertBefore(bubbleWrap, petStageEl || null);
-      }
-
-      var collapseBtnEl = document.getElementById('collapseBubbleBtn');
-      if (collapseBtnEl) {
-        collapseBtnEl.onclick = function (e) {
-          e.stopPropagation();
-          setChatPanelCollapsed(true);
-        };
-      }
-
-      if (window.electronPet && typeof window.electronPet.setExpanded === 'function') {
-        window.electronPet.setExpanded(false);
-      }
-    }
-
-    initDesktopBubbleLayout();
-    applyWindowLayer(getWindowLayerSetting(), false);
-
     function setPetMood(mood) {
       var m = normalizeMood(mood);
       if (petEmojiEl) {
@@ -409,54 +216,12 @@
         });
         careAvatarEl.classList.add('mood-' + m);
       }
-      if (!desktopModeActive) return;
-
-      if (currentDesktopAvatarMood === m) {
-        return;
-      }
-      currentDesktopAvatarMood = m;
-
-      if (petStageEl) {
-        VALID_MOODS.forEach(function (k) {
-          petStageEl.classList.remove('mood-' + k);
-        });
-        petStageEl.classList.add('mood-' + m);
-      }
-      if (petBreatheEl) {
-        VALID_MOODS.forEach(function (k) {
-          petBreatheEl.classList.remove('mood-' + k);
-        });
-        petBreatheEl.classList.add('mood-' + m);
-      }
-      if (petReactEl) {
-        var imgs = petReactEl.querySelectorAll('.pet-avatar-img[data-emotion]');
-        var matched = false;
-        for (var i = 0; i < imgs.length; i++) {
-          var isTarget = imgs[i].getAttribute('data-emotion') === m;
-          imgs[i].classList.toggle('active', isTarget);
-          if (isTarget) matched = true;
-        }
-        if (!matched && petAvatarImgEl) {
-          petAvatarImgEl.classList.add('active');
-        }
-        petReactEl.classList.remove('fx-chibi-pop');
-        void petReactEl.offsetWidth;
-        petReactEl.classList.add('fx-chibi-pop');
+      if (window.DesktopAdapter && typeof window.DesktopAdapter.setMood === 'function') {
+        window.DesktopAdapter.setMood(m);
       }
     }
 
-    var lastPanelToggleAt = 0;
-    var panelCloseTimer = null;
-    var comicBubbleFadeTimer = null;
-    var comicBubbleRemoveTimer = null;
     var isInitialHistoryHydrating = false;
-    var lastShownComicBubbleSignature = '';
-    var lastShownComicBubbleAt = 0;
-    var recentComicBubbleDedupMap = {};
-    var supportsClickThrough = Boolean(
-      window.electronPet && typeof window.electronPet.setIgnoreMouseEvents === 'function'
-    );
-    var lastElectronMouseIgnored = null;
 
     function isProactiveTriggerPromptMessage(role, text) {
       if (role !== 'user') return false;
@@ -476,340 +241,6 @@
       return list.filter(function (item) {
         if (!item || typeof item !== 'object') return false;
         return !isProactiveTriggerPromptMessage(item.role, item.text);
-      });
-    }
-
-    function buildComicBubbleSignature(text, stickerObj) {
-      var cleanText = typeof text === 'string' ? text.trim() : '';
-      var stickerKey = (stickerObj && (stickerObj.id || stickerObj.url)) ? String(stickerObj.id || stickerObj.url) : '';
-      return cleanText + '||' + stickerKey;
-    }
-
-    function markComicBubbleShown(text, stickerObj, customId) {
-      var now = Date.now();
-      var sig = buildComicBubbleSignature(text, stickerObj);
-      if (sig && sig !== '||') {
-        lastShownComicBubbleSignature = sig;
-        lastShownComicBubbleAt = now;
-        recentComicBubbleDedupMap['sig:' + sig] = now;
-      }
-      if (customId) {
-        recentComicBubbleDedupMap['id:' + String(customId)] = now;
-      }
-    }
-
-    function isDuplicateComicBubble(text, stickerObj, customId) {
-      var now = Date.now();
-      if (customId) {
-        var idKey = 'id:' + String(customId);
-        if (recentComicBubbleDedupMap[idKey] && (now - recentComicBubbleDedupMap[idKey] < 180000)) {
-          return true;
-        }
-      }
-      var sig = buildComicBubbleSignature(text, stickerObj);
-      if (sig && sig !== '||') {
-        if (lastShownComicBubbleSignature === sig && (now - lastShownComicBubbleAt < 90000)) {
-          return true;
-        }
-        var sigKey = 'sig:' + sig;
-        if (recentComicBubbleDedupMap[sigKey] && (now - recentComicBubbleDedupMap[sigKey] < 90000)) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    function isDesktopChatBubbleClosed() {
-      if (!desktopModeActive) return false;
-      var bubbleEl = document.getElementById('desktopChatBubble');
-      if (!bubbleEl) return true;
-      if (document.body.classList.contains('panel-collapsed') || document.body.classList.contains('panel-closing')) {
-        return true;
-      }
-      if (bubbleEl.classList.contains('hidden') || bubbleEl.classList.contains('closed')) {
-        return true;
-      }
-      return false;
-    }
-
-    function hideAvatarComicBubble(immediate) {
-      if (comicBubbleFadeTimer) {
-        clearTimeout(comicBubbleFadeTimer);
-        comicBubbleFadeTimer = null;
-      }
-      if (comicBubbleRemoveTimer) {
-        clearTimeout(comicBubbleRemoveTimer);
-        comicBubbleRemoveTimer = null;
-      }
-      if (!avatarComicBubbleEl) return;
-      var shouldRestoreCollapsedWindow = function () {
-        if (
-          desktopModeActive &&
-          document.body.classList.contains('panel-collapsed') &&
-          !document.body.classList.contains('panel-closing') &&
-          window.electronPet &&
-          typeof window.electronPet.setExpanded === 'function'
-        ) {
-          window.electronPet.setExpanded(false);
-        }
-      };
-      if (immediate) {
-        avatarComicBubbleEl.classList.remove('show', 'hiding');
-        shouldRestoreCollapsedWindow();
-        return;
-      }
-      if (avatarComicBubbleEl.classList.contains('show')) {
-        avatarComicBubbleEl.classList.remove('show');
-        avatarComicBubbleEl.classList.add('hiding');
-        comicBubbleRemoveTimer = setTimeout(function () {
-          comicBubbleRemoveTimer = null;
-          if (avatarComicBubbleEl) {
-            avatarComicBubbleEl.classList.remove('hiding');
-          }
-          shouldRestoreCollapsedWindow();
-        }, 250);
-      } else {
-        avatarComicBubbleEl.classList.remove('hiding');
-        shouldRestoreCollapsedWindow();
-      }
-    }
-
-    function scheduleComicBubbleAutoHide(delayMs) {
-      if (comicBubbleFadeTimer) {
-        clearTimeout(comicBubbleFadeTimer);
-      }
-      comicBubbleFadeTimer = setTimeout(function () {
-        comicBubbleFadeTimer = null;
-        hideAvatarComicBubble(false);
-      }, typeof delayMs === 'number' ? delayMs : 12000);
-    }
-
-    function showAvatarComicBubble(text, stickerObj, dedupId) {
-      if (!desktopModeActive || !avatarComicBubbleEl || !avatarComicBubbleContentEl) return;
-      if (!isDesktopChatBubbleClosed()) return;
-
-      var cleanText = typeof text === 'string' ? text.trim() : '';
-      if (cleanText) {
-        var comicChars = Array.from(cleanText);
-        if (comicChars.length > 500) {
-          cleanText = comicChars.slice(0, 500).join('') + '...';
-        }
-      }
-      var hasSticker = Boolean(stickerObj && stickerObj.url);
-      if (!cleanText && !hasSticker) return;
-
-      if (isDuplicateComicBubble(cleanText, stickerObj, dedupId)) {
-        return;
-      }
-      markComicBubbleShown(cleanText, stickerObj, dedupId);
-
-      if (comicBubbleFadeTimer) {
-        clearTimeout(comicBubbleFadeTimer);
-        comicBubbleFadeTimer = null;
-      }
-      if (comicBubbleRemoveTimer) {
-        clearTimeout(comicBubbleRemoveTimer);
-        comicBubbleRemoveTimer = null;
-      }
-
-      // 桌寵收合時 Electron 視窗會縮至立繪大小，需暫時展開視窗空間以免漫畫氣泡被邊界裁切
-      if (
-        document.body.classList.contains('panel-collapsed') &&
-        window.electronPet &&
-        typeof window.electronPet.setExpanded === 'function'
-      ) {
-        window.electronPet.setExpanded(true);
-      }
-      if (window.electronPet && typeof window.electronPet.ensureOnTop === 'function') {
-        window.electronPet.ensureOnTop();
-      }
-
-      avatarComicBubbleContentEl.innerHTML = '';
-      avatarComicBubbleContentEl.scrollTop = 0;
-
-      if (hasSticker) {
-        var stImg = document.createElement('img');
-        stImg.className = 'avatar-comic-bubble-sticker';
-        stImg.src = stickerObj.url;
-        stImg.alt = stickerObj.meaning || stickerObj.id || '貼圖';
-        stImg.draggable = false;
-        avatarComicBubbleContentEl.appendChild(stImg);
-      }
-
-      if (cleanText) {
-        var txtNode = document.createElement('div');
-        txtNode.className = 'avatar-comic-bubble-text';
-        txtNode.innerHTML = renderMarkdownSafe(cleanText);
-        avatarComicBubbleContentEl.appendChild(txtNode);
-      }
-
-      avatarComicBubbleEl.classList.remove('hiding', 'show');
-      void avatarComicBubbleEl.offsetWidth;
-      avatarComicBubbleEl.classList.add('show');
-
-      scheduleComicBubbleAutoHide(12000);
-    }
-
-    window.showAvatarComicBubble = showAvatarComicBubble;
-    window.hideAvatarComicBubble = hideAvatarComicBubble;
-
-    if (avatarComicBubbleEl) {
-      avatarComicBubbleEl.addEventListener('mousedown', function (e) {
-        e.stopPropagation();
-      });
-      avatarComicBubbleEl.addEventListener('wheel', function (e) {
-        e.stopPropagation();
-        scheduleComicBubbleAutoHide(12000);
-      }, { passive: true });
-      avatarComicBubbleEl.addEventListener('touchstart', function (e) {
-        e.stopPropagation();
-        scheduleComicBubbleAutoHide(12000);
-      }, { passive: true });
-      avatarComicBubbleEl.addEventListener('touchmove', function (e) {
-        e.stopPropagation();
-        scheduleComicBubbleAutoHide(12000);
-      }, { passive: true });
-      if (avatarComicBubbleContentEl) {
-        avatarComicBubbleContentEl.addEventListener('scroll', function () {
-          scheduleComicBubbleAutoHide(12000);
-        }, { passive: true });
-      }
-      avatarComicBubbleEl.addEventListener('click', function (e) {
-        e.stopPropagation();
-        hideAvatarComicBubble(true);
-        setChatPanelCollapsed(false);
-      });
-    }
-
-    function syncElectronClickThrough(ignore) {
-      if (!supportsClickThrough) return;
-      var nextIgnore = Boolean(ignore);
-      if (lastElectronMouseIgnored === nextIgnore) return;
-      lastElectronMouseIgnored = nextIgnore;
-      window.electronPet.setIgnoreMouseEvents(nextIgnore);
-    }
-
-    function setChatPanelCollapsed(collapsed) {
-      if (!desktopModeActive) return;
-      if (panelCloseTimer) {
-        clearTimeout(panelCloseTimer);
-        panelCloseTimer = null;
-      }
-      if (collapsed) {
-        if (!document.body.classList.contains('panel-collapsed')) {
-          document.body.classList.add('panel-closing');
-          panelCloseTimer = setTimeout(function () {
-            panelCloseTimer = null;
-            document.body.classList.remove('panel-closing');
-            document.documentElement.classList.add('panel-collapsed-root');
-            document.body.classList.add('panel-collapsed');
-            if (!supportsClickThrough && window.electronPet && typeof window.electronPet.setExpanded === 'function') {
-              window.electronPet.setExpanded(false);
-            }
-          }, 180);
-        }
-        if (supportsClickThrough && window.electronPet && typeof window.electronPet.setExpanded === 'function') {
-          window.electronPet.setExpanded(false);
-        }
-      } else {
-        hideAvatarComicBubble(true);
-        document.body.classList.remove('panel-closing');
-        document.documentElement.classList.remove('panel-collapsed-root');
-        document.body.classList.remove('panel-collapsed');
-        if (window.electronPet && typeof window.electronPet.setExpanded === 'function') {
-          window.electronPet.setExpanded(true);
-        }
-        if (window.electronPet && typeof window.electronPet.ensureOnTop === 'function') {
-          window.electronPet.ensureOnTop();
-        }
-        if (chatEl) {
-          setTimeout(function () {
-            chatEl.scrollTop = chatEl.scrollHeight;
-          }, 50);
-        }
-      }
-    }
-
-    function togglePetChatPanel() {
-      if (!desktopModeActive) return;
-      var now = Date.now();
-      if (now - lastPanelToggleAt < 180) return;
-      lastPanelToggleAt = now;
-      var isCurrentlyHidden = document.body.classList.contains('panel-collapsed') || document.body.classList.contains('panel-closing');
-      setChatPanelCollapsed(!isCurrentlyHidden);
-    }
-
-    window.togglePetChatPanel = togglePetChatPanel;
-
-    if (petStageEl && desktopModeActive) {
-      var dragState = {
-        active: false,
-        moved: false,
-        startScreenX: 0,
-        startScreenY: 0,
-        lastScreenX: 0,
-        lastScreenY: 0
-      };
-
-      if (supportsClickThrough) {
-        syncElectronClickThrough(true);
-        window.addEventListener('mousemove', function (e) {
-          if (dragState.active) {
-            syncElectronClickThrough(false);
-            return;
-          }
-          var targetEl = e.target && e.target.nodeType === 1 ? e.target : null;
-          var overStage = Boolean(targetEl && targetEl.closest && targetEl.closest('#petStage'));
-          var bubbleVisible = !document.body.classList.contains('panel-collapsed') && !document.body.classList.contains('panel-closing');
-          var overBubble = bubbleVisible && Boolean(targetEl && targetEl.closest && targetEl.closest('#desktopChatBubble'));
-          var comicVisible = Boolean(avatarComicBubbleEl && avatarComicBubbleEl.classList.contains('show'));
-          var overComicBubble = comicVisible && Boolean(targetEl && targetEl.closest && targetEl.closest('#avatarComicBubble'));
-          syncElectronClickThrough(!(overStage || overBubble || overComicBubble));
-        });
-        document.addEventListener('mouseleave', function () {
-          if (!dragState.active) {
-            syncElectronClickThrough(true);
-          }
-        });
-      }
-
-      petStageEl.addEventListener('mousedown', function (e) {
-        if (e.button !== 0) return;
-        syncElectronClickThrough(false);
-        dragState.active = true;
-        dragState.moved = false;
-        dragState.startScreenX = e.screenX;
-        dragState.startScreenY = e.screenY;
-        dragState.lastScreenX = e.screenX;
-        dragState.lastScreenY = e.screenY;
-      });
-
-      window.addEventListener('mousemove', function (e) {
-        if (!dragState.active) return;
-        var totalDx = e.screenX - dragState.startScreenX;
-        var totalDy = e.screenY - dragState.startScreenY;
-        if (!dragState.moved && (Math.abs(totalDx) > 4 || Math.abs(totalDy) > 4)) {
-          dragState.moved = true;
-        }
-        if (dragState.moved) {
-          var stepDx = e.screenX - dragState.lastScreenX;
-          var stepDy = e.screenY - dragState.lastScreenY;
-          dragState.lastScreenX = e.screenX;
-          dragState.lastScreenY = e.screenY;
-          if (window.electronPet && typeof window.electronPet.moveWindowBy === 'function') {
-            window.electronPet.moveWindowBy(stepDx, stepDy);
-          }
-        }
-      });
-
-      window.addEventListener('mouseup', function (e) {
-        if (!dragState.active) return;
-        var wasMoved = dragState.moved;
-        dragState.active = false;
-        dragState.moved = false;
-        if (!wasMoved && e.button === 0) {
-          togglePetChatPanel();
-        }
       });
     }
 
@@ -1129,8 +560,8 @@
           lastKnownSyncedBotKey = renderedBotKey;
         }
       }
-      if (role === 'bot' && !isInitialHistoryHydrating && isDesktopChatBubbleClosed()) {
-        showAvatarComicBubble(text, stickerObj);
+      if (role === 'bot' && !isInitialHistoryHydrating && window.DesktopAdapter && typeof window.DesktopAdapter.notifyBotMessage === 'function') {
+        window.DesktopAdapter.notifyBotMessage(text, stickerObj);
       }
       return wrap;
     }
@@ -1139,20 +570,10 @@
       var cfg = getConfig();
       tokenInput.value = cfg.token;
       uidInput.value = cfg.uid;
-      if (windowLayerSelectEl) {
-        windowLayerSelectEl.value = cfg.windowLayer || 'top';
-      }
-      updateWindowLayerHint(cfg.windowLayer || 'top');
-      if (hasElectronWhatsApp() && typeof window.electronPet.waGetStatus === 'function') {
-        Promise.resolve(window.electronPet.waGetStatus()).then(renderWaStatus).catch(function () {});
+      if (window.DesktopAdapter && typeof window.DesktopAdapter.onSettingsOpened === 'function') {
+        window.DesktopAdapter.onSettingsOpened(cfg);
       }
       modalEl.classList.add('open');
-    }
-
-    if (windowLayerSelectEl) {
-      windowLayerSelectEl.addEventListener('change', function () {
-        applyWindowLayer(windowLayerSelectEl.value, true);
-      });
     }
 
     document.getElementById('settingsBtn').onclick = openSettings;
@@ -1167,8 +588,8 @@
     document.getElementById('saveSettingsBtn').onclick = function () {
       localStorage.setItem('pet_bff_token', tokenInput.value.trim());
       localStorage.setItem('pet_user_id', uidInput.value.trim() || 'zero_main');
-      if (windowLayerSelectEl) {
-        applyWindowLayer(windowLayerSelectEl.value, true);
+      if (window.DesktopAdapter && typeof window.DesktopAdapter.onSettingsSaved === 'function') {
+        window.DesktopAdapter.onSettingsSaved();
       }
       lastSyncedActiveAt = '';
       modalEl.classList.remove('open');
@@ -1347,8 +768,8 @@
                 renderMessage(item.role, item.text, item.meta, item.time, item.sticker || null);
               });
               isInitialHistoryHydrating = false;
-              if (prevKey && nextKey && nextKey !== prevKey && !isSameBotContent && isDesktopChatBubbleClosed()) {
-                showAvatarComicBubble(nextLastBot.text, nextLastBot.sticker || null, nextKey);
+              if (prevKey && nextKey && nextKey !== prevKey && !isSameBotContent && window.DesktopAdapter && typeof window.DesktopAdapter.notifyBotMessage === 'function') {
+                window.DesktopAdapter.notifyBotMessage(nextLastBot.text, nextLastBot.sticker || null, nextKey);
               }
             }
           }
@@ -1392,7 +813,6 @@
     window.triggerLifecycleTick = triggerLifecycleTick;
     window.syncPetStateFromServer = syncPetState;
     window.syncChatHistoryFromServer = syncChatHistory;
-    window.petStageElement = petStageEl;
 
     // ==================== [STICKERS] ====================
     var STICKER_PACK_CACHE_KEY = 'pet_sticker_pack_v1';
@@ -1839,177 +1259,16 @@
       isInitialHistoryHydrating = false;
     }
 
-    var isPollingWaAlerts = false;
-    var waSettingsSectionEl = document.getElementById('waSettingsSection');
-    var waStatusBadgeEl = document.getElementById('waStatusBadge');
-    var waStatusDetailEl = document.getElementById('waStatusDetail');
-    var waQrWrapEl = document.getElementById('waQrWrap');
-    var waQrImgEl = document.getElementById('waQrImg');
-    var waConnectBtnEl = document.getElementById('waConnectBtn');
-    var waDisconnectBtnEl = document.getElementById('waDisconnectBtn');
-
-    function hasElectronWhatsApp() {
-      return Boolean(
-        typeof window !== 'undefined' &&
-        window.electronPet &&
-        typeof window.electronPet.waConnect === 'function'
-      );
+    if (window.DesktopAdapter && typeof window.DesktopAdapter.init === 'function') {
+      window.DesktopAdapter.init();
     }
-
-    function renderWaStatus(payload) {
-      if (!waSettingsSectionEl || !payload) return;
-      var status = payload.status || 'disconnected';
-      if (waStatusBadgeEl) {
-        waStatusBadgeEl.className = 'wa-status-badge';
-        if (status === 'connected') {
-          waStatusBadgeEl.classList.add('connected');
-          waStatusBadgeEl.textContent = '已連線';
-        } else if (status === 'qr') {
-          waStatusBadgeEl.classList.add('qr');
-          waStatusBadgeEl.textContent = '等待掃碼';
-        } else if (status === 'connecting') {
-          waStatusBadgeEl.textContent = '連線中...';
-        } else {
-          waStatusBadgeEl.textContent = '未連結';
-        }
-      }
-      if (waStatusDetailEl) {
-        if (status === 'connected') {
-          waStatusDetailEl.textContent = '已連結 WhatsApp' + (payload.accountName ? '（' + payload.accountName + '）' : '') + '，有新私訊或群組 Tag / 回覆時會自動於桌寵氣泡提示。';
-        } else if (status === 'qr') {
-          waStatusDetailEl.textContent = '請用手機 WhatsApp「設定 > 已連結裝置」掃描下方 QR Code：';
-        } else if (status === 'connecting') {
-          waStatusDetailEl.textContent = '正在建立 WhatsApp 連線，請稍候...';
-        } else {
-          waStatusDetailEl.textContent = payload.error
-            ? ('連線失敗：' + payload.error)
-            : '點擊下方按鈕產生 QR Code，用手機 WhatsApp 掃描即可接收私訊與群組 Tag / 回覆提示。';
-        }
-      }
-      if (waQrWrapEl && waQrImgEl) {
-        if (status === 'qr' && payload.qrDataUrl) {
-          waQrImgEl.src = payload.qrDataUrl;
-          waQrWrapEl.style.display = 'flex';
-        } else {
-          waQrImgEl.removeAttribute('src');
-          waQrWrapEl.style.display = 'none';
-        }
-      }
-      if (waConnectBtnEl) {
-        waConnectBtnEl.style.display = status === 'connected' ? 'none' : 'inline-flex';
-        waConnectBtnEl.disabled = status === 'connecting';
-        waConnectBtnEl.textContent = status === 'qr' ? '重新整理 QR' : '連結 WhatsApp';
-      }
-      if (waDisconnectBtnEl) {
-        waDisconnectBtnEl.style.display = (status === 'connected' || status === 'qr' || status === 'connecting') ? 'inline-flex' : 'none';
-      }
-    }
-
-    function initElectronWhatsAppUi() {
-      if (!hasElectronWhatsApp() || !waSettingsSectionEl) return;
-      waSettingsSectionEl.style.display = 'block';
-
-      if (waConnectBtnEl) {
-        waConnectBtnEl.onclick = function () {
-          renderWaStatus({ status: 'connecting' });
-          window.electronPet.waConnect();
-        };
-      }
-      if (waDisconnectBtnEl) {
-        waDisconnectBtnEl.onclick = function () {
-          window.electronPet.waDisconnect();
-        };
-      }
-      if (typeof window.electronPet.onWaStatus === 'function') {
-        window.electronPet.onWaStatus(renderWaStatus);
-      }
-      if (typeof window.electronPet.onWaAlert === 'function') {
-        window.electronPet.onWaAlert(function (alertItem) {
-          if (!alertItem || !desktopModeActive) return;
-          var msgText = formatWhatsAppAlertsText([alertItem]);
-          if (!msgText) return;
-          setPetMood('caring');
-          triggerAvatarBounce();
-          if (isDesktopChatBubbleClosed()) {
-            showAvatarComicBubble(msgText, null);
-          }
-        });
-      }
-      if (typeof window.electronPet.waGetStatus === 'function') {
-        Promise.resolve(window.electronPet.waGetStatus()).then(renderWaStatus).catch(function () {});
-      }
-    }
-
-    function formatWhatsAppAlertsText(alerts) {
-      if (!Array.isArray(alerts) || alerts.length === 0) return '';
-      if (alerts.length === 1) {
-        var a = alerts[0];
-        var sender = a.sender || '有人';
-        var groupPart = a.group_name ? '喺「' + a.group_name + '」' : '喺群組';
-        if (a.type === 'group_mention') {
-          return '💬 WhatsApp：**' + sender + '** ' + groupPart + 'tag 咗你！';
-        }
-        if (a.type === 'group_reply') {
-          return '💬 WhatsApp：**' + sender + '** ' + groupPart + '回覆咗你！';
-        }
-        return '💬 WhatsApp：**' + sender + '** 搵你！';
-      }
-      var seenSenders = [];
-      for (var i = 0; i < alerts.length; i++) {
-        var s = alerts[i] && alerts[i].sender ? alerts[i].sender : '有人';
-        if (seenSenders.indexOf(s) < 0) seenSenders.push(s);
-        if (seenSenders.length >= 2) break;
-      }
-      var whoText = seenSenders.map(function (name) { return '**' + name + '**'; }).join('、');
-      return '💬 WhatsApp：' + whoText + ' 等搵你（共 ' + alerts.length + ' 則）！';
-    }
-
-    async function pollWhatsAppAlerts() {
-      if (!desktopModeActive || isPollingWaAlerts || hasElectronWhatsApp()) return;
-      if (!isDesktopChatBubbleClosed()) return;
-      var cfg = getConfig();
-      if (!cfg.token) return;
-
-      isPollingWaAlerts = true;
-      try {
-        var res = await fetch('/v1/pet/whatsapp/alerts?uid=' + encodeURIComponent(cfg.uid), {
-          headers: { 'Authorization': 'Bearer ' + cfg.token }
-        });
-        var data = await res.json();
-        if (!data || !data.ok || !Array.isArray(data.alerts) || data.alerts.length === 0) return;
-
-        var msgText = formatWhatsAppAlertsText(data.alerts);
-        if (!msgText) return;
-
-        setPetMood('caring');
-        triggerAvatarBounce();
-        showAvatarComicBubble(msgText, null);
-
-        var ackIds = data.alerts.map(function (item) { return item.id; }).filter(Boolean);
-        await fetch('/v1/pet/whatsapp/alerts/ack', {
-          method: 'POST',
-          headers: {
-            'Authorization': 'Bearer ' + cfg.token,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ uid: cfg.uid, ids: ackIds })
-        });
-      } catch (e) {} finally {
-        isPollingWaAlerts = false;
-      }
-    }
-
     loadStickerPack();
     applyTimeBasedTheme();
     updateHeaderStatsDisplay();
-    initElectronWhatsAppUi();
     if (!getConfig().token) {
       openSettings();
     } else {
       syncPetState(false);
-      if (desktopModeActive && !hasElectronWhatsApp()) {
-        setTimeout(pollWhatsAppAlerts, 1500);
-      }
     }
     setInterval(function () {
       applyTimeBasedTheme();
@@ -2017,6 +1276,3 @@
         syncPetState(false);
       }
     }, 60000);
-    if (desktopModeActive && !hasElectronWhatsApp()) {
-      setInterval(pollWhatsAppAlerts, 15000);
-    }
