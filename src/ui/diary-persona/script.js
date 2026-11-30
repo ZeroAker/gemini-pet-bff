@@ -122,11 +122,19 @@
           dateBadge.textContent = '📅 ' + (entry.date || '未知日期');
 
           var moodKey = normalizeMood(entry.mood);
-          var moodEmoji = EMOJI_MAP[moodKey] || '🐱';
+          var moodStickerUrl = resolveMoodStickerUrl(moodKey);
           var moodName = MOOD_NAME_MAP[moodKey] || moodKey;
           var moodBadge = document.createElement('span');
           moodBadge.className = 'diary-mood-badge';
-          moodBadge.textContent = moodEmoji + ' ' + moodName;
+          var moodStickerImg = document.createElement('img');
+          moodStickerImg.className = 'mood-sticker-img diary-mood-sticker-img';
+          moodStickerImg.src = moodStickerUrl;
+          moodStickerImg.alt = moodName;
+          moodStickerImg.draggable = false;
+          var moodTextSpan = document.createElement('span');
+          moodTextSpan.textContent = moodName;
+          moodBadge.appendChild(moodStickerImg);
+          moodBadge.appendChild(moodTextSpan);
 
           header.appendChild(dateBadge);
           header.appendChild(moodBadge);
