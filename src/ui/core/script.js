@@ -28,6 +28,8 @@
     var quickRefreshBtnEl = document.getElementById('quickRefreshBtn');
     var petStageEl = document.getElementById('petStage');
     var petAvatarImgEl = document.getElementById('petAvatarImg');
+    var petBreatheEl = document.getElementById('petBreatheLayer');
+    var petReactEl = document.getElementById('petReactLayer');
     var avatarComicBubbleEl = document.getElementById('avatarComicBubble');
     var avatarComicBubbleContentEl = document.getElementById('avatarComicBubbleContent');
     var modalEl = document.getElementById('settingsModal');
@@ -200,7 +202,7 @@
     }
 
     // ==================== [UI_RENDER] ====================
-    var VALID_MOODS = ['idle', 'happy', 'thinking', 'sleepy', 'caring'];
+    var VALID_MOODS = ['idle', 'happy', 'thinking', 'sleepy', 'caring', 'crashed'];
 
     function normalizeMood(mood) {
       var m = String(mood || '').toLowerCase();
@@ -254,15 +256,26 @@
     }
 
     var desktopModeActive = isDesktopMode();
+    var currentDesktopAvatarMood = 'idle';
 
-    if (petAvatarImgEl) {
-      petAvatarImgEl.onerror = function () {
-        if (!desktopModeActive) return;
-        var curSrc = petAvatarImgEl.getAttribute('src') || '';
-        if (curSrc !== '/avatar/idle.webp') {
-          petAvatarImgEl.src = '/avatar/idle.webp';
-        }
-      };
+    function preloadDesktopAvatarLayers() {
+      if (!desktopModeActive || !petReactEl) return;
+      var imgs = petReactEl.querySelectorAll('.pet-avatar-img[data-emotion]');
+      for (var i = 0; i < imgs.length; i++) {
+        (function (img) {
+          img.onerror = function () {
+            if (!desktopModeActive) return;
+            var curSrc = img.getAttribute('src') || '';
+            if (curSrc && curSrc !== '/avatar/idle.webp') {
+              img.src = '/avatar/idle.webp';
+            }
+          };
+          var dataSrc = img.getAttribute('data-src');
+          if (dataSrc && !img.getAttribute('src')) {
+            img.src = dataSrc;
+          }
+        })(imgs[i]);
+      }
     }
 
     function initDesktopBubbleLayout() {
@@ -279,10 +292,7 @@
       if (petStageEl) {
         petStageEl.style.display = 'flex';
       }
-      if (petAvatarImgEl && !petAvatarImgEl.getAttribute('src')) {
-        petAvatarImgEl.setAttribute('data-emotion', 'idle');
-        petAvatarImgEl.src = '/avatar/idle.webp';
-      }
+      preloadDesktopAvatarLayers();
 
       var bubbleWrap = document.getElementById('desktopChatBubble');
       if (!bubbleWrap) {
@@ -320,7 +330,7 @@
     function setPetMood(mood) {
       var m = normalizeMood(mood);
       if (petEmojiEl) {
-        petEmojiEl.textContent = EMOJI_MAP[m] || '🐱';
+        petEmojiEl.textContent = EMOJI_MAP[m] || (m === 'crashed' ? '😵' : '🐱');
         VALID_MOODS.forEach(function (k) {
           petEmojiEl.classList.remove('mood-' + k);
         });
@@ -328,22 +338,37 @@
       }
       if (!desktopModeActive) return;
 
+      if (currentDesktopAvatarMood === m) {
+        return;
+      }
+      currentDesktopAvatarMood = m;
+
       if (petStageEl) {
         VALID_MOODS.forEach(function (k) {
           petStageEl.classList.remove('mood-' + k);
         });
         petStageEl.classList.add('mood-' + m);
       }
-      if (petAvatarImgEl) {
+      if (petBreatheEl) {
         VALID_MOODS.forEach(function (k) {
-          petAvatarImgEl.classList.remove('mood-' + k);
+          petBreatheEl.classList.remove('mood-' + k);
         });
-        petAvatarImgEl.classList.add('mood-' + m);
-        var nextAvatarSrc = '/avatar/' + m + '.webp';
-        if (petAvatarImgEl.getAttribute('data-emotion') !== m) {
-          petAvatarImgEl.setAttribute('data-emotion', m);
-          petAvatarImgEl.src = nextAvatarSrc;
+        petBreatheEl.classList.add('mood-' + m);
+      }
+      if (petReactEl) {
+        var imgs = petReactEl.querySelectorAll('.pet-avatar-img[data-emotion]');
+        var matched = false;
+        for (var i = 0; i < imgs.length; i++) {
+          var isTarget = imgs[i].getAttribute('data-emotion') === m;
+          imgs[i].classList.toggle('active', isTarget);
+          if (isTarget) matched = true;
         }
+        if (!matched && petAvatarImgEl) {
+          petAvatarImgEl.classList.add('active');
+        }
+        petReactEl.classList.remove('fx-chibi-pop');
+        void petReactEl.offsetWidth;
+        petReactEl.classList.add('fx-chibi-pop');
       }
     }
 
@@ -1461,6 +1486,7 @@
         renderMessage('bot', reply, metaStr, botTime, botSticker);
       } catch (err) {
         loadingEl.remove();
+        setPetMood('crashed');
         renderMessage('bot', '⚠️ 連線失敗：' + err.message, '', Date.now());
       } finally {
         sendBtn.disabled = false;
