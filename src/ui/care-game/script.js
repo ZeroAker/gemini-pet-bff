@@ -50,10 +50,11 @@
       }
     };
 
-    function animateCareStage(emojiChar) {
-      if (emojiChar) {
-        careStageAvatarEl.textContent = emojiChar;
-        petEmojiEl.textContent = emojiChar;
+    function animateCareStage(moodOrSticker) {
+      if (moodOrSticker) {
+        setPetMood(moodOrSticker);
+      } else if (careStageAvatarEl) {
+        renderMoodStickerInto(careStageAvatarEl, (loadCareLocalStore().mood || 'happy'), 'care-stage-sticker-img');
       }
       careStageAvatarEl.classList.add('anim');
       triggerAvatarBounce();
@@ -68,7 +69,22 @@
       careEnergyBarEl.style.width = st.energy + '%';
       careAffectionTextEl.textContent = st.affection + ' / 100';
       careAffectionBarEl.style.width = st.affection + '%';
-      careMoodTextEl.textContent = '狀態：' + getMoodLabel(st.energy, st.affection) + ' ｜ 無聊度 ' + boredomVal + '% ｜ ' + activityStr;
+      var derivedMood = getMoodFromStats(st.energy, st.affection, st.mood);
+      if (careStageAvatarEl) {
+        renderMoodStickerInto(careStageAvatarEl, derivedMood, 'care-stage-sticker-img');
+      }
+      if (careMoodTextEl) {
+        careMoodTextEl.innerHTML = '';
+        var mImg = document.createElement('img');
+        mImg.className = 'mood-sticker-img care-mood-sticker-img';
+        mImg.src = resolveMoodStickerUrl(derivedMood);
+        mImg.alt = derivedMood;
+        mImg.draggable = false;
+        var mSpan = document.createElement('span');
+        mSpan.textContent = '狀態：' + getMoodLabel(st.energy, st.affection) + ' ｜ 無聊度 ' + boredomVal + '% ｜ ' + activityStr;
+        careMoodTextEl.appendChild(mImg);
+        careMoodTextEl.appendChild(mSpan);
+      }
     };
 
     function updateCareUiDisplay() {
@@ -96,7 +112,7 @@
 
       if (nowMs - st.lastFedAt < 4000) {
         careFeedbackBoxEl.textContent = '🐾 桌寵正在嚼嚼嘴裡的點心，等幾秒鐘再餵下一口吧！';
-        animateCareStage('😸');
+        animateCareStage('happy');
         return;
       }
 
@@ -105,10 +121,11 @@
       st.affection = clampVal(st.affection + snack.affectionGain);
       st.boredom = 0;
       st.activity = '津津有味咁嘆緊' + snack.name + ' ' + snack.emoji;
+      st.mood = 'caring';
       st.lastFedAt = nowMs;
       saveCareLocalStore(st);
       updateCareUiDisplay();
-      animateCareStage('🥰');
+      animateCareStage('caring');
 
       var gainedE = st.energy - beforeEnergy;
       var summaryText = snack.emoji + ' 餵食「' + snack.name + '」成功！活力 +' + gainedE + '（目前 ' + st.energy + '），好感度 +' + snack.affectionGain + '（目前 ' + st.affection + '）';
@@ -151,13 +168,13 @@
 
       var outcomeMsg = '';
       if (result === 'win') {
-        animateCareStage('😸');
+        animateCareStage('happy');
         outcomeMsg = '你出 ' + moveNames[playerMove] + '，桌寵出 ' + moveNames[botMove] + '！🎉 你贏囉！桌寵開心地跳起來～';
       } else if (result === 'draw') {
-        animateCareStage('🥰');
+        animateCareStage('caring');
         outcomeMsg = '雙方都出 ' + moveNames[playerMove] + '！✨ 超有默契平手！';
       } else {
-        animateCareStage('😸');
+        animateCareStage('happy');
         outcomeMsg = '你出 ' + moveNames[playerMove] + '，桌寵出 ' + moveNames[botMove] + '！🐾 桌寵贏得這局，得意地搖尾巴！';
       }
 
@@ -189,7 +206,7 @@
         e.stopPropagation();
         heartScore += 1;
         heartScoreTextEl.textContent = '接到愛心：' + heartScore + ' 顆';
-        animateCareStage('🥰');
+        animateCareStage('caring');
         btn.remove();
       };
 
@@ -216,9 +233,10 @@
       st.affection = clampVal(st.affection + affectionGain);
       st.boredom = 0;
       st.activity = '蹦蹦跳跳接住滿滿愛心 💖';
+      st.mood = 'happy';
       saveCareLocalStore(st);
       updateCareUiDisplay();
-      animateCareStage('😸');
+      animateCareStage('happy');
 
       var actualE = st.energy - beforeE;
       var msg = '💖 10 秒挑戰結束！共接到 ' + heartScore + ' 顆愛心，桌寵活力 +' + actualE + '（目前 ' + st.energy + '）、好感度 +' + affectionGain + '！';
