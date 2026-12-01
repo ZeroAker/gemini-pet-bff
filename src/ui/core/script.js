@@ -714,6 +714,7 @@
 
     var lastSyncedActiveAt = '';
     var isSyncingHistory = false;
+    var hasCompletedInitialHistorySync = false;
 
     var lastKnownSyncedBotKey = '';
 
@@ -758,17 +759,22 @@
             lastKnownSyncedBotKey = nextKey;
           }
 
+          var isInitialSync = !hasCompletedInitialHistorySync;
+          hasCompletedInitialHistorySync = true;
+
           if (!sendBtn.disabled) {
             chatEl.innerHTML = '';
             if (filteredHistory.length === 0) {
+              isInitialHistoryHydrating = true;
               renderMessage('bot', '嗨主人！點右上角「設定」填入你的連線 Token 後，就可以正式開始聊天或點「🎮 餵食與遊戲」陪我玩囉！', '', Date.now());
+              isInitialHistoryHydrating = false;
             } else {
               isInitialHistoryHydrating = true;
               filteredHistory.forEach(function (item) {
                 renderMessage(item.role, item.text, item.meta, item.time, item.sticker || null);
               });
               isInitialHistoryHydrating = false;
-              if (prevKey && nextKey && nextKey !== prevKey && !isSameBotContent && window.DesktopAdapter && typeof window.DesktopAdapter.notifyBotMessage === 'function') {
+              if (!isInitialSync && prevKey && nextKey && nextKey !== prevKey && !isSameBotContent && window.DesktopAdapter && typeof window.DesktopAdapter.notifyBotMessage === 'function') {
                 window.DesktopAdapter.notifyBotMessage(nextLastBot.text, nextLastBot.sticker || null, nextKey);
               }
             }
