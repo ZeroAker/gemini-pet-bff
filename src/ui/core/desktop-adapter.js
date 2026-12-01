@@ -34,6 +34,8 @@
 
       var desktopModeActive = detectDesktopMode();
       var currentDesktopAvatarMood = 'idle';
+      var sleepyWakeTimer = null;
+      var SLEEPY_WAKE_DURATION_MS = 800;
       var lastPanelToggleAt = 0;
       var panelCloseTimer = null;
       var comicBubbleFadeTimer = null;
@@ -171,12 +173,30 @@
         }
       }
 
+      function applyDesktopAvatarLayer(emotionKey) {
+        if (!petReactEl) return;
+        var imgs = petReactEl.querySelectorAll('.pet-avatar-img[data-emotion]');
+        var matched = false;
+        for (var i = 0; i < imgs.length; i++) {
+          var isTarget = imgs[i].getAttribute('data-emotion') === emotionKey;
+          imgs[i].classList.toggle('active', isTarget);
+          if (isTarget) matched = true;
+        }
+        if (!matched && petAvatarImgEl) {
+          petAvatarImgEl.classList.add('active');
+        }
+        petReactEl.classList.remove('fx-chibi-pop');
+        void petReactEl.offsetWidth;
+        petReactEl.classList.add('fx-chibi-pop');
+      }
+
       function setDesktopMood(mood) {
         if (!desktopModeActive) return;
         var m = typeof normalizeMood === 'function' ? normalizeMood(mood) : String(mood || 'idle').toLowerCase();
         if (currentDesktopAvatarMood === m) {
           return;
         }
+        var prevMood = currentDesktopAvatarMood;
         currentDesktopAvatarMood = m;
 
         var validList = (typeof VALID_MOODS !== 'undefined' && Array.isArray(VALID_MOODS))
@@ -195,21 +215,30 @@
           });
           petBreatheEl.classList.add('mood-' + m);
         }
-        if (petReactEl) {
-          var imgs = petReactEl.querySelectorAll('.pet-avatar-img[data-emotion]');
-          var matched = false;
-          for (var i = 0; i < imgs.length; i++) {
-            var isTarget = imgs[i].getAttribute('data-emotion') === m;
-            imgs[i].classList.toggle('active', isTarget);
-            if (isTarget) matched = true;
+
+        if (m === 'sleepy') {
+          if (sleepyWakeTimer) {
+            clearTimeout(sleepyWakeTimer);
+            sleepyWakeTimer = null;
           }
-          if (!matched && petAvatarImgEl) {
-            petAvatarImgEl.classList.add('active');
-          }
-          petReactEl.classList.remove('fx-chibi-pop');
-          void petReactEl.offsetWidth;
-          petReactEl.classList.add('fx-chibi-pop');
+          applyDesktopAvatarLayer('sleepy');
+          return;
         }
+
+        if (sleepyWakeTimer) {
+          return;
+        }
+
+        if (prevMood === 'sleepy') {
+          applyDesktopAvatarLayer('sleepy_rub_eye');
+          sleepyWakeTimer = setTimeout(function () {
+            sleepyWakeTimer = null;
+            applyDesktopAvatarLayer(currentDesktopAvatarMood);
+          }, SLEEPY_WAKE_DURATION_MS);
+          return;
+        }
+
+        applyDesktopAvatarLayer(m);
       }
 
       function buildComicBubbleSignature(text, stickerObj) {
