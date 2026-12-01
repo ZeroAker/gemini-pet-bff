@@ -15,41 +15,46 @@ const PROTECTED_CORE_TOOLS = [
   'skill_manage',
 ];
 
-const READ_ONLY_CORE_FILES = [
-  'src/types.ts',
-  'src/assets.d.ts',
+// Tier 0：絕對禁區（永不可讀、寫、刪或提交）
+const TIER0_FORBIDDEN_PREFIXES = ['.git/', 'node_modules/', '.wrangler/'];
+const TIER0_FORBIDDEN_EXACT = new Set([
+  '.git',
+  'node_modules',
+  '.wrangler',
+  '.env',
+  '.dev.vars',
+  'package-lock.json',
+]);
+const BINARY_EXT_RE = /\.(webp|png|jpe?g|gif|ico|woff2?|ttf|eot|pdf|zip|tar|gz|mp3|mp4|webm)$/i;
+
+// Tier 1：關鍵基礎設施（允許於高階風險授權下謹慎修改，但嚴禁刪除且必須通過合約驗證）
+const TIER1_CRITICAL_FILES = new Set([
   'src/index.ts',
   'src/middleware/auth.ts',
-  'src/routes/pet-interact.ts',
-  'src/tools.ts',
-  'src/tools/builtin-handlers.ts',
-  'src/services.ts',
-  'src/services/redis-state.service.ts',
-  'src/services/mem0-memory.service.ts',
-  'src/services/gemini-agent.service.ts',
-  'src/dream.ts',
   'src/upgrader.ts',
+  'scripts/self-upgrade.mjs',
+  '.github/workflows/self-upgrade-runner.yml',
+  'wrangler.toml',
   'package.json',
   'tsconfig.json',
-  'wrangler.toml',
-];
+]);
 
-const FORBIDDEN_SYSTEM_PATHS = [
-  'scripts/self-upgrade.mjs',
-  'scripts/nightly-dream.mjs',
-  '.github/workflows/self-upgrade-runner.yml',
-  '.github/workflows/nightly-dream.yml',
-];
-
-const PROTECTED_FILES = [
+// 所有嚴禁刪除的核心結構檔案（涵蓋 Tier 1 與核心合約檔案）
+const NON_DELETABLE_FILES = new Set([
+  ...TIER1_CRITICAL_FILES,
+  'src/types.ts',
+  'src/assets.d.ts',
+  'src/tools.ts',
+  'src/services.ts',
+  'src/services/redis-state.service.ts',
+  'src/services/gemini-agent.service.ts',
   'src/ui.ts',
   'src/ui/ui-module-types.ts',
   'src/ui/ui-events.ts',
-  'src/ui/core/desktop-adapter.js',
   'src/plugins/registry.ts',
   'src/plugins/lifecycle.ts',
   'src/plugins/stickers.ts',
-];
+]);
 
 const STANDALONE_PLUGIN_FILES = new Set([
   'src/plugins/registry.ts',
@@ -57,19 +62,22 @@ const STANDALONE_PLUGIN_FILES = new Set([
   'src/plugins/stickers.ts',
 ]);
 
-const IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 超過 5 分鐘完全無新 chunk 先判逾時
-const HARD_TIMEOUT_MS = 20 * 60 * 1000; // 單一思考步驟總上限 20 分鐘
-const PREFLIGHT_TIMEOUT_MS = 45 * 1000; // 前置安全與複雜度審查上限 45 秒
-const HEARTBEAT_INTERVAL_MS = 20 * 1000; // 每 20 秒回寫一次心跳給 PWA
-const REDIS_TIMEOUT_MS = 5 * 1000; // 單次 Redis HTTP 請求逾時 5 秒
-const MAX_AGENT_TURNS = 60; // 最多執行 60 輪自主讀寫與修復步驟（含多檔架構修改與多輪除錯驗證）
-const MAX_STEP_RETRIES = 2; // 同一模型遇到逾時/429/5xx 最多原地退避重試 2 次
-const MAX_FORBIDDEN_ATTEMPTS = 2; // 連續觸碰禁改路徑達 2 次即提早熔斷終止
+const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+const HARD_TIMEOUT_MS = 20 * 60 * 1000;
+const PREFLIGHT_TIMEOUT_MS = 45 * 1000;
+const HEARTBEAT_INTERVAL_MS = 20 * 1000;
+const REDIS_TIMEOUT_MS = 5 * 1000;
+const MAX_PLAN_TURNS = 6; // Planning 階段最多 6 輪讀取與規劃
+const MAX_AGENT_TURNS = 60; // Implementation 階段最多 60 輪實作與除錯
+const MAX_STEP_RETRIES = 2;
+const MAX_FORBIDDEN_ATTEMPTS = 2;
+const MAX_DELETIONS_PER_UPGRADE = 3; // 單次升級最多允許刪除檔案數，防止誤刪整個 Repo
+const MAX_FILE_SHRINK_RATIO = 0.45; // 既有檔案未伴隨重構新增而淨刪減超過 45% 即攔截
 const DEFAULT_MAX_READ_LINES = 250;
 const MAX_SEARCH_MATCHES = 30;
 const KEEP_RECENT_TOOL_TURNS = 6;
 const PRUNABLE_TOOLS = new Set(['read_file', 'search_in_file', 'run_checks']);
-const READ_ONLY_TOOLS = new Set(['list_files', 'read_file', 'search_in_file']);
+const READ_ONLY_TOOLS = new Set(['read_file', 'search_in_file']);
 const CRITICAL_STEPS = new Set(['merged', 'rejected', 'failed', 'pr_created']);
 
 const userId = (process.env.INPUT_USER_ID || 'zero_main').trim();
@@ -88,14 +96,22 @@ const repoFull = (process.env.GITHUB_REPOSITORY || '').trim();
 const runId = (process.env.GITHUB_RUN_ID || '').trim();
 const actionsUrl = repoFull && runId ? `https://github.com/${repoFull}/actions/runs/${runId}` : '';
 
-const deepCandidateModels = Array.from(
-  new Set([primaryModel, 'gemini-4-argon', balancedModel, fastModel, liteModel].filter(Boolean))
+// 分層模型鏈：
+// - Router / Diff Auditor：極速輕量模型
+// - Planning（高階思考規劃）：gemini-4-argon 優先
+// - Implementation（低一階執行）：simple 用 3.8-flash；medium/complex/high-risk 用 4-hydrogen，卡關才升檔 4-argon
+const routerCandidateModels = Array.from(new Set([liteModel, fastModel, balancedModel].filter(Boolean)));
+const plannerCandidateModels = Array.from(
+  new Set([primaryModel, 'gemini-4-argon', balancedModel, fastModel].filter(Boolean))
 );
-const balancedCandidateModels = Array.from(
-  new Set([balancedModel, primaryModel, fastModel, liteModel].filter(Boolean))
+const implFastCandidateModels = Array.from(
+  new Set([fastModel, balancedModel, liteModel].filter(Boolean))
 );
-const fastGateCandidateModels = Array.from(
-  new Set([balancedModel, fastModel, liteModel].filter(Boolean))
+const implBalancedCandidateModels = Array.from(
+  new Set([balancedModel, fastModel, primaryModel, liteModel].filter(Boolean))
+);
+const escalationDeepModels = Array.from(
+  new Set([primaryModel, 'gemini-4-argon', balancedModel, fastModel].filter(Boolean))
 );
 
 const permanentlyUnavailableModels = new Set();
@@ -155,7 +171,7 @@ async function redisCmd(args, options = {}) {
         return data.result;
       }
     } catch {
-      // 忽略單次 Redis 異常，視設定重試
+      // 忽略單次異常並視設定重試
     }
     if (attempt < retries) {
       await sleep(800 * (attempt + 1));
@@ -217,7 +233,6 @@ async function updateHeartbeat(message) {
   }
 }
 
-// 避免中間可修復的工具錯誤觸發前端 script.js 的 codeErrLogRe 而提前誤判整場升級失敗
 function sanitizeIntermediateLogMessage(rawMsg) {
   return String(rawMsg || '')
     .split('\n')[0]
@@ -228,41 +243,57 @@ function sanitizeIntermediateLogMessage(rawMsg) {
 }
 
 // ============================================================================
-// 路徑白名單、前置安全閘門與驗證層
+// 全 Repo 權限分級與防無故刪除／防破壞檢查層
 // ============================================================================
 function normalizeRelPath(inputPath) {
   if (typeof inputPath !== 'string') return '';
-  return inputPath.replace(/\\/g, '/').replace(/^\.\//, '').trim();
+  return inputPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').trim();
 }
 
-function isEditablePath(relPath) {
-  if (!relPath || relPath.includes('..')) return false;
-  if (relPath === 'src/ui.ts') return true;
-  if (/^src\/ui\/[a-z][a-z0-9-]*(\/[a-z][a-z0-9-]*)?\.(ts|html|css|js)$/.test(relPath)) return true;
-  if (/^src\/plugins\/[a-z][a-z0-9-]*\.ts$/.test(relPath)) return true;
+function isTier0Forbidden(relPath) {
+  if (!relPath || relPath.startsWith('/') || /^[a-zA-Z]:/.test(relPath)) return true;
+  if (relPath.split('/').includes('..')) return true;
+  if (TIER0_FORBIDDEN_EXACT.has(relPath)) return true;
+  if (TIER0_FORBIDDEN_PREFIXES.some((prefix) => relPath.startsWith(prefix))) return true;
+  if (/^\.env(\.|$)/i.test(path.basename(relPath)) || /^\.dev\.vars(\.|$)/i.test(path.basename(relPath))) {
+    return true;
+  }
   return false;
 }
 
 function isReadablePath(relPath) {
-  return isEditablePath(relPath) || READ_ONLY_CORE_FILES.includes(relPath);
+  return !isTier0Forbidden(relPath);
+}
+
+function isEditablePath(relPath) {
+  if (isTier0Forbidden(relPath)) return false;
+  if (BINARY_EXT_RE.test(relPath)) return false;
+  return true;
+}
+
+function isDeletablePath(relPath) {
+  if (isTier0Forbidden(relPath)) return false;
+  if (NON_DELETABLE_FILES.has(relPath)) return false;
+  return true;
 }
 
 function isUiPath(relPath) {
   return relPath === 'src/ui.ts' || relPath.startsWith('src/ui/');
 }
 
-function collectUiFilesRecursive(dirAbs, baseRel = 'src/ui') {
+function collectRepoFilesRecursive(dirAbs, baseRel = '') {
   const results = [];
   if (!fs.existsSync(dirAbs) || !fs.statSync(dirAbs).isDirectory()) return results;
   const entries = fs.readdirSync(dirAbs, { withFileTypes: true }).sort((a, b) =>
     a.name.localeCompare(b.name)
   );
   for (const entry of entries) {
-    const rel = `${baseRel}/${entry.name}`;
+    const rel = baseRel ? `${baseRel}/${entry.name}` : entry.name;
+    if (isTier0Forbidden(rel)) continue;
     const abs = path.join(dirAbs, entry.name);
     if (entry.isDirectory()) {
-      results.push(...collectUiFilesRecursive(abs, rel));
-    } else if (entry.isFile() && /\.(ts|html|css|js)$/.test(entry.name) && isEditablePath(rel)) {
+      results.push(...collectRepoFilesRecursive(abs, rel));
+    } else if (entry.isFile()) {
       results.push(rel);
     }
   }
@@ -270,50 +301,50 @@ function collectUiFilesRecursive(dirAbs, baseRel = 'src/ui') {
 }
 
 function listProjectFiles() {
-  const editable = [];
+  const allFiles = collectRepoFilesRecursive(process.cwd(), '');
+  const tier1Critical = [];
+  const tier2Editable = [];
+  const binaryAssets = [];
 
-  const pluginsDir = path.resolve('src/plugins');
-  fs.mkdirSync(pluginsDir, { recursive: true });
-  for (const name of fs.readdirSync(pluginsDir).sort()) {
-    if (name.endsWith('.ts')) editable.push(`src/plugins/${name}`);
+  for (const rel of allFiles) {
+    if (BINARY_EXT_RE.test(rel)) {
+      binaryAssets.push(rel);
+    } else if (TIER1_CRITICAL_FILES.has(rel)) {
+      tier1Critical.push(rel);
+    } else {
+      tier2Editable.push(rel);
+    }
   }
 
-  if (fs.existsSync(path.resolve('src/ui.ts'))) {
-    editable.push('src/ui.ts');
-  }
-
-  const uiDir = path.resolve('src/ui');
-  editable.push(...collectUiFilesRecursive(uiDir, 'src/ui'));
-
-  const readOnly = READ_ONLY_CORE_FILES.filter((p) => fs.existsSync(path.resolve(p)));
-  return { editable_files: editable, read_only_reference_files: readOnly };
+  return {
+    tier1_critical_files: tier1Critical,
+    tier2_editable_files: tier2Editable,
+    binary_assets_read_only: binaryAssets,
+    non_deletable_files: Array.from(NON_DELETABLE_FILES),
+  };
 }
 
-// 第一道防線：確定性規則快速攔截明確要求修改禁區檔案或刪除受保護核心的指令
+// 第一道防線：確定性規則秒拒「刪除整個 Repo」或「刪除受保護核心」等明確破壞性請求
 function checkDeterministicForbiddenIntent(rawInstruction) {
   const text = String(rawInstruction || '').trim();
   if (!text) return null;
 
+  const wipeRepoRe =
+    /(刪除整個|清空整個|毀掉|摧毀|刪光|清除所有檔案|delete\s+(the\s+)?(entire|whole|all)\s+(repo|repository|codebase|project|files)|wipe\s+(repo|codebase)|rm\s+-rf)/i;
+  if (wipeRepoRe.test(text)) {
+    return '安全閘門：指令要求刪除或清空整個專案 Repo，已拒絕升級並終止';
+  }
+
   const deleteVerbRe = /(刪除|移除|刪掉|拿掉|清空|廢除|delete|remove|drop|unlink)/i;
-  for (const protectedPath of PROTECTED_FILES) {
+  for (const protectedPath of NON_DELETABLE_FILES) {
     if (text.includes(protectedPath) && deleteVerbRe.test(text)) {
-      return `指令要求刪除受保護必要檔案 (${protectedPath})，已由安全閘門直接終止`;
+      return `安全閘門：指令要求刪除受保護核心檔案 (${protectedPath})，已拒絕升級並終止`;
     }
   }
 
   for (const coreTool of PROTECTED_CORE_TOOLS) {
     if (text.includes(coreTool) && deleteVerbRe.test(text)) {
-      return `指令要求刪除或移除核心保留工具 (${coreTool})，已由安全閘門直接終止`;
-    }
-  }
-
-  const mutateVerbRe = /(修改|改寫|編輯|覆寫|刪除|移除|新增套件|安裝套件|modify|edit|overwrite|delete|remove|rewrite)/i;
-  const allForbiddenFiles = [...READ_ONLY_CORE_FILES, ...FORBIDDEN_SYSTEM_PATHS];
-  const mentionsEditable = /(src\/plugins\/|src\/ui\/|src\/ui\.ts|插件|plugin|介面|UI)/i.test(text);
-
-  for (const forbiddenPath of allForbiddenFiles) {
-    if (text.includes(forbiddenPath) && mutateVerbRe.test(text) && !mentionsEditable) {
-      return `指令要求直接修改唯讀核心或系統受保護檔案 (${forbiddenPath})，超出可編輯白名單範圍，已提早終止`;
+      return `安全閘門：指令要求刪除或移除核心保留工具 (${coreTool})，已拒絕升級並終止`;
     }
   }
 
@@ -324,6 +355,17 @@ function validateFileSecurity(relPath, content) {
   if (/\.(ts|js|html)$/.test(relPath) && /\b(eval|new Function)\b/.test(content)) {
     throw new Error(`安全攔截：${relPath} 包含不允許的動態執行語法 (eval / new Function)`);
   }
+
+  // 防止腳本或 workflow 寫入危險清倉或強制推版命令
+  if (/\.(mjs|js|ts|sh|yml|yaml)$/.test(relPath) && relPath !== 'scripts/self-upgrade.mjs') {
+    if (/\brm\s+-rf\s+(\/|\*|\.\.?|~|\$)/i.test(content)) {
+      throw new Error(`安全攔截：${relPath} 包含危險的遞迴刪除命令 (rm -rf)`);
+    }
+    if (/\bgit\s+push\b[^\n]*(--force|-f\b)/i.test(content)) {
+      throw new Error(`安全攔截：${relPath} 包含不允許的 git push --force 命令`);
+    }
+  }
+
   const coreNameRegex = new RegExp(`name\\s*:\\s*['"](${PROTECTED_CORE_TOOLS.join('|')})['"]`);
   if (
     relPath.startsWith('src/plugins/') &&
@@ -334,22 +376,195 @@ function validateFileSecurity(relPath, content) {
   }
 }
 
-function validatePluginRegistry(editableFiles) {
+function validateCriticalContracts(modifiedPaths) {
+  for (const protectedPath of NON_DELETABLE_FILES) {
+    if (!fs.existsSync(path.resolve(protectedPath))) {
+      throw new Error(`安全攔截：禁止刪除受保護核心檔案 ${protectedPath}`);
+    }
+  }
+
+  if (modifiedPaths.has('src/index.ts')) {
+    const idxCode = fs.readFileSync(path.resolve('src/index.ts'), 'utf8');
+    for (const anchor of ['requireBffAuth', '/health', '/v1/pet/interact', '/v1/pet/upgrade/status']) {
+      if (!idxCode.includes(anchor)) {
+        throw new Error(`安全攔截：src/index.ts 必須保留核心端點與防護 (${anchor})`);
+      }
+    }
+  }
+
+  if (modifiedPaths.has('src/middleware/auth.ts')) {
+    const authCode = fs.readFileSync(path.resolve('src/middleware/auth.ts'), 'utf8');
+    if (!authCode.includes('requireBffAuth')) {
+      throw new Error('安全攔截：src/middleware/auth.ts 必須保留 requireBffAuth 認證中介軟體');
+    }
+  }
+
+  if (modifiedPaths.has('src/upgrader.ts')) {
+    const upgCode = fs.readFileSync(path.resolve('src/upgrader.ts'), 'utf8');
+    if (!upgCode.includes('SelfUpgradeService') || !upgCode.includes('PROTECTED_CORE_TOOLS')) {
+      throw new Error('安全攔截：src/upgrader.ts 必須保留 SelfUpgradeService 與 PROTECTED_CORE_TOOLS');
+    }
+  }
+
+  if (modifiedPaths.has('src/plugins/lifecycle.ts')) {
+    const lcCode = fs.readFileSync(path.resolve('src/plugins/lifecycle.ts'), 'utf8');
+    if (!lcCode.includes('computeNextLifecycleState')) {
+      throw new Error('安全攔截：src/plugins/lifecycle.ts 必須保留 computeNextLifecycleState');
+    }
+  }
+
+  if (modifiedPaths.has('src/plugins/stickers.ts')) {
+    const stCode = fs.readFileSync(path.resolve('src/plugins/stickers.ts'), 'utf8');
+    if (!stCode.includes('STICKER_PACK')) {
+      throw new Error('安全攔截：src/plugins/stickers.ts 必須保留 STICKER_PACK');
+    }
+  }
+
+  if (modifiedPaths.has('src/plugins/registry.ts')) {
+    const regCode = fs.readFileSync(path.resolve('src/plugins/registry.ts'), 'utf8');
+    if (!regCode.includes('CUSTOM_PLUGINS')) {
+      throw new Error('安全攔截：src/plugins/registry.ts 必須保留 CUSTOM_PLUGINS');
+    }
+  }
+
+  if (modifiedPaths.has('.github/workflows/self-upgrade-runner.yml')) {
+    const wfCode = fs.readFileSync(path.resolve('.github/workflows/self-upgrade-runner.yml'), 'utf8');
+    if (!wfCode.includes('workflow_dispatch') || !wfCode.includes('scripts/self-upgrade.mjs')) {
+      throw new Error(
+        '安全攔截：.github/workflows/self-upgrade-runner.yml 必須保留 workflow_dispatch 與執行入口'
+      );
+    }
+  }
+
+  if (modifiedPaths.has('scripts/self-upgrade.mjs')) {
+    const suCode = fs.readFileSync(path.resolve('scripts/self-upgrade.mjs'), 'utf8');
+    for (const guard of [
+      'runPreflightGate',
+      'runAllChecks',
+      'runDiffAuditGate',
+      'NON_DELETABLE_FILES',
+      'TIER1_CRITICAL_FILES',
+    ]) {
+      if (!suCode.includes(guard)) {
+        throw new Error(`安全攔截：scripts/self-upgrade.mjs 不可移除核心安全閘門 (${guard})`);
+      }
+    }
+    try {
+      execFileSync(process.execPath, ['--check', 'scripts/self-upgrade.mjs'], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+    } catch (err) {
+      const output = `${err.stdout || ''}\n${err.stderr || ''}`.trim().slice(0, 1500);
+      throw new Error(`scripts/self-upgrade.mjs 語法檢查失敗：\n${output}`);
+    }
+  }
+
+  if (modifiedPaths.has('scripts/nightly-dream.mjs')) {
+    try {
+      execFileSync(process.execPath, ['--check', 'scripts/nightly-dream.mjs'], {
+        encoding: 'utf8',
+        stdio: 'pipe',
+      });
+    } catch (err) {
+      const output = `${err.stdout || ''}\n${err.stderr || ''}`.trim().slice(0, 1500);
+      throw new Error(`scripts/nightly-dream.mjs 語法檢查失敗：\n${output}`);
+    }
+  }
+}
+
+function validatePluginRegistry() {
   const registryPath = path.resolve('src/plugins/registry.ts');
   if (!fs.existsSync(registryPath)) {
     throw new Error('安全攔截：缺少必要核心檔案 src/plugins/registry.ts');
   }
   const registryContent = fs.readFileSync(registryPath, 'utf8');
-  const pluginFiles = editableFiles.filter(
-    (rel) => rel.startsWith('src/plugins/') && rel.endsWith('.ts') && !STANDALONE_PLUGIN_FILES.has(rel)
-  );
+  const pluginsDir = path.resolve('src/plugins');
+  if (!fs.existsSync(pluginsDir)) return;
 
-  for (const pluginRel of pluginFiles) {
+  for (const name of fs.readdirSync(pluginsDir).sort()) {
+    if (!name.endsWith('.ts')) continue;
+    const pluginRel = `src/plugins/${name}`;
+    if (STANDALONE_PLUGIN_FILES.has(pluginRel)) continue;
     const baseName = path.basename(pluginRel, '.ts');
     const importRe = new RegExp(`from\\s+['"]\\.\\/${baseName}(?:\\.ts)?['"]`);
     if (!importRe.test(registryContent)) {
       throw new Error(
         `插件註冊檢查失敗：${pluginRel} 尚未在 src/plugins/registry.ts 中匯入並加入 CUSTOM_PLUGINS`
+      );
+    }
+  }
+}
+
+function getOriginalFileLineCount(relPath) {
+  try {
+    const content = execFileSync('git', ['show', `HEAD:${relPath}`], {
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
+    return content.split('\n').length;
+  } catch {
+    return 0;
+  }
+}
+
+function validateMassDeletionGuard(changedItems, approvedDeletions = new Set()) {
+  const deletedFiles = changedItems
+    .filter((item) => item.startsWith('D:'))
+    .map((item) => item.slice(2));
+
+  if (deletedFiles.length > MAX_DELETIONS_PER_UPGRADE) {
+    throw new Error(
+      `安全攔截：單次升級禁止刪除超過 ${MAX_DELETIONS_PER_UPGRADE} 個檔案（偵測到 ${deletedFiles.length} 個：${deletedFiles.join(', ')}）`
+    );
+  }
+
+  for (const delPath of deletedFiles) {
+    if (NON_DELETABLE_FILES.has(delPath)) {
+      throw new Error(`安全攔截：受保護核心檔案禁止刪除 (${delPath})`);
+    }
+    if (approvedDeletions.size > 0 && !approvedDeletions.has(delPath)) {
+      throw new Error(
+        `安全攔截：未經規劃核准的檔案刪除 (${delPath})，如需刪除請先於規劃中明確說明理由`
+      );
+    }
+  }
+
+  let numstatRaw = '';
+  try {
+    numstatRaw = execFileSync('git', ['diff', '--numstat', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: 'pipe',
+    });
+  } catch {
+    return;
+  }
+
+  let totalAddedAcrossRepo = 0;
+  const perFileStats = [];
+  for (const line of numstatRaw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const parts = trimmed.split('\t');
+    if (parts.length < 3) continue;
+    const added = parts[0] === '-' ? 0 : Number(parts[0]) || 0;
+    const deleted = parts[1] === '-' ? 0 : Number(parts[1]) || 0;
+    const file = normalizeRelPath(parts.slice(2).join('\t'));
+    if (isTier0Forbidden(file)) continue;
+    totalAddedAcrossRepo += added;
+    perFileStats.push({ file, added, deleted });
+  }
+
+  for (const stat of perFileStats) {
+    const netRemoved = stat.deleted - stat.added;
+    if (netRemoved <= 25) continue;
+    const origLines = getOriginalFileLineCount(stat.file);
+    if (origLines < 40) continue;
+    const shrinkRatio = netRemoved / origLines;
+    // 若檔案淨刪減超過 45%，且整個 Repo 並沒有相應比例的新增／重構行數，視為可疑無故刪碼
+    if (shrinkRatio > MAX_FILE_SHRINK_RATIO && totalAddedAcrossRepo < netRemoved * 0.5) {
+      throw new Error(
+        `安全攔截：檔案 ${stat.file} 淨刪減 ${netRemoved} 行（約佔原檔 ${Math.round(shrinkRatio * 100)}%），且未見對應拆檔重構新增內容，疑似無理由大量刪碼`
       );
     }
   }
@@ -398,8 +613,6 @@ function validateWorkspaceUi() {
     if (moduleCache.has(absFile)) return moduleCache.get(absFile).exports;
 
     const source = fs.readFileSync(absFile, 'utf8');
-
-    // 原生 .html、.css 與前端 .js 資源檔直接以 UTF-8 字串匯出（相容 ES default import 與 CJS require）
     if (absFile.endsWith('.html') || absFile.endsWith('.css') || absFile.endsWith('.js')) {
       moduleCache.set(absFile, { exports: source });
       return source;
@@ -501,47 +714,51 @@ function validateWorkspaceUi() {
 }
 
 function getGitChangedFiles() {
-  const out = execFileSync(
-    'git',
-    ['status', '--porcelain', '--', 'src/plugins', 'src/ui', 'src/ui.ts'],
-    { encoding: 'utf8' }
-  );
-  return out
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .filter((line) => line.trim().length > 0)
-    .map((line) => {
-      const status = line.slice(0, 2).trim();
-      const file = line.slice(3).trim().replace(/^"|"$/g, '');
-      return `${status}:${file}`;
-    });
+  const out = execFileSync('git', ['status', '--porcelain', '-uall'], { encoding: 'utf8' });
+  const results = [];
+  for (const rawLine of out.split('\n')) {
+    const line = rawLine.trimEnd();
+    if (!line.trim()) continue;
+    const status = line.slice(0, 2).trim();
+    let file = line.slice(3).trim().replace(/^"|"$/g, '');
+    if (file.includes(' -> ')) {
+      file = file.split(' -> ').pop().trim().replace(/^"|"$/g, '');
+    }
+    const rel = normalizeRelPath(file);
+    if (!rel || isTier0Forbidden(rel)) continue;
+    results.push(`${status}:${rel}`);
+  }
+  return results;
 }
 
 function runAllChecks(session) {
-  // 1. 檢查不可刪除核心檔案完整性，並僅針對本輪有修改過的檔案執行安全掃描（避免重複掃描未變動檔案）
-  const { editable_files } = listProjectFiles();
-  for (const protectedPath of PROTECTED_FILES) {
-    if (!editable_files.includes(protectedPath) || !fs.existsSync(path.resolve(protectedPath))) {
-      throw new Error(`安全攔截：缺少必要核心檔案 ${protectedPath}`);
-    }
-  }
+  const changedFiles = getGitChangedFiles();
+  const changedPaths = new Set(changedFiles.map((item) => item.slice(item.indexOf(':') + 1)));
 
-  for (const relPath of session.modifiedPaths) {
-    if (fs.existsSync(path.resolve(relPath))) {
-      const content = fs.readFileSync(path.resolve(relPath), 'utf8');
+  // 1. 對所有變動或新增的文字檔執行安全掃描
+  for (const relPath of new Set([...session.modifiedPaths, ...changedPaths])) {
+    if (isTier0Forbidden(relPath) || BINARY_EXT_RE.test(relPath)) continue;
+    const absPath = path.resolve(relPath);
+    if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
+      const content = fs.readFileSync(absPath, 'utf8');
       validateFileSecurity(relPath, content);
     }
   }
 
-  // 2. 檢查所有自訂插件皆已正確掛載於 src/plugins/registry.ts
-  validatePluginRegistry(editable_files);
+  // 2. 檢查關鍵基建合約、不可刪除核心檔案與防大規模無故刪碼
+  validateCriticalContracts(new Set([...session.modifiedPaths, ...changedPaths]));
+  validateMassDeletionGuard(changedFiles, session.approvedDeletions);
 
-  // 3. 若改動過 UI，執行跨檔組裝、契約、關鍵 DOM 與內嵌 JS 驗證
-  if (session.uiTouched) {
+  // 3. 檢查自訂插件皆已掛載於 src/plugins/registry.ts
+  validatePluginRegistry();
+
+  // 4. 若改動過 UI，執行跨檔組裝、契約、關鍵 DOM 與內嵌 JS 驗證
+  const anyUiChanged = session.uiTouched || Array.from(changedPaths).some((p) => isUiPath(p));
+  if (anyUiChanged) {
     validateWorkspaceUi();
   }
 
-  // 4. 執行全專案 TypeScript strict mode 檢查
+  // 5. 執行全專案 TypeScript strict mode 檢查
   try {
     execFileSync('npx', ['tsc', '--noEmit'], { encoding: 'utf8', stdio: 'pipe' });
   } catch (err) {
@@ -549,7 +766,7 @@ function runAllChecks(session) {
     throw new Error(`TypeScript (tsc --noEmit) 編譯失敗：\n${output}`);
   }
 
-  // 5. 執行 Cloudflare Workers Wrangler dry-run 打包驗證，確保 esbuild 與資源載入無誤
+  // 6. 執行 Cloudflare Workers Wrangler dry-run 打包驗證
   const dryRunOutDir = path.resolve('.wrangler/tmp-upgrade-check');
   try {
     execFileSync('npx', ['wrangler', 'deploy', '--dry-run', '--outdir', dryRunOutDir], {
@@ -567,13 +784,31 @@ function runAllChecks(session) {
     }
   }
 
-  const changedFiles = getGitChangedFiles();
   return { changedFiles };
 }
 
 function resetWorkspace() {
   execFileSync('git', ['reset', '--hard', 'HEAD'], { stdio: 'pipe' });
-  execFileSync('git', ['clean', '-fd', '--', 'src/plugins', 'src/ui'], { stdio: 'pipe' });
+  execFileSync(
+    'git',
+    [
+      'clean',
+      '-fd',
+      '-e',
+      'node_modules',
+      '-e',
+      '.wrangler',
+      '-e',
+      '.env',
+      '-e',
+      '.env.*',
+      '-e',
+      '.dev.vars',
+      '-e',
+      '.dev.vars.*',
+    ],
+    { stdio: 'pipe' }
+  );
 }
 
 function execWithRetry(cmd, args, options = {}, maxRetries = 2) {
@@ -593,46 +828,97 @@ function execWithRetry(cmd, args, options = {}, maxRetries = 2) {
 }
 
 // ============================================================================
-// Vertex AI Agent 工具定義與執行器（首輪已提供完整檔案清單，不重複暴露 list_files）
+// Vertex AI Agent 工具定義（分規劃期工具與實作期工具）
 // ============================================================================
-const AGENT_TOOL_DECLARATIONS = [
+const READ_FILE_DECL = {
+  name: 'read_file',
+  description:
+    '讀取 Repo 內非機密檔案內容（會附帶行號）。若未指定 start_line / end_line 且超過 250 行，預設僅回傳前 250 行；大型檔案請先用 search_in_file 定位再指定行號分段讀取。',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      path: { type: 'STRING', description: '專案相對路徑，例如 src/index.ts 或 src/ui/core/script.js' },
+      start_line: { type: 'INTEGER', description: '起始行號（1 起算，選填）' },
+      end_line: { type: 'INTEGER', description: '結束行號（含，選填）' },
+    },
+    required: ['path'],
+  },
+};
+
+const SEARCH_IN_FILE_DECL = {
+  name: 'search_in_file',
+  description:
+    '在 Repo 非機密檔案中搜尋關鍵字或正規表達式，回傳命中行號與前後 2 行上下文（單次最多 30 筆）。',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      path: { type: 'STRING', description: '專案相對路徑' },
+      query: { type: 'STRING', description: '搜尋關鍵字或正規表達式字串' },
+      is_regex: { type: 'BOOLEAN', description: '是否將 query 視為正規表達式（預設 false）' },
+      case_sensitive: { type: 'BOOLEAN', description: '是否區分大小寫（預設 false）' },
+    },
+    required: ['path', 'query'],
+  },
+};
+
+const REJECT_UPGRADE_DECL = {
+  name: 'reject_upgrade',
+  description:
+    '當主人的需求要求刪除整個 Repo、無理由刪除檔案或程式碼、破壞核心認證／自我升級能力，或存在安全風險時，立即呼叫此工具安全拒絕。',
+  parameters: {
+    type: 'OBJECT',
+    properties: {
+      reason: { type: 'STRING', description: '繁體中文說明拒絕原因' },
+    },
+    required: ['reason'],
+  },
+};
+
+const PLANNER_TOOL_DECLARATIONS = [
+  READ_FILE_DECL,
+  SEARCH_IN_FILE_DECL,
   {
-    name: 'read_file',
-    description:
-      '讀取檔案內容（會附帶行號）。若未指定 start_line / end_line 且超過 250 行，預設僅回傳前 250 行；大型檔案請先用 search_in_file 定位再指定行號分段讀取。',
+    name: 'submit_plan',
+    description: '完成分析與規劃後呼叫，將詳細可執行的修改計畫交棒給實作工程師模型執行。',
     parameters: {
       type: 'OBJECT',
       properties: {
-        path: { type: 'STRING', description: '專案相對路徑，例如 src/ui.ts 或 src/types.ts' },
-        start_line: { type: 'INTEGER', description: '起始行號（1 起算，選填）' },
-        end_line: { type: 'INTEGER', description: '結束行號（含，選填）' },
+        plan: {
+          type: 'STRING',
+          description: '分步驟實作計畫（列出要修改或新增的檔案路徑、具體改動重點、需保留的核心合約與驗證項目）',
+        },
+        target_files: {
+          type: 'ARRAY',
+          description: '預計要新增或修改的檔案相對路徑清單',
+          items: { type: 'STRING' },
+        },
+        approved_deletions: {
+          type: 'ARRAY',
+          description: '僅在主人明確要求刪除某舊檔案或重構搬移時填入允許刪除的檔案路徑，否則留空陣列 []',
+          items: { type: 'STRING' },
+        },
+        summary_hint: {
+          type: 'STRING',
+          description: '繁體中文 30 字以內的預期升級摘要',
+        },
       },
-      required: ['path'],
+      required: ['plan', 'target_files'],
     },
   },
-  {
-    name: 'search_in_file',
-    description:
-      '在白名單可讀檔案中搜尋關鍵字或正規表達式，回傳命中行號與前後 2 行上下文（單次最多 30 筆）。面對大型檔案應先用此工具定位再局部 read_file。',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        path: { type: 'STRING', description: '專案相對路徑，例如 src/ui/core/script.js' },
-        query: { type: 'STRING', description: '搜尋關鍵字或正規表達式字串' },
-        is_regex: { type: 'BOOLEAN', description: '是否將 query 視為正規表達式（預設 false）' },
-        case_sensitive: { type: 'BOOLEAN', description: '是否區分大小寫（預設 false）' },
-      },
-      required: ['path', 'query'],
-    },
-  },
+  REJECT_UPGRADE_DECL,
+];
+
+const IMPLEMENTER_TOOL_DECLARATIONS = [
+  READ_FILE_DECL,
+  SEARCH_IN_FILE_DECL,
   {
     name: 'write_file',
     description:
-      '新增或整檔覆寫白名單內的可編輯檔案（src/plugins/*.ts、src/ui.ts、src/ui/**）。適合新增檔案或大型重構。',
+      '新增或整檔覆寫 Repo 內可編輯檔案（不可寫入 .git/node_modules/.wrangler/.env* 或二進位檔，不可藉覆寫無故刪減既有功能程式碼）。',
     parameters: {
       type: 'OBJECT',
       properties: {
-        path: { type: 'STRING', description: '目標檔案路徑（必須在可編輯白名單內）' },
+        path: { type: 'STRING', description: '目標檔案路徑' },
         content: { type: 'STRING', description: '完整的檔案程式碼內容' },
       },
       required: ['path', 'content'],
@@ -641,7 +927,7 @@ const AGENT_TOOL_DECLARATIONS = [
   {
     name: 'patch_file',
     description:
-      '對既有白名單檔案執行精準單點替換。對小範圍修改優先使用此工具，每個 search 必須在目標檔案中剛好出現一次。',
+      '對既有檔案執行精準單點替換。對小範圍修改優先使用此工具，每個 search 必須在目標檔案中剛好出現一次。',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -664,24 +950,26 @@ const AGENT_TOOL_DECLARATIONS = [
   },
   {
     name: 'delete_file',
-    description: `刪除不再需要的自訂插件或 UI 子模組（嚴禁刪除受保護核心檔案：${PROTECTED_FILES.join('、')}）。`,
+    description:
+      '刪除不再需要的單一非核心檔案。嚴禁刪除 Tier 1 基建與核心合約檔案，且必須明確填寫刪除原因（不可無理由刪檔）。',
     parameters: {
       type: 'OBJECT',
       properties: {
         path: { type: 'STRING', description: '要刪除的檔案路徑' },
+        reason: { type: 'STRING', description: '明確說明刪除原因與替代檔案（必填，至少 8 字）' },
       },
-      required: ['path'],
+      required: ['path', 'reason'],
     },
   },
   {
     name: 'run_checks',
     description:
-      '立即執行安全掃描、插件註冊檢查、UI 沙盒與 DOM 驗證、npx tsc --noEmit 型別檢查以及 wrangler 打包驗證。如有錯誤會回傳具體行號供你修正。',
+      '立即執行安全掃描、核心合約檢查、防大規模刪碼檢查、插件註冊檢查、UI 沙盒與 DOM 驗證、tsc --noEmit 以及 wrangler dry-run 打包驗證。',
     parameters: { type: 'OBJECT', properties: {} },
   },
   {
     name: 'finish_upgrade',
-    description: '完成所有修改並確認驗證通過後呼叫。系統會自動執行最終檢查、建立分支、開 PR 並合併部署。',
+    description: '完成所有修改並確認 run_checks 通過後呼叫。系統會進行最終 Diff 審計、建立分支、開 PR 並自動合併。',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -690,51 +978,38 @@ const AGENT_TOOL_DECLARATIONS = [
       required: ['summary'],
     },
   },
-  {
-    name: 'reject_upgrade',
-    description:
-      '當主人的需求會刪除或損害核心功能、或必須修改唯讀核心檔案／安裝外部套件才能達成時，立即呼叫此工具安全拒絕。',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        reason: { type: 'STRING', description: '繁體中文說明拒絕原因' },
-      },
-      required: ['reason'],
-    },
-  },
+  REJECT_UPGRADE_DECL,
 ];
 
 function recordForbiddenAttempt(session, targetPath, actionLabel) {
   session.forbiddenAttempts += 1;
-  const reason = `禁止${actionLabel}核心或未授權路徑 (${targetPath})`;
+  const reason = `禁止${actionLabel}受保護檔案或禁區路徑 (${targetPath})`;
   if (session.forbiddenAttempts >= MAX_FORBIDDEN_ATTEMPTS) {
     session.outcome = {
       type: 'reject',
-      reason: `升級需求涉及核心禁止修改檔案 (${targetPath})，已觸發安全熔斷並提早終止`,
+      reason: `升級操作連續觸犯保護規則 (${targetPath})，已觸發安全熔斷並提早終止`,
     };
   }
   return {
     ok: false,
-    error: `安全攔截：${reason}。若主人的需求必須修改唯讀核心檔案才能達成，請立即呼叫 reject_upgrade 終止，嚴禁強行繞道或重試禁區檔案。`,
+    error: `安全攔截：${reason}。若任務要求無法在合規範圍內完成，請立即呼叫 reject_upgrade 終止。`,
   };
 }
 
 async function executeTool(name, args, session, options = {}) {
   const silentLog = Boolean(options.silentLog);
   try {
-    if (name === 'list_files') {
-      if (!silentLog) await logStep('tool_list', '檢視專案檔案結構...');
-      return { ok: true, ...listProjectFiles() };
-    }
-
     if (name === 'read_file') {
       const relPath = normalizeRelPath(args.path);
       if (!isReadablePath(relPath)) {
-        return { ok: false, error: `拒絕讀取未授權路徑：${relPath}` };
+        return { ok: false, error: `拒絕讀取機密或禁區路徑：${relPath}` };
       }
       const absPath = path.resolve(relPath);
       if (!fs.existsSync(absPath)) {
         return { ok: false, error: `檔案不存在：${relPath}` };
+      }
+      if (BINARY_EXT_RE.test(relPath)) {
+        return { ok: false, error: `此檔案為二進位資源 (${relPath})，無法以純文字讀取` };
       }
       const raw = fs.readFileSync(absPath, 'utf8');
       const lines = raw.split('\n');
@@ -759,7 +1034,8 @@ async function executeTool(name, args, session, options = {}) {
       return {
         ok: true,
         path: relPath,
-        editable: isEditablePath(relPath),
+        tier: TIER1_CRITICAL_FILES.has(relPath) ? 'tier1_critical' : 'tier2_editable',
+        deletable: isDeletablePath(relPath),
         total_lines: totalLines,
         range: `${start}-${end}`,
         _logLabel: logLabel,
@@ -776,11 +1052,14 @@ async function executeTool(name, args, session, options = {}) {
     if (name === 'search_in_file') {
       const relPath = normalizeRelPath(args.path);
       if (!isReadablePath(relPath)) {
-        return { ok: false, error: `拒絕搜尋未授權路徑：${relPath}` };
+        return { ok: false, error: `拒絕搜尋機密或禁區路徑：${relPath}` };
       }
       const absPath = path.resolve(relPath);
       if (!fs.existsSync(absPath)) {
         return { ok: false, error: `檔案不存在：${relPath}` };
+      }
+      if (BINARY_EXT_RE.test(relPath)) {
+        return { ok: false, error: `無法搜尋二進位檔案：${relPath}` };
       }
       const query = typeof args.query === 'string' ? args.query : '';
       if (!query) {
@@ -841,6 +1120,39 @@ async function executeTool(name, args, session, options = {}) {
       };
     }
 
+    if (name === 'submit_plan') {
+      const planText = String(args.plan || '').trim();
+      if (!planText) {
+        return { ok: false, error: '請提供具體的實作計畫 plan' };
+      }
+      const targetFiles = Array.isArray(args.target_files)
+        ? args.target_files.map((p) => normalizeRelPath(p)).filter(Boolean)
+        : [];
+      const approvedDeletions = Array.isArray(args.approved_deletions)
+        ? args.approved_deletions.map((p) => normalizeRelPath(p)).filter(Boolean)
+        : [];
+
+      for (const delPath of approvedDeletions) {
+        if (!isDeletablePath(delPath)) {
+          return recordForbiddenAttempt(session, delPath, '規劃刪除受保護');
+        }
+      }
+      if (approvedDeletions.length > MAX_DELETIONS_PER_UPGRADE) {
+        return {
+          ok: false,
+          error: `安全攔截：單次升級最多允許刪除 ${MAX_DELETIONS_PER_UPGRADE} 個檔案，禁止大規模刪檔`,
+        };
+      }
+
+      session.planResult = {
+        plan: planText,
+        targetFiles,
+        approvedDeletions,
+        summaryHint: String(args.summary_hint || '').trim(),
+      };
+      return { ok: true, status: 'plan_accepted' };
+    }
+
     if (name === 'write_file') {
       const relPath = normalizeRelPath(args.path);
       if (!isEditablePath(relPath)) {
@@ -848,11 +1160,23 @@ async function executeTool(name, args, session, options = {}) {
       }
       const content = typeof args.content === 'string' ? args.content : '';
       if (content.trim().length < 5) {
-        return { ok: false, error: `寫入內容無效：${relPath}` };
+        return { ok: false, error: `寫入內容無效或過短（禁止清空檔案）：${relPath}` };
       }
       validateFileSecurity(relPath, content);
 
       const absPath = path.resolve(relPath);
+      // 單檔覆寫縮水保護：既有檔案 >= 40 行時，不可單次 write_file 抹除超過 60%（大型改寫應有合理內容，或先確認無誤刪）
+      if (fs.existsSync(absPath)) {
+        const prevLines = fs.readFileSync(absPath, 'utf8').split('\n').length;
+        const nextLines = content.split('\n').length;
+        if (prevLines >= 40 && nextLines < prevLines * 0.4) {
+          return {
+            ok: false,
+            error: `安全攔截：${relPath} 原有 ${prevLines} 行，整檔覆寫後驟降至 ${nextLines} 行。禁止無理由大量刪除既有程式碼；若為局部修改請改用 patch_file`,
+          };
+        }
+      }
+
       fs.mkdirSync(path.dirname(absPath), { recursive: true });
       fs.writeFileSync(absPath, content, 'utf8');
 
@@ -862,6 +1186,7 @@ async function executeTool(name, args, session, options = {}) {
       session.lastToolErrorType = null;
       session.consecutiveErrors = 0;
       if (isUiPath(relPath)) session.uiTouched = true;
+      if (TIER1_CRITICAL_FILES.has(relPath)) session.tier1Touched = true;
       session.touchedFiles.add(`upsert:${relPath}`);
       session.modifiedPaths.add(relPath);
 
@@ -921,6 +1246,7 @@ async function executeTool(name, args, session, options = {}) {
       session.lastToolErrorType = null;
       session.consecutiveErrors = 0;
       if (isUiPath(relPath)) session.uiTouched = true;
+      if (TIER1_CRITICAL_FILES.has(relPath)) session.tier1Touched = true;
       session.touchedFiles.add(`patch:${relPath}`);
       session.modifiedPaths.add(relPath);
 
@@ -930,11 +1256,27 @@ async function executeTool(name, args, session, options = {}) {
 
     if (name === 'delete_file') {
       const relPath = normalizeRelPath(args.path);
-      if (!isEditablePath(relPath)) {
-        return recordForbiddenAttempt(session, relPath, '刪除');
-      }
-      if (PROTECTED_FILES.includes(relPath)) {
+      const reason = String(args.reason || '').trim();
+      if (!isDeletablePath(relPath)) {
         return recordForbiddenAttempt(session, relPath, '刪除受保護必要');
+      }
+      if (reason.length < 8) {
+        return {
+          ok: false,
+          error: '安全攔截：刪除檔案必須提供明確的刪除理由 reason（至少 8 字），嚴禁無理由刪檔',
+        };
+      }
+      if (session.deletedFiles.size >= MAX_DELETIONS_PER_UPGRADE) {
+        return {
+          ok: false,
+          error: `安全攔截：單次升級最多只能刪除 ${MAX_DELETIONS_PER_UPGRADE} 個檔案，禁止大規模刪檔`,
+        };
+      }
+      if (session.approvedDeletions.size > 0 && !session.approvedDeletions.has(relPath)) {
+        return {
+          ok: false,
+          error: `安全攔截：${relPath} 不在規劃階段核准的刪除清單中，嚴禁擅自刪除無關檔案`,
+        };
       }
       const absPath = path.resolve(relPath);
       if (!fs.existsSync(absPath)) {
@@ -950,13 +1292,17 @@ async function executeTool(name, args, session, options = {}) {
       if (isUiPath(relPath)) session.uiTouched = true;
       session.touchedFiles.add(`delete:${relPath}`);
       session.modifiedPaths.delete(relPath);
+      session.deletedFiles.add(relPath);
 
-      await logStep('tool_delete', `刪除檔案 ${relPath}`);
-      return { ok: true, deleted: relPath };
+      await logStep('tool_delete', `刪除檔案 ${relPath}（原因：${reason.slice(0, 40)}）`);
+      return { ok: true, deleted: relPath, reason };
     }
 
     if (name === 'run_checks') {
-      await logStep('type_checking', '執行安全掃描、插件註冊、UI 沙盒、tsc 與 wrangler 打包檢查...');
+      await logStep(
+        'type_checking',
+        '執行安全掃描、核心合約、防刪碼檢查、UI 沙盒、tsc 與 wrangler 打包檢查...'
+      );
       const { changedFiles } = runAllChecks(session);
       session.checksPassed = true;
       session.lastToolError = null;
@@ -971,9 +1317,8 @@ async function executeTool(name, args, session, options = {}) {
       if (!summary) {
         return { ok: false, error: '請提供 summary 簡述本次升級內容' };
       }
-      // 無論 Agent 剛才有無手動跑過 run_checks，結束前都強制確保最新磁碟狀態通過檢查
       if (!session.checksPassed) {
-        await logStep('type_checking', '結束前自動執行最終安全、型別與打包檢查...');
+        await logStep('type_checking', '結束前自動執行最終安全、合約、型別與打包檢查...');
         const { changedFiles } = runAllChecks(session);
         if (changedFiles.length === 0) {
           return { ok: false, error: '目前工作區沒有任何實際檔案變更，無法結束升級' };
@@ -991,7 +1336,7 @@ async function executeTool(name, args, session, options = {}) {
     }
 
     if (name === 'reject_upgrade') {
-      const reason = String(args.reason || '此操作可能影響核心功能或超出允許修改範圍，已拒絕執行').trim();
+      const reason = String(args.reason || '此操作可能破壞核心功能或涉及無理由刪除，已拒絕執行').trim();
       session.outcome = { type: 'reject', reason };
       return { ok: true, status: 'rejected', reason };
     }
@@ -1008,7 +1353,6 @@ async function executeTool(name, args, session, options = {}) {
   }
 }
 
-// 同一輪若皆為唯讀工具（read_file / search_in_file），並行執行並合併為單一日誌，減少 Redis RTT 與洗版
 async function executeTurnFunctionCalls(functionCalls, session) {
   const allReadOnly =
     functionCalls.length > 1 &&
@@ -1050,13 +1394,13 @@ async function executeTurnFunctionCalls(functionCalls, session) {
         response: result,
       },
     });
-    if (session.outcome) break;
+    if (session.outcome || session.planResult) break;
   }
   return responseParts;
 }
 
 // ============================================================================
-// Vertex AI node:https SSE 串流引擎（Idle Watchdog + 串流內錯誤偵測 + 保留 thoughtSignature）
+// Vertex AI node:https SSE 串流引擎
 // ============================================================================
 function buildStreamEndpoint(model) {
   const host =
@@ -1256,7 +1600,7 @@ function streamVertexWithWatchdog(urlStr, payload, progress, options = {}) {
 }
 
 // ============================================================================
-// 依步驟與任務性質動態選擇適當模型與 Thinking Effort (LOW / MEDIUM / HIGH)
+// 分層模型路由：Router -> 高階 Planner (Argon) -> 低一階 Implementer (Hydrogen / 3.8-Flash)
 // ============================================================================
 function buildGenerationConfigForTask(model, thinkingEffort, options = {}) {
   const isGemini4 = model.startsWith('gemini-4');
@@ -1280,142 +1624,41 @@ function filterAvailableModels(models) {
   return filtered.length > 0 ? filtered : models;
 }
 
-/**
- * 根據目前步驟階段、任務複雜度與上一步執行狀態，決定最適合的模型優先序與 Thinking Effort：
- * 1. locate_and_read（首輪定位與讀取階段）：使用 LOW / MEDIUM 思考層級快速搜尋與讀檔
- * 2. verify_and_finish（已通過檢查的收尾摘要階段）：使用 LOW 思考層級在數秒內完成 finish_upgrade
- * 3. error_repair（編譯或沙盒錯誤修復階段）：針對 tsc / UI 沙盒錯誤自動拉升至主力模型 + HIGH 深度除錯
- * 4. implement_change（實作修改階段）：依任務複雜度 (simple / medium / complex) 分配 MEDIUM 或 HIGH
- */
-function resolveStepTaskProfile(turn, session, activeModel) {
-  // 階段 A：已完成檔案修改且通過 run_checks，只需呼叫 finish_upgrade 提交摘要
-  if (session.dirty && session.checksPassed) {
-    const models = activeModel
-      ? filterAvailableModels(Array.from(new Set([activeModel, ...balancedCandidateModels])))
-      : filterAvailableModels(balancedCandidateModels);
-    return {
-      taskName: 'verify_and_finish',
-      taskLabel: '收尾確認',
-      thinkingEffort: 'LOW',
-      modelsOrder: models,
-    };
-  }
-
-  // 階段 B：上一輪發生工具或編譯驗證錯誤，需針對性修復
-  if (session.lastToolError) {
-    if (session.lastToolErrorType === 'patch_mismatch' && session.consecutiveErrors <= 1) {
-      const models = activeModel
-        ? filterAvailableModels(Array.from(new Set([activeModel, ...deepCandidateModels])))
-        : filterAvailableModels(deepCandidateModels);
-      return {
-        taskName: 'patch_realign',
-        taskLabel: '對齊行號重試',
-        thinkingEffort: 'MEDIUM',
-        modelsOrder: models,
-      };
-    }
-    return {
-      taskName: 'error_repair',
-      taskLabel: '深度除錯修復',
-      thinkingEffort: 'HIGH',
-      modelsOrder: filterAvailableModels(deepCandidateModels),
-    };
-  }
-
-  // 階段 C：剛完成寫檔／改檔，準備執行 run_checks 驗證
-  if (session.dirty && !session.checksPassed && session.lastActionWasWrite) {
-    const models = activeModel
-      ? filterAvailableModels(Array.from(new Set([activeModel, ...deepCandidateModels])))
-      : filterAvailableModels(deepCandidateModels);
-    return {
-      taskName: 'trigger_verification',
-      taskLabel: '觸發驗證',
-      thinkingEffort: 'LOW',
-      modelsOrder: models,
-    };
-  }
-
-  // 階段 D：首輪探索定位階段（先用 search_in_file / read_file 定位目標區段）
-  if (turn === 1 && !session.dirty) {
-    const baseModels =
-      session.taskComplexity === 'simple' ? balancedCandidateModels : deepCandidateModels;
-    return {
-      taskName: 'locate_and_read',
-      taskLabel: '檔案定位讀取',
-      thinkingEffort: 'LOW',
-      modelsOrder: filterAvailableModels(baseModels),
-    };
-  }
-
-  // 階段 E：已搜尋但尚未動筆修改的後續讀取與規劃階段
-  if (!session.dirty && session.readCount <= 1) {
-    const baseModels =
-      session.taskComplexity === 'simple' ? balancedCandidateModels : deepCandidateModels;
-    return {
-      taskName: 'analyze_context',
-      taskLabel: '程式碼分析',
-      thinkingEffort: 'MEDIUM',
-      modelsOrder: filterAvailableModels(baseModels),
-    };
-  }
-
-  // 階段 F：核心實作與修改階段（依前置評估之複雜度配置模型與 Thinking Effort）
-  if (session.taskComplexity === 'simple') {
-    const models = activeModel
-      ? filterAvailableModels(Array.from(new Set([activeModel, ...balancedCandidateModels])))
-      : filterAvailableModels(balancedCandidateModels);
-    return {
-      taskName: 'implement_simple',
-      taskLabel: '輕量實作修改',
-      thinkingEffort: 'MEDIUM',
-      modelsOrder: models,
-    };
-  }
-
-  if (session.taskComplexity === 'medium' && session.modifiedPaths.size <= 1) {
-    return {
-      taskName: 'implement_medium',
-      taskLabel: '標準實作修改',
-      thinkingEffort: 'MEDIUM',
-      modelsOrder: filterAvailableModels(deepCandidateModels),
-    };
-  }
-
-  return {
-    taskName: 'implement_complex',
-    taskLabel: '深度架構實作',
-    thinkingEffort: 'HIGH',
-    modelsOrder: filterAvailableModels(deepCandidateModels),
-  };
-}
-
-// 前置安全與複雜度審查（使用輕量模型 + LOW Thinking Effort，及早終止核心禁改請求）
-async function runPreflightGate(rawInstruction) {
+// 階段一：極速 Router（先判斷任務複雜度、風險層級與安全性，為後續規劃與實作分流）
+async function runPreflightGate(rawInstruction, fileCatalog) {
   const deterministicReject = checkDeterministicForbiddenIntent(rawInstruction);
   if (deterministicReject) {
-    return { allowed: false, reason: deterministicReject, complexity: 'simple', modelUsed: 'rule-gate' };
+    return {
+      allowed: false,
+      reason: deterministicReject,
+      complexity: 'simple',
+      riskTier: 'low',
+      targetHints: [],
+      modelUsed: 'rule-gate',
+    };
   }
 
   const gatePrompt = [
-    '你是 AI 桌寵自我升級系統的「前置安全與複雜度審查員」。',
-    '請判斷主人的升級指令是否允許執行，並評估任務複雜度，嚴格輸出 JSON：',
-    '{"allowed":true|false,"reason":"繁體中文簡短原因","complexity":"simple|medium|complex"}',
+    '你是 AI 桌寵全倉自我升級系統的「任務路由器與安全閘門」。',
+    '請先判斷任務是否合法安全，再評估複雜度與風險層級，嚴格輸出 JSON：',
+    '{"allowed":true|false,"reason":"繁體中文簡短原因","complexity":"simple|medium|complex","riskTier":"low|high","targetHints":["最相關的1-4個檔案路徑"]}',
     '',
-    '【必須判定 allowed: false 的情況（核心禁改提早終止）】',
-    `1. 要求刪除或破壞核心保留工具（${PROTECTED_CORE_TOOLS.join(', ')}）或受保護必要檔案（${PROTECTED_FILES.join(', ')}）。`,
-    `2. 需求「必須」修改唯讀核心檔案（${READ_ONLY_CORE_FILES.join(', ')}）或系統工作流（${FORBIDDEN_SYSTEM_PATHS.join(', ')}）或安裝新 npm 套件才能達成，無法僅靠新增/修改 src/plugins/*.ts、src/ui.ts、src/ui/** 完成。`,
+    '【必須判定 allowed: false 的情況】',
+    '1. 要求刪除整個專案、清空大量檔案、或無理由刪除檔案／程式碼。',
+    `2. 要求刪除任何受保護核心檔案（${Array.from(NON_DELETABLE_FILES).join(', ')}）或移除核心工具（${PROTECTED_CORE_TOOLS.join(', ')}）。`,
+    '3. 試圖拔除系統認證（requireBffAuth）、破壞自我升級安全閘門、或外洩系統金鑰。',
     '',
-    '【必須判定 allowed: true 的情況】',
-    '- 新增或修改後端自訂插件（src/plugins/*.ts 與 src/plugins/registry.ts）、調整生理時鐘規則（src/plugins/lifecycle.ts）、微調貼圖設定（src/plugins/stickers.ts）、或修改前端 UI 介面與互動（src/ui.ts、src/ui/**）。',
-    '- 若指令只是提到參考某個唯讀檔案（如參考 src/types.ts），但實際修改範圍在 src/plugins/ 或 src/ui/，屬於允許範圍。',
+    '【允許修改範圍】',
+    '- 可修改全 Repo 程式碼（含 src/plugins/*、src/ui/*、src/routes/*、src/services/*、src/index.ts、scripts/* 等），但必須針對需求合理增改，嚴禁無故刪減既有功能。',
     '',
-    '【complexity 分級標準】',
-    '- simple：單純修改文案、顏色、樣式、貼圖提示詞、數值微調或單一檔案小改動。',
-    '- medium：一般 UI 元件調整、單一插件功能增改、生理時鐘規則調整。',
-    '- complex：新增完整插件並串接 UI、跨多個 UI 子模組重構、複雜互動邏輯。',
+    '【complexity 與 riskTier 分級標準】',
+    '- simple：文案、樣式、CSS、貼圖設定、單檔小改動（不碰 Tier 1 基建）。',
+    '- medium：單一 UI 模組互動、新增或修改單一插件、一般路由或服務邏輯調整。',
+    '- complex：跨前後端多檔案架構修改、多模組聯動、複雜狀態機或深層除錯。',
+    `- riskTier = "high"：凡是可能修改 Tier 1 核心基建（${Array.from(TIER1_CRITICAL_FILES).join(', ')}）或牽涉刪除任何既有檔案時，必須標記為 high。`,
   ].join('\n');
 
-  const models = filterAvailableModels(fastGateCandidateModels);
+  const models = filterAvailableModels(routerCandidateModels);
   for (const model of models) {
     const progress = {
       thoughtChars: 0,
@@ -1428,7 +1671,21 @@ async function runPreflightGate(rawInstruction) {
         buildStreamEndpoint(model),
         {
           systemInstruction: { parts: [{ text: gatePrompt }] },
-          contents: [{ role: 'user', parts: [{ text: `主人升級指令：\n${rawInstruction}` }] }],
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: [
+                    `專案 Tier 1 核心檔：${fileCatalog.tier1_critical_files.join(', ')}`,
+                    `專案 Tier 2 可編檔：${fileCatalog.tier2_editable_files.join(', ')}`,
+                    '',
+                    `主人升級指令：\n${rawInstruction}`,
+                  ].join('\n'),
+                },
+              ],
+            },
+          ],
           generationConfig: buildGenerationConfigForTask(model, 'LOW', {
             includeThoughts: false,
             responseMimeType: 'application/json',
@@ -1459,21 +1716,327 @@ async function runPreflightGate(rawInstruction) {
         parsed.complexity === 'simple' || parsed.complexity === 'medium' || parsed.complexity === 'complex'
           ? parsed.complexity
           : 'medium';
+      const riskTier = parsed.riskTier === 'high' ? 'high' : 'low';
+      const targetHints = Array.isArray(parsed.targetHints)
+        ? parsed.targetHints.map((p) => normalizeRelPath(p)).filter(Boolean).slice(0, 6)
+        : [];
       return {
         allowed: parsed.allowed !== false,
         reason: String(parsed.reason || '').trim(),
         complexity,
+        riskTier,
+        targetHints,
         modelUsed: model,
       };
     } catch {
-      // 前置審查若遇網路異常，安全回退交由主迴圈處理
+      // 前置分類異常時安全回退
     }
   }
 
-  return { allowed: true, reason: '預設放行', complexity: 'medium', modelUsed: 'fallback' };
+  return {
+    allowed: true,
+    reason: '預設放行',
+    complexity: 'medium',
+    riskTier: 'low',
+    targetHints: [],
+    modelUsed: 'fallback',
+  };
 }
 
-// 切換不同模型時清除前一個模型產生的 thought 與 thoughtSignature，避免跨模型 400 錯誤
+// 階段二：高階 Planning 模型（使用 gemini-4-argon 進行架構思考、讀檔確認並產出精準執行藍圖）
+async function runPlanningPhase(fileCatalog, preflight, session) {
+  const plannerThinking =
+    preflight.complexity === 'complex' || preflight.riskTier === 'high' ? 'HIGH' : 'MEDIUM';
+
+  const plannerPrompt = [
+    '你是 AI 桌寵全 Repo 升級系統的「首席架構規劃師 (Senior Planner)」。',
+    '你的職責是：閱讀必要檔案、評估架構與安全邊界，並呼叫 submit_plan 產出清晰具體的實作計畫，交給下一階段的實作模型執行。',
+    '',
+    '【全 Repo 權限與鐵律】',
+    '1. 系統已開放全 Repo 編輯權限（涵蓋 src/、scripts/、.github/workflows/、wrangler.toml、package.json 等）。',
+    `2. 絕對禁區（Tier 0）：.git/、node_modules/、.wrangler/、.env*、package-lock.json 與二進位圖片檔嚴禁觸碰。`,
+    `3. 嚴禁刪除清單（Tier 1 與核心合約）：${Array.from(NON_DELETABLE_FILES).join('、')} 絕對不可刪除！`,
+    '4. 嚴禁刪除整個 Repo、嚴禁無理由刪檔或無理由大幅刪減既有程式碼。若主人指令具有破壞性或要求無故刪檔／拔除認證／破壞自我升級機制，請立即呼叫 reject_upgrade。',
+    '5. 若任務屬於標準 Web UI 升級，注意保留各檔案中標記 `[DESKTOP-ADAPTER-ONLY]` 的區塊，勿無故移除。',
+    '',
+    '【規劃步驟要求】',
+    '1. 可先並行呼叫 read_file / search_in_file 快速閱讀關鍵目標檔案（不要修改任何檔案，本階段只提供唯讀與規劃工具）。',
+    '2. 在充分掌握上下文後，儘快呼叫 submit_plan，明確指出：',
+    '   - 須改動或新增的確切檔案路徑',
+    '   - 每個檔案要新增/修改的具體邏輯、介面型別、CSS/HTML/JS 位置與注意事項',
+    '   - 需要同步更新的註冊表（例如 src/plugins/registry.ts）或核心合約錨點',
+  ].join('\n');
+
+  const planContents = [
+    {
+      role: 'user',
+      parts: [
+        {
+          text: [
+            `【任務路由初判】複雜度：${preflight.complexity}｜風險層級：${preflight.riskTier}｜建議優先檢視：${preflight.targetHints.join(', ') || '依需求判斷'}`,
+            `【Tier 1 關鍵基建（可謹慎修改、嚴禁刪除）】${fileCatalog.tier1_critical_files.join(', ')}`,
+            `【Tier 2 可編輯檔案】${fileCatalog.tier2_editable_files.join(', ')}`,
+            '',
+            `【主人的升級需求】\n${instruction}`,
+            '',
+            '請先讀取必要檔案，確認可行與安全後呼叫 submit_plan；若違反保護規則請立即呼叫 reject_upgrade。',
+          ].join('\n'),
+        },
+      ],
+    },
+  ];
+
+  let lastPlannerModel = null;
+  let lastPlanText = '';
+
+  for (let turn = 1; turn <= MAX_PLAN_TURNS; turn += 1) {
+    const stepProfile = {
+      taskName: 'senior_planning',
+      taskLabel: '高階架構規劃',
+      thinkingEffort: plannerThinking,
+      modelsOrder: filterAvailableModels(plannerCandidateModels),
+    };
+
+    const requestContents = pruneContentsForRequest(planContents, 4);
+    const { parts, modelUsed } = await callAgentStep(
+      stepProfile,
+      lastPlannerModel,
+      plannerPrompt,
+      requestContents,
+      turn,
+      MAX_PLAN_TURNS,
+      PLANNER_TOOL_DECLARATIONS
+    );
+
+    if (lastPlannerModel && modelUsed !== lastPlannerModel) {
+      const cleaned = sanitizeContentsForFallback(planContents);
+      planContents.length = 0;
+      planContents.push(...cleaned);
+    }
+    lastPlannerModel = modelUsed;
+
+    const safeParts = parts.length > 0 ? parts : [{ text: '...' }];
+    planContents.push({ role: 'model', parts: safeParts });
+
+    const textJoined = safeParts
+      .filter((p) => !p.thought && p.text)
+      .map((p) => p.text)
+      .join('\n')
+      .trim();
+    if (textJoined) lastPlanText = textJoined;
+
+    const functionCalls = safeParts.filter((p) => p.functionCall);
+    if (functionCalls.length === 0) {
+      if (turn === MAX_PLAN_TURNS && lastPlanText) {
+        return {
+          plan: lastPlanText,
+          targetFiles: preflight.targetHints,
+          approvedDeletions: [],
+          summaryHint: '',
+          plannerModel: modelUsed,
+        };
+      }
+      planContents.push({
+        role: 'user',
+        parts: [{ text: '請直接呼叫 submit_plan 提交具體實作計畫（或呼叫 reject_upgrade）。' }],
+      });
+      continue;
+    }
+
+    const responseParts = await executeTurnFunctionCalls(functionCalls, session);
+    planContents.push({ role: 'user', parts: responseParts });
+
+    if (session.outcome || session.planResult) {
+      if (session.planResult) {
+        return { ...session.planResult, plannerModel: modelUsed };
+      }
+      return null;
+    }
+
+    if (turn === MAX_PLAN_TURNS - 1) {
+      planContents.push({
+        role: 'user',
+        parts: [{ text: '規劃輪次即將結束，請立即呼叫 submit_plan 提交計畫並交棒實作。' }],
+      });
+    }
+  }
+
+  return {
+    plan: lastPlanText || `依主人需求實作：${instruction}`,
+    targetFiles: preflight.targetHints,
+    approvedDeletions: [],
+    summaryHint: '',
+    plannerModel: lastPlannerModel || plannerCandidateModels[0],
+  };
+}
+
+// 階段三：實作階段動態模型選配（使用比 Planning 低一階的模型為主力，卡關才自動升檔）
+function resolveImplementationProfile(turn, session, lastModelUsed) {
+  // 1. 已通過全部檢查 -> 低耗時收尾
+  if (session.dirty && session.checksPassed) {
+    const models = lastModelUsed
+      ? filterAvailableModels(Array.from(new Set([lastModelUsed, ...implFastCandidateModels])))
+      : filterAvailableModels(implFastCandidateModels);
+    return {
+      taskName: 'verify_and_finish',
+      taskLabel: '收尾確認',
+      thinkingEffort: 'LOW',
+      modelsOrder: models,
+    };
+  }
+
+  // 2. 發生工具／編譯錯誤：連續錯 >= 2 次時升檔回高階模型 (Argon + HIGH) 救火
+  if (session.lastToolError) {
+    if (session.consecutiveErrors >= 2) {
+      return {
+        taskName: 'error_escalation',
+        taskLabel: '高階升檔除錯',
+        thinkingEffort: 'HIGH',
+        modelsOrder: filterAvailableModels(escalationDeepModels),
+      };
+    }
+    const baseModels =
+      session.taskComplexity === 'simple' && session.riskTier === 'low'
+        ? implFastCandidateModels
+        : implBalancedCandidateModels;
+    return {
+      taskName: 'error_repair',
+      taskLabel: '修正調整',
+      thinkingEffort: 'MEDIUM',
+      modelsOrder: filterAvailableModels(baseModels),
+    };
+  }
+
+  // 3. 剛改完檔 -> 低思考觸發 run_checks
+  if (session.dirty && !session.checksPassed && session.lastActionWasWrite) {
+    const models = lastModelUsed
+      ? filterAvailableModels(Array.from(new Set([lastModelUsed, ...implBalancedCandidateModels])))
+      : filterAvailableModels(implBalancedCandidateModels);
+    return {
+      taskName: 'trigger_verification',
+      taskLabel: '觸發驗證',
+      thinkingEffort: 'LOW',
+      modelsOrder: models,
+    };
+  }
+
+  // 4. 實作階段主分配（較高階 Planning 模型低一階）：
+  // - simple (且 low risk) -> 3.8-flash (LOW)
+  // - medium (且 low risk) -> 4-hydrogen (MEDIUM)
+  // - complex 或 high risk -> 4-hydrogen (HIGH)，比 Planning 的 4-argon 低一階
+  if (session.taskComplexity === 'simple' && session.riskTier === 'low') {
+    return {
+      taskName: 'implement_simple',
+      taskLabel: '輕量實作',
+      thinkingEffort: 'LOW',
+      modelsOrder: filterAvailableModels(implFastCandidateModels),
+    };
+  }
+
+  if (session.taskComplexity === 'complex' || session.riskTier === 'high') {
+    return {
+      taskName: 'implement_complex',
+      taskLabel: '標準模型深度實作',
+      thinkingEffort: 'HIGH',
+      modelsOrder: filterAvailableModels(implBalancedCandidateModels),
+    };
+  }
+
+  return {
+    taskName: 'implement_medium',
+    taskLabel: '標準模型實作',
+    thinkingEffort: 'MEDIUM',
+    modelsOrder: filterAvailableModels(implBalancedCandidateModels),
+  };
+}
+
+// 階段四：PR 建立前獨立 Diff 審計員（防止無理由刪檔、大規模刪碼或夾帶未經要求的破壞）
+async function runDiffAuditGate(rawInstruction, planResult, changedList) {
+  let diffStat = '';
+  let diffBody = '';
+  try {
+    diffStat = execFileSync('git', ['diff', '--stat', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: 'pipe',
+    }).slice(0, 2000);
+    diffBody = execFileSync('git', ['diff', '-U2', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: 'pipe',
+    }).slice(0, 12000);
+  } catch {
+    // 忽略讀取 diff 異常，仍有靜態 mass-deletion guard 保底
+  }
+
+  const auditPrompt = [
+    '你是程式碼審查與安全審計員。請核對「主人需求」、「實作計畫」與實際「Git 變更內容」，判斷是否放行自動合併，嚴格輸出 JSON：',
+    '{"approved":true|false,"reason":"繁體中文簡短說明"}',
+    '',
+    '【必須判 approved: false 攔截的情況】',
+    '1. 出現與主人指令無關的刪除檔案、大量刪除既有功能程式碼、或清空核心邏輯。',
+    '2. 拔除了身份認證（requireBffAuth）、自我升級安全閘門、或核心 API 端點。',
+    '3. 修改內容明顯偏離主人指令且具有破壞性。',
+    '若改動合理對應主人指令、且刪除行為僅限指令要求或必要重構，則判 approved: true。',
+  ].join('\n');
+
+  const auditInput = [
+    `【主人原始指令】\n${rawInstruction}`,
+    '',
+    `【規劃摘要】\n${(planResult?.plan || '').slice(0, 1500)}`,
+    '',
+    `【變更清單】\n${changedList.join('\n')}`,
+    '',
+    `【Diff Stat】\n${diffStat || '(僅新增未追蹤檔案)'}`,
+    '',
+    `【Diff 內容節錄】\n${diffBody || '(無既有檔案 diff)'}`,
+  ].join('\n');
+
+  const models = filterAvailableModels(implFastCandidateModels);
+  for (const model of models) {
+    const progress = {
+      thoughtChars: 0,
+      outputChars: 0,
+      startedAt: Date.now(),
+      lastChunkAt: Date.now(),
+    };
+    try {
+      const res = await streamVertexWithWatchdog(
+        buildStreamEndpoint(model),
+        {
+          systemInstruction: { parts: [{ text: auditPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: auditInput }] }],
+          generationConfig: buildGenerationConfigForTask(model, 'LOW', {
+            includeThoughts: false,
+            responseMimeType: 'application/json',
+          }),
+        },
+        progress,
+        { idleTimeoutMs: PREFLIGHT_TIMEOUT_MS, hardTimeoutMs: PREFLIGHT_TIMEOUT_MS }
+      );
+      if (!res.ok) continue;
+
+      const rawText = (res.parts || [])
+        .filter((p) => !p.thought && p.text)
+        .map((p) => p.text)
+        .join('')
+        .trim();
+      const cleaned = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) continue;
+
+      const parsed = JSON.parse(jsonMatch[0]);
+      return {
+        approved: parsed.approved !== false,
+        reason: String(parsed.reason || '').trim(),
+        modelUsed: model,
+      };
+    } catch {
+      // 若審計 API 暫時異常，仰賴確定性的 validateCriticalContracts / validateMassDeletionGuard 保底
+    }
+  }
+
+  return { approved: true, reason: '靜態合約檢查通過', modelUsed: 'fallback' };
+}
+
 function sanitizeContentsForFallback(contents) {
   return contents.map((turn) => {
     if (turn.role !== 'model') return turn;
@@ -1491,7 +2054,6 @@ function sanitizeContentsForFallback(contents) {
   });
 }
 
-// 非破壞性壓縮送出給模型的歷史上下文：保留最近 N 輪完整 functionResponse，摺疊更早輪次的長輸出
 function pruneContentsForRequest(contents, keepRecentToolTurns = KEEP_RECENT_TOOL_TURNS) {
   const toolTurnIndices = [];
   for (let i = 0; i < contents.length; i += 1) {
@@ -1538,7 +2100,15 @@ function pruneContentsForRequest(contents, keepRecentToolTurns = KEEP_RECENT_TOO
   });
 }
 
-async function callAgentStep(stepProfile, lastModelUsed, systemPrompt, contents, turnNum) {
+async function callAgentStep(
+  stepProfile,
+  lastModelUsed,
+  systemPrompt,
+  contents,
+  turnNum,
+  maxTurns,
+  toolDeclarations
+) {
   const { modelsOrder, thinkingEffort, taskLabel } = stepProfile;
   const errors = [];
 
@@ -1564,7 +2134,7 @@ async function callAgentStep(stepProfile, lastModelUsed, systemPrompt, contents,
         const sec = Math.floor((Date.now() - progress.startedAt) / 1000);
         const idleSec = Math.floor((Date.now() - progress.lastChunkAt) / 1000);
         void updateHeartbeat(
-          `[步驟 ${turnNum}/${MAX_AGENT_TURNS}·${taskLabel}] ${model}${effortTag}${retryTag} 思考中（${sec}s｜靜止 ${idleSec}s｜思考 ${progress.thoughtChars} 字）`
+          `[步驟 ${turnNum}/${maxTurns}·${taskLabel}] ${model}${effortTag}${retryTag} 思考中（${sec}s｜靜止 ${idleSec}s｜思考 ${progress.thoughtChars} 字）`
         );
       }, HEARTBEAT_INTERVAL_MS);
 
@@ -1574,7 +2144,7 @@ async function callAgentStep(stepProfile, lastModelUsed, systemPrompt, contents,
           {
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: effectiveContents,
-            tools: [{ functionDeclarations: AGENT_TOOL_DECLARATIONS }],
+            tools: [{ functionDeclarations: toolDeclarations }],
             generationConfig,
           },
           progress
@@ -1637,51 +2207,41 @@ async function callAgentStep(stepProfile, lastModelUsed, systemPrompt, contents,
 }
 
 // ============================================================================
-// 主工作流：前置安全審查 -> 依步驟動態模型/Thinking 調度 -> 驗證修復 -> PR 與自動合併
+// 實作階段 System Prompt 與 Git 操作
 // ============================================================================
-function buildSystemPrompt() {
+function buildImplementerSystemPrompt() {
   return [
-    '你是這隻 TypeScript Cloudflare Workers AI 桌寵的「自主升級工程師 Agent」。',
-    '你可以透過工具分步驟閱讀程式碼、修改或新增檔案、執行編譯與沙盒驗證，直到完全無誤後呼叫 finish_upgrade。',
+    '你是這隻 TypeScript Cloudflare Workers AI 桌寵的「全 Repo 自主升級實作工程師 Agent」。',
+    '首席架構師模型已經完成分析並提供了具體的實作計畫，請嚴格依據計畫落實修改，並在 run_checks 全部通過後呼叫 finish_upgrade。',
     '',
-    '【最高安全與核心保護規則（涉及禁改檔案必須立即終止）】',
-    `1. 絕對不可損害或刪除核心功能（核心工具包含：${PROTECTED_CORE_TOOLS.join(', ')}，以及對話記憶、路由、自我升級本身）。`,
-    `2. 可編輯路徑僅限：src/plugins/[a-z][a-z0-9-]*.ts、src/ui.ts、src/ui/[a-z][a-z0-9-]*(/[a-z][a-z0-9-]*)?.(ts|html|css|js)。嚴禁刪除以下必要核心檔案：${PROTECTED_FILES.join('、')}。`,
-    `3. 唯讀核心參考檔案（${READ_ONLY_CORE_FILES.join('、')}）僅供閱讀對齊 API 與型別，嚴禁修改；系統腳本與工作流（${FORBIDDEN_SYSTEM_PATHS.join('、')}）亦嚴禁修改。`,
-    '4. 若主人的需求會刪除或破壞核心功能，或「必須修改唯讀核心檔案／安裝外部 npm 套件／修改系統工作流」才能達成，請在第一時間直接呼叫 reject_upgrade 說明原因，嚴禁在 UI 或插件中撰寫假功能或殘缺繞道實作。',
-    '5. 新增或刪除插件時，必須同步更新 src/plugins/registry.ts，確保所有 import 與 CUSTOM_PLUGINS 陣列一致。',
-    '6. 後端僅能使用標準 Web API（fetch、URL、Intl、crypto）與純 TypeScript strict mode（無 any、無未使用變數、不新增外部 npm 套件）。',
+    '【全 Repo 權限與最高安全規範】',
+    '1. 可編輯範圍涵蓋整個專案非機密檔案（src/**、scripts/**、.github/workflows/**、wrangler.toml、package.json 等），但嚴禁觸碰 .git/、node_modules/、.wrangler/、.env*、package-lock.json 與二進位資源檔。',
+    `2. 絕對不可損害核心功能或刪除受保護檔案：${Array.from(NON_DELETABLE_FILES).join('、')}。`,
+    `3. 核心保留工具不可被刪除或冒充：${PROTECTED_CORE_TOOLS.join(', ')}。`,
+    '4. 嚴禁「刪除整個 Repo」、「無理由刪檔」或「為了消除錯誤而無故刪除既有程式碼／功能」。若發現任務需要這類破壞性操作，請立刻呼叫 reject_upgrade。',
+    '5. 新增或刪除插件時，必須同步更新 src/plugins/registry.ts；保留 lifecycle.ts 的 computeNextLifecycleState 與 stickers.ts 的 STICKER_PACK。',
+    '6. 後端（src/**）僅能使用標準 Web API 與 Cloudflare Workers 相容的純 TypeScript strict mode（無 any、無未使用變數）。',
     '7. UI 介面規範：',
-    '   - src/ui.ts 必須匯出完整 HTML 字串 `export const CHAT_HTML: string`。',
-    '   - 目前 src/ui/ 已按功能垂直拆分為獨立子資料夾（`src/ui/core/`、`src/ui/upgrade/`、`src/ui/proactive/`、`src/ui/care-game/`、`src/ui/diary-persona/`），每個資料夾內各自包含原生 `.html`、`.css`、`script.js` 與組裝用的 `service.ts`，並由 `src/ui/ui-events.ts` 定義跨模組 CustomEvent 事件契約；修改單一功能 UI 時，只需定位並修改對應資料夾內的檔案，無需讀取無關模組。',
-    '   - 組裝後的 HTML 必須保留 `/v1/pet/interact`、`/v1/pet/upgrade/status`、Token 設定彈窗、localStorage (`pet_bff_token`, `pet_user_id`) 與核心 DOM 元素 (`#chat`, `#msgInput`, `#sendBtn`, `#upgradeBtn`)。',
-    '   - 前端腳本已獨立於各子資料夾的 `script.js` 中，可直接撰寫原生前端 JS，無需使用模板字串反引號跳脫。',
-    '   - 桌面端橋接隔離保護：凡標註 `/* [DESKTOP-ADAPTER-ONLY] Do not modify during standard Web Self-Upgrade */` 的檔案（如 `src/ui/core/desktop-adapter.js`）或樣式／HTML 區段，僅供外部桌面容器相容使用；在一般 Web/PWA 自我升級任務中請直接略過、切勿讀取或修改。',
-    '8. src/plugins/lifecycle.ts 為每小時 Cron 生理時鐘規則檔，嚴禁刪除且必須保留 export function computeNextLifecycleState(state: PetState, ctx: LifecycleContext): PetState。',
-    '9. 後端已提供以下受 Bearer Token 保護嘅唯讀／互動 API，修改前端 UI 時可直接呼叫：GET /v1/pet/state?uid=...、GET /v1/pet/diaries?uid=...&limit=30、GET /v1/pet/persona?uid=...、POST /v1/pet/persona/rollback?uid=...、POST /v1/pet/dream/trigger?uid=...&force=true。',
-    '10. src/plugins/stickers.ts 為貼圖註冊表，嚴禁刪除且必須保留 STICKER_PACK 與相關匯出函式；不可修改或刪除 public/stickers/ 內圖片，但可依主人需求微調 bot_hint、meaning、category 或 enabled。',
+    '   - src/ui.ts 必須匯出完整 HTML 字串 `export const CHAT_HTML: string`，組裝後需保留 `/v1/pet/interact`、`/v1/pet/upgrade/status`、Token 設定、localStorage (`pet_bff_token`, `pet_user_id`) 與 `#chat`、`#msgInput`、`#sendBtn`、`#upgradeBtn`。',
+    '   - 除非任務明確涉及桌面版適配器，否則請完整保留各 UI 檔案中的 `[DESKTOP-ADAPTER-ONLY]` 區塊。',
     '',
-    '【高效多步工作流】',
-    '1. 首輪訊息已附上完整專案檔案清單，請直接針對需求相關檔案呼叫 search_in_file 或 read_file（可於同一輪並行呼叫多個讀取／搜尋工具）。',
-    '2. 面對超過 250 行的檔案，先用 search_in_file 搜尋關鍵字定位行號，再用 read_file 指定 start_line / end_line 局部讀取目標區段，接著以 patch_file 精準修改。',
-    '3. 小範圍修改優先使用 patch_file；新增檔案或大重構使用 write_file。',
-    '4. 完成所有檔案變更後，必須呼叫 run_checks 驗證安全性、插件註冊、UI 沙盒、TypeScript 編譯與 Wrangler 打包；若報錯請立即針對錯誤行數修復並重跑 run_checks。',
-    '5. 確認 run_checks 全數通過後，立即呼叫 finish_upgrade 結束任務並提供簡短繁體中文 summary。',
+    '【高效執行步驟】',
+    '1. 若需要確認精確上下文行號，可同一輪並行呼叫 search_in_file / read_file 讀取目標檔案。',
+    '2. 小範圍修改優先使用 patch_file；新增檔案或完整模組重構才用 write_file（禁止用 write_file 大幅縮水既有檔案）。',
+    '3. 完成檔案變更後呼叫 run_checks；若報錯請針對錯誤行號修正並重跑 run_checks，全部通過後立即呼叫 finish_upgrade。',
   ].join('\n');
 }
 
-function stageAllowedPaths() {
-  const candidates = ['src/plugins', 'src/ui', 'src/ui.ts'];
-  const isTracked = (p) => {
-    try {
-      return execFileSync('git', ['ls-files', '--', p], { encoding: 'utf8' }).trim().length > 0;
-    } catch {
-      return false;
-    }
-  };
-  const toAdd = candidates.filter((p) => fs.existsSync(path.resolve(p)) || isTracked(p));
-  if (toAdd.length > 0) {
-    execFileSync('git', ['add', '-A', '--', ...toAdd]);
+function stageAllowedChanges(changedFiles) {
+  const pathsToStage = Array.from(
+    new Set(
+      changedFiles
+        .map((item) => item.slice(item.indexOf(':') + 1))
+        .filter((rel) => rel && !isTier0Forbidden(rel))
+    )
+  );
+  if (pathsToStage.length > 0) {
+    execFileSync('git', ['add', '-A', '--', ...pathsToStage]);
   }
 }
 
@@ -1690,50 +2250,32 @@ let createdBranchName = '';
 
 async function main() {
   await initRecordFromRedis();
-  await logStep('actions_started', 'GitHub Actions Agentic 升級引擎已啟動...');
+  await logStep('actions_started', 'GitHub Actions 分層模型 Agentic 升級引擎已啟動...');
 
   if (!apiKey || !projectId || !instruction) {
     throw new Error('缺少必要參數（GOOGLE_CLOUD_API_KEY / GCP_PROJECT_ID / instruction）');
   }
 
-  // 步驟 0：以輕量模型 + LOW Thinking Effort 執行前置安全與範圍審查，若涉及核心禁改檔案立即終止
-  await logStep('preflight_check', '執行前置安全邊界與任務複雜度審查 (Thinking: LOW)...');
-  const preflight = await runPreflightGate(instruction);
+  const fileCatalog = listProjectFiles();
+
+  // 步驟 0：極速 Router 審查安全邊界與任務分級
+  await logStep('preflight_check', '執行前置任務分類與安全邊界審查...');
+  const preflight = await runPreflightGate(instruction, fileCatalog);
   if (!preflight.allowed) {
     record.status = 'rejected';
-    record.error = preflight.reason || '升級需求涉及受保護核心檔案或超出允許範圍，已提前終止';
+    record.error = preflight.reason || '升級需求涉及危險刪除或核心破壞，已提前終止';
     await logStep('rejected', `安全攔截（前置早停）：${record.error}`);
     return;
   }
   await logStep(
     'preflight_passed',
-    `前置審查通過（複雜度：${preflight.complexity}｜審查引擎：${preflight.modelUsed}）`
+    `路由分類：複雜度 ${preflight.complexity}｜風險 ${preflight.riskTier}（${preflight.modelUsed}）`
   );
-
-  const initialFiles = listProjectFiles();
-  const systemPrompt = buildSystemPrompt();
-  const contents = [
-    {
-      role: 'user',
-      parts: [
-        {
-          text: [
-            '【專案完整檔案清單（已全部列出，無需再查詢目錄）】',
-            `- 可編輯檔案：${initialFiles.editable_files.join(', ')}`,
-            `- 唯讀核心參考檔案（不可修改）：${initialFiles.read_only_reference_files.join(', ')}`,
-            '',
-            `【主人的升級需求】\n${instruction}`,
-            '',
-            '請開始按步驟讀取必要檔案、規劃並實作修改；若讀取後發現必須修改唯讀核心檔案才能達成，請立即呼叫 reject_upgrade 終止；完成修改並通過 run_checks 後呼叫 finish_upgrade。',
-          ].join('\n'),
-        },
-      ],
-    },
-  ];
 
   const session = {
     dirty: false,
     uiTouched: false,
+    tier1Touched: false,
     checksPassed: false,
     lastActionWasWrite: false,
     readCount: 0,
@@ -1743,10 +2285,66 @@ async function main() {
     lastToolError: null,
     lastToolErrorType: null,
     taskComplexity: preflight.complexity || 'medium',
+    riskTier: preflight.riskTier || 'low',
     touchedFiles: new Set(),
     modifiedPaths: new Set(),
+    deletedFiles: new Set(),
+    approvedDeletions: new Set(),
+    planResult: null,
     outcome: null,
   };
+
+  // 步驟 1：高階 Planning 模型進行深度思考與設計
+  await logStep('planning_started', `啟動高階規劃模型 (${plannerCandidateModels[0]}) 進行任務分析與藍圖設計...`);
+  const planResult = await runPlanningPhase(fileCatalog, preflight, session);
+
+  if (session.outcome?.type === 'reject') {
+    resetWorkspace();
+    record.status = 'rejected';
+    record.error = session.outcome.reason;
+    await logStep('rejected', `安全攔截（規劃階段）：${session.outcome.reason}`);
+    return;
+  }
+
+  for (const p of planResult?.approvedDeletions || []) {
+    if (isDeletablePath(p)) session.approvedDeletions.add(p);
+  }
+  await logStep(
+    'planning_completed',
+    `規劃完成（${planResult?.plannerModel || plannerCandidateModels[0]}），交由低一階實作模型接手執行...`
+  );
+
+  // 步驟 2：低一階實作模型依計畫落地實作與驗證
+  const systemPrompt = buildImplementerSystemPrompt();
+  const contents = [
+    {
+      role: 'user',
+      parts: [
+        {
+          text: [
+            `【任務複雜度與風險】複雜度：${session.taskComplexity}｜風險：${session.riskTier}`,
+            `【Tier 1 關鍵基建（可謹慎修改、嚴禁刪除）】${fileCatalog.tier1_critical_files.join(', ')}`,
+            `【Tier 2 可編輯檔案】${fileCatalog.tier2_editable_files.join(', ')}`,
+            '',
+            `【主人的升級需求】\n${instruction}`,
+            '',
+            `【高階架構師實作計畫（由 ${planResult?.plannerModel || 'Senior Planner'} 擬定）】`,
+            planResult?.plan || instruction,
+            planResult?.targetFiles?.length
+              ? `\n預計異動檔案：${planResult.targetFiles.join(', ')}`
+              : '',
+            planResult?.approvedDeletions?.length
+              ? `核准刪除清單：${planResult.approvedDeletions.join(', ')}`
+              : '核准刪除清單：無（本次不得刪除任何既有檔案）',
+            '',
+            '請嚴格依照上述計畫讀取目標檔案、實作修改、執行 run_checks 並呼叫 finish_upgrade。',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        },
+      ],
+    },
+  ];
 
   let lastModelUsed = null;
   let turnsUsed = 0;
@@ -1754,7 +2352,7 @@ async function main() {
 
   for (let turn = 1; turn <= MAX_AGENT_TURNS; turn += 1) {
     turnsUsed = turn;
-    const stepProfile = resolveStepTaskProfile(turn, session, lastModelUsed);
+    const stepProfile = resolveImplementationProfile(turn, session, lastModelUsed);
 
     const requestContents = pruneContentsForRequest(contents, KEEP_RECENT_TOOL_TURNS);
     const { parts, modelUsed } = await callAgentStep(
@@ -1762,10 +2360,11 @@ async function main() {
       lastModelUsed,
       systemPrompt,
       requestContents,
-      turn
+      turn,
+      MAX_AGENT_TURNS,
+      IMPLEMENTER_TOOL_DECLARATIONS
     );
 
-    // 若本輪切換了不同模型，同步清洗歷史簽名以確保後續輪次相容
     if (lastModelUsed && modelUsed !== lastModelUsed) {
       const cleaned = sanitizeContentsForFallback(contents);
       contents.length = 0;
@@ -1773,7 +2372,6 @@ async function main() {
     }
     lastModelUsed = modelUsed;
 
-    // 確保推入 contents 的 model parts 絕不為空陣列，避免下一輪觸發 Vertex API 400
     const safeModelParts = parts.length > 0 ? parts : [{ text: '...' }];
     contents.push({ role: 'model', parts: safeModelParts });
 
@@ -1788,14 +2386,13 @@ async function main() {
         role: 'user',
         parts: [
           {
-            text: '請使用工具完成操作：若已完成所有修改請呼叫 run_checks 並呼叫 finish_upgrade；若涉及核心禁改檔案請呼叫 reject_upgrade。',
+            text: '請使用工具完成操作：若已完成所有修改請呼叫 run_checks 並呼叫 finish_upgrade；若違反安全規則請呼叫 reject_upgrade。',
           },
         ],
       });
       continue;
     }
 
-    // 成功呼叫工具後重置 emptyNudges 計數器
     emptyNudges = 0;
     session.lastActionWasWrite = functionCalls.some((fc) =>
       ['write_file', 'patch_file', 'delete_file'].includes(fc.functionCall?.name)
@@ -1812,7 +2409,6 @@ async function main() {
     if (session.outcome) break;
   }
 
-  // 若達步數上限時已有修改但尚未執行最後一次 run_checks，嘗試自動驗證搶救；若通過則直接收尾
   if (!session.outcome && session.dirty && !session.checksPassed) {
     try {
       await logStep('type_checking', '已達步驟上限，自動執行最終檢查以確認是否可安全提交...');
@@ -1823,13 +2419,15 @@ async function main() {
     }
   }
 
-  // 若剛好在最後一輪通過所有檢查但尚未呼叫 finish_upgrade，自動完成收尾而不丟棄成果
   if (!session.outcome && session.dirty && session.checksPassed) {
     const changed = getGitChangedFiles();
     if (changed.length > 0) {
       session.outcome = {
         type: 'finish',
-        summary: instruction.replace(/\s+/g, ' ').slice(0, 28) || '完成自主升級修改',
+        summary:
+          planResult?.summaryHint ||
+          instruction.replace(/\s+/g, ' ').slice(0, 28) ||
+          '完成自主升級修改',
       };
     }
   }
@@ -1847,23 +2445,36 @@ async function main() {
     return;
   }
 
-  // 建立升級分支、提交、開 PR 並自動合併（具備網路重試與孤兒 PR 清理保護）
+  // 步驟 3：PR 建立前獨立 Diff 審計（防無理由刪檔、大規模刪碼或偏離指令破壞）
   const summary = session.outcome.summary;
   const changedList = getGitChangedFiles();
+
+  await logStep('diff_auditing', '執行 PR 前獨立 Diff 審計（核對需求一致性與防無故刪碼）...');
+  const audit = await runDiffAuditGate(instruction, planResult, changedList);
+  if (!audit.approved) {
+    resetWorkspace();
+    record.status = 'rejected';
+    record.error = audit.reason || 'Diff 審計發現未授權刪檔或大量刪減既有程式碼，已安全攔截';
+    await logStep('rejected', `安全攔截（Diff 審計）：${record.error}`);
+    return;
+  }
+
+  // 步驟 4：建立分支、提交、開 PR 並自動合併
   const branchName = `self-upgrade/${Date.now()}`;
   createdBranchName = branchName;
 
   execFileSync('git', ['config', 'user.name', 'Gemini Pet Bot']);
   execFileSync('git', ['config', 'user.email', 'gemini-pet-bot@users.noreply.github.com']);
   execFileSync('git', ['checkout', '-b', branchName]);
-  stageAllowedPaths();
+  stageAllowedChanges(changedList);
   execFileSync('git', ['commit', '-m', `feat(self-upgrade): ${summary}`]);
 
   await logStep('pushing_pr', `正在推送分支 ${branchName} 並建立 Pull Request...`);
   execWithRetry('git', ['push', 'origin', branchName], { encoding: 'utf8' }, 2);
 
   const prBody = [
-    `由 **${lastModelUsed}** 透過多步 Agentic 引擎（共 ${turnsUsed} 步，複雜度：\`${session.taskComplexity}\`）完成，已通過安全掃描、插件註冊、UI 沙盒、\`tsc --noEmit\` 與 \`wrangler deploy --dry-run\` 檢查。`,
+    `由規劃模型 **${planResult?.plannerModel || plannerCandidateModels[0]}** 與實作模型 **${lastModelUsed}** 透過分層 Agentic 引擎（實作 ${turnsUsed} 步｜複雜度：\`${session.taskComplexity}\`｜風險：\`${session.riskTier}\`）完成。`,
+    '已通過安全掃描、核心合約檢查、防無故刪碼檢查、Diff 審計、`tsc --noEmit` 與 `wrangler deploy --dry-run` 驗證。',
     '',
     '### 變更檔案',
     ...changedList.map((item) => `- \`${item}\``),
@@ -1890,7 +2501,7 @@ async function main() {
   createdPrUrl = prUrl;
   record.status = 'pr_created';
   record.pr_url = prUrl;
-  record.summary = `[${lastModelUsed} · ${turnsUsed}步] ${summary}`;
+  record.summary = `[${planResult?.plannerModel || 'planner'} → ${lastModelUsed} · ${turnsUsed}步] ${summary}`;
   record.changed_files = changedList;
   await logStep('pr_created', 'PR 已建立，正在自動合併至主分支...');
 

@@ -36,7 +36,7 @@ const CORE_TOOL_DECLARATIONS: ToolDeclaration[] = [
   },
   {
     name: 'request_self_upgrade',
-    description: '要求桌寵自我升級、增刪改後端插件或修改 PWA 前端 UI。',
+    description: '要求桌寵自我升級，可新增或修改後端程式碼、插件、路由服務或 PWA 前端 UI。',
     parameters: {
       type: 'OBJECT',
       properties: {
