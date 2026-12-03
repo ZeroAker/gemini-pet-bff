@@ -53,17 +53,16 @@
       var SCREEN_INTENT_PATTERN = /睇下我畫面|睇下個畫面|睇下螢幕|睇下個螢幕|睇下電腦畫面|睇畫面|畫面有咩|畫面發生咩|畫面做緊咩|螢幕有咩|螢幕發生咩|呢個error|呢個報錯|幫我睇畫面|look at my screen|what'?s on my screen/i;
       var CLOUD_DETAIL_PATTERN = /原圖|細字|精準睇圖|高清睇/i;
 
+      function isGenuineElectronClient() {
+        return Boolean(
+          typeof window !== 'undefined' &&
+          window.electronPet &&
+          window.electronPet.isElectron === true
+        );
+      }
+
       function detectDesktopMode() {
-        if (typeof window !== 'undefined' && window.electronPet && window.electronPet.isElectron) {
-          return true;
-        }
-        try {
-          var params = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
-          return (params.get('mode') || '').toLowerCase() === 'desktop';
-        } catch (e) {
-          var search = (typeof location !== 'undefined' && location.search) ? location.search.toLowerCase() : '';
-          return search.indexOf('mode=desktop') >= 0;
-        }
+        return isGenuineElectronClient();
       }
 
       var desktopModeActive = detectDesktopMode();
@@ -665,8 +664,7 @@
 
       function hasElectronWhatsApp() {
         return Boolean(
-          typeof window !== 'undefined' &&
-          window.electronPet &&
+          isGenuineElectronClient() &&
           typeof window.electronPet.waConnect === 'function'
         );
       }
@@ -816,8 +814,7 @@
 
       function hasElectronVision() {
         return Boolean(
-          typeof window !== 'undefined' &&
-          window.electronPet &&
+          isGenuineElectronClient() &&
           typeof window.electronPet.captureScreenContext === 'function'
         );
       }
@@ -1082,14 +1079,13 @@
 
       function hasElectronActions() {
         return Boolean(
-          typeof window !== 'undefined' &&
-          window.electronPet &&
+          isGenuineElectronClient() &&
           typeof window.electronPet.executeDesktopActions === 'function'
         );
       }
 
       function canExecuteDesktopActions() {
-        return Boolean(desktopModeActive && hasElectronActions() && cachedActionsConfig && cachedActionsConfig.enabled);
+        return Boolean(isGenuineElectronClient() && desktopModeActive && hasElectronActions() && cachedActionsConfig && cachedActionsConfig.enabled);
       }
 
       function renderActionsConfig(cfg) {
@@ -1316,6 +1312,9 @@
       }
 
       function init() {
+        if (!isGenuineElectronClient()) {
+          return;
+        }
         initDesktopBubbleLayout();
         applyWindowLayer(getWindowLayerSetting(), false);
         bindDesktopStageEvents();
@@ -1324,14 +1323,6 @@
         initElectronWhatsAppUi();
         initElectronVisionUi();
         initElectronActionsUi();
-
-        if (desktopModeActive && !hasElectronWhatsApp()) {
-          var cfg = typeof getConfig === 'function' ? getConfig() : null;
-          if (cfg && cfg.token) {
-            setTimeout(pollWhatsAppAlerts, 1500);
-          }
-          setInterval(pollWhatsAppAlerts, 15000);
-        }
       }
 
       var adapter = {

@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { DreamService } from './dream';
-import { requireBffAuth } from './middleware/auth';
+import { requireBffAuth, requireDesktopClient } from './middleware/auth';
 import { computeNextLifecycleState } from './plugins/lifecycle';
 import { petCareGamePlugin } from './plugins/pet-care-game';
 import {
@@ -128,6 +128,11 @@ app.get('/test-gemini', async (c) => {
 
 // 統一掛載 Bearer Token 認證中介軟體
 app.use('/v1/pet/*', requireBffAuth);
+
+// 桌面專屬端點強制鎖定只限授權 Desktop Client
+app.use('/v1/pet/interact/resume', requireDesktopClient);
+app.use('/v1/pet/screen-react', requireDesktopClient);
+app.use('/v1/pet/whatsapp/*', requireDesktopClient);
 
 app.get('/v1/pet/state', async (c) => {
   const userId = c.req.query('uid') || 'zero_main';

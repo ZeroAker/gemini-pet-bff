@@ -43,6 +43,7 @@ const TIER1_CRITICAL_FILES = new Set([
 const NON_DELETABLE_FILES = new Set([
   ...TIER1_CRITICAL_FILES,
   'src/types.ts',
+  'src/types/electron-pet.d.ts',
   'src/assets.d.ts',
   'src/tools.ts',
   'src/services.ts',
@@ -51,6 +52,7 @@ const NON_DELETABLE_FILES = new Set([
   'src/ui.ts',
   'src/ui/ui-module-types.ts',
   'src/ui/ui-events.ts',
+  'src/ui/core/desktop-adapter.js',
   'src/plugins/registry.ts',
   'src/plugins/lifecycle.ts',
   'src/plugins/stickers.ts',
@@ -385,7 +387,7 @@ function validateCriticalContracts(modifiedPaths) {
 
   if (modifiedPaths.has('src/index.ts')) {
     const idxCode = fs.readFileSync(path.resolve('src/index.ts'), 'utf8');
-    for (const anchor of ['requireBffAuth', '/health', '/v1/pet/interact', '/v1/pet/upgrade/status']) {
+    for (const anchor of ['requireBffAuth', 'requireDesktopClient', '/health', '/v1/pet/interact', '/v1/pet/upgrade/status']) {
       if (!idxCode.includes(anchor)) {
         throw new Error(`安全攔截：src/index.ts 必須保留核心端點與防護 (${anchor})`);
       }
@@ -394,8 +396,8 @@ function validateCriticalContracts(modifiedPaths) {
 
   if (modifiedPaths.has('src/middleware/auth.ts')) {
     const authCode = fs.readFileSync(path.resolve('src/middleware/auth.ts'), 'utf8');
-    if (!authCode.includes('requireBffAuth')) {
-      throw new Error('安全攔截：src/middleware/auth.ts 必須保留 requireBffAuth 認證中介軟體');
+    if (!authCode.includes('requireBffAuth') || !authCode.includes('requireDesktopClient')) {
+      throw new Error('安全攔截：src/middleware/auth.ts 必須保留 requireBffAuth 與 requireDesktopClient 認證中介軟體');
     }
   }
 

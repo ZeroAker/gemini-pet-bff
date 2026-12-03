@@ -1,4 +1,5 @@
 import type { Context } from 'hono';
+import { isDesktopClientAuthorized } from '../middleware/auth';
 import {
   getBotStickerById,
   getStickerById,
@@ -156,6 +157,15 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
 
   const searchableText = rawContent || `[傳送貼圖：${userStickerItem!.label}（${userStickerItem!.meaning}）]`;
 
+  const isDesktopClient = isDesktopClientAuthorized(c);
+  if (!isDesktopClient && (body.capabilities?.desktop_actions || body.screen_context !== undefined)) {
+    await stateSvc.releaseLock(userId);
+    return c.json(
+      { reply: '⛔ 安全攔截：電腦操控與畫面感知功能僅限授權 Desktop Client 使用' },
+      403
+    );
+  }
+
   try {
     const [state, history, memories, dreamProfile, skills] = await Promise.all([
       stateSvc.getPetState(userId),
@@ -165,8 +175,8 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
       stateSvc.getSkills(userId),
     ]);
 
-    const screenContext = sanitizeScreenContext(body.screen_context);
-    const hasDesktopCapabilities = Boolean(body.capabilities?.desktop_actions);
+    const screenContext = isDesktopClient ? sanitizeScreenContext(body.screen_context) : undefined;
+    const hasDesktopCapabilities = Boolean(isDesktopClient && body.capabilities?.desktop_actions);
 
     const outcome = await geminiSvc.generateReply({
       userId,

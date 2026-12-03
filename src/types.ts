@@ -17,6 +17,7 @@ export interface Env {
   UPSTASH_REDIS_REST_TOKEN: string;
   MEM0_API_KEY: string;
   BFF_ACCESS_TOKEN: string;
+  DESKTOP_IPC_SECRET?: string;
 }
 
 export type ComplexityTier = 'simple' | 'medium' | 'complex';
