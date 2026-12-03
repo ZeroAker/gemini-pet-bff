@@ -158,7 +158,10 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
   const searchableText = rawContent || `[傳送貼圖：${userStickerItem!.label}（${userStickerItem!.meaning}）]`;
 
   const isDesktopClient = isDesktopClientAuthorized(c);
-  if (!isDesktopClient && (body.capabilities?.desktop_actions || body.screen_context !== undefined)) {
+  if (
+    !isDesktopClient &&
+    (body.capabilities?.desktop_actions || body.capabilities?.desktop_gui || body.screen_context !== undefined)
+  ) {
     await stateSvc.releaseLock(userId);
     return c.json(
       { reply: '⛔ 安全攔截：電腦操控與畫面感知功能僅限授權 Desktop Client 使用' },
@@ -177,6 +180,7 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
 
     const screenContext = isDesktopClient ? sanitizeScreenContext(body.screen_context) : undefined;
     const hasDesktopCapabilities = Boolean(isDesktopClient && body.capabilities?.desktop_actions);
+    const hasGuiCapabilities = Boolean(hasDesktopCapabilities && body.capabilities?.desktop_gui);
 
     const outcome = await geminiSvc.generateReply({
       userId,
@@ -191,6 +195,7 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
       skills,
       screenContext,
       hasDesktopCapabilities,
+      hasGuiCapabilities,
       stateSvc,
       waitUntil: (p) => c.executionCtx.waitUntil(p),
     });

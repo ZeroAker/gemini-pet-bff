@@ -58,6 +58,7 @@ interface SavedContinuationPayload {
   step: number;
   maxSteps: number;
   hasDesktopCapabilities: boolean;
+  hasGuiCapabilities: boolean;
   hasSavedSkills: boolean;
   userMessage: string;
   userStickerId?: string;
@@ -182,7 +183,7 @@ export class GeminiService {
 
     if (
       hasDesktopCapabilities &&
-      /打開|開啟|執行|電腦|桌面|檔案|資料夾|剪貼簿|視窗|程式|音樂|暫停|播放|音量|powershell|cmd|copy|paste|open|run|folder|file|clipboard|window|睇下/i.test(trimmed)
+      /打開|開啟|執行|電腦|桌面|檔案|資料夾|剪貼簿|視窗|程式|音樂|暫停|播放|音量|powershell|cmd|copy|paste|open|run|folder|file|clipboard|window|睇下|撳|點擊|按鍵|輸入|打字|滾動|捲動|滑鼠|鍵盤|快捷鍵|click|type|scroll|hotkey/i.test(trimmed)
     ) {
       return { tier: 'medium', needsTools: true, reason: '偵測到本機桌面操作指令' };
     }
@@ -317,6 +318,7 @@ export class GeminiService {
     userStickerId?: string;
     screenContext?: ScreenContextPayload;
     hasDesktopCapabilities?: boolean;
+    hasGuiCapabilities?: boolean;
     waitUntil?: (p: Promise<unknown>) => void;
   }): Promise<AgentTurnOutcome> {
     if (!this.apiKey) {
@@ -324,6 +326,7 @@ export class GeminiService {
     }
 
     const hasDesktopCapabilities = Boolean(params.hasDesktopCapabilities);
+    const hasGuiCapabilities = Boolean(hasDesktopCapabilities && params.hasGuiCapabilities);
     const baseRoute = await this.routeComplexity(
       params.userMessage,
       Boolean(params.userStickerId),
@@ -466,7 +469,7 @@ export class GeminiService {
 
     const toolsUsed: string[] = [];
     const hasSavedSkills = skillList.length > 0;
-    const maxSteps = hasDesktopCapabilities ? 8 : 4;
+    const maxSteps = hasDesktopCapabilities ? 10 : 4;
 
     return this.runAgentLoop({
       userId: params.userId,
@@ -478,6 +481,7 @@ export class GeminiService {
       startStep: 0,
       maxSteps,
       hasDesktopCapabilities,
+      hasGuiCapabilities,
       hasSavedSkills,
       userMessage: params.userMessage,
       userStickerId: params.userStickerId,
@@ -511,22 +515,45 @@ export class GeminiService {
       }
     }
 
+    const extraImageParts: GeminiPart[] = [];
     const toolResponseParts: GeminiPart[] = saved.callOrder.map((entry) => {
-      const response =
+      const rawResponse =
         saved.serverResponses[entry.callId] ??
         resultByCallId.get(entry.callId) ??
         { ok: false, error: '桌面端未回傳此動作結果' };
+
+      let cleanResponse = rawResponse;
+      if (
+        rawResponse &&
+        typeof rawResponse.image_base64 === 'string' &&
+        rawResponse.image_base64.length > 0 &&
+        rawResponse.image_base64.length <= 2_000_000 &&
+        (rawResponse.image_mime === 'image/jpeg' || rawResponse.image_mime === 'image/png')
+      ) {
+        extraImageParts.push({
+          inlineData: {
+            mimeType: rawResponse.image_mime,
+            data: rawResponse.image_base64,
+          },
+        });
+        const { image_base64: _dropped, ...rest } = rawResponse;
+        cleanResponse = {
+          ...rest,
+          note: '已附上最新螢幕截圖（請以 0-1000 正規化座標定位目標）',
+        };
+      }
+
       return {
         functionResponse: {
           name: entry.name,
-          response,
+          response: cleanResponse,
         },
       };
     });
 
     const nextContents: GeminiContent[] = [
       ...saved.contents,
-      { role: 'user', parts: toolResponseParts },
+      { role: 'user', parts: [...toolResponseParts, ...extraImageParts] },
     ];
 
     return this.runAgentLoop({
@@ -539,6 +566,7 @@ export class GeminiService {
       startStep: saved.step + 1,
       maxSteps: saved.maxSteps,
       hasDesktopCapabilities: saved.hasDesktopCapabilities,
+      hasGuiCapabilities: Boolean(saved.hasGuiCapabilities),
       hasSavedSkills: saved.hasSavedSkills,
       userMessage: saved.userMessage,
       userStickerId: saved.userStickerId,
@@ -556,6 +584,7 @@ export class GeminiService {
     startStep: number;
     maxSteps: number;
     hasDesktopCapabilities: boolean;
+    hasGuiCapabilities: boolean;
     hasSavedSkills: boolean;
     userMessage: string;
     userStickerId?: string;
@@ -565,7 +594,8 @@ export class GeminiService {
       loopParams.userMessage,
       loopParams.route.tier,
       loopParams.hasSavedSkills,
-      loopParams.hasDesktopCapabilities
+      loopParams.hasDesktopCapabilities,
+      loopParams.hasGuiCapabilities
     );
     let lastModelUsed = this.models[loopParams.route.tier][0];
 
@@ -644,14 +674,19 @@ export class GeminiService {
 
       if (pendingActions.length > 0) {
         const continuationId = crypto.randomUUID();
+        const strippedContents: GeminiContent[] = loopParams.contents.map((c) => ({
+          role: c.role,
+          parts: c.parts.filter((p) => !p.inlineData),
+        }));
         const savedPayload: SavedContinuationPayload = {
           systemPrompt: loopParams.systemPrompt,
-          contents: loopParams.contents,
+          contents: strippedContents,
           route: loopParams.route,
           toolsUsed: loopParams.toolsUsed,
           step,
           maxSteps: loopParams.maxSteps,
           hasDesktopCapabilities: loopParams.hasDesktopCapabilities,
+          hasGuiCapabilities: loopParams.hasGuiCapabilities,
           hasSavedSkills: loopParams.hasSavedSkills,
           userMessage: loopParams.userMessage,
           userStickerId: loopParams.userStickerId,

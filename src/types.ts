@@ -58,6 +58,7 @@ export interface InteractRequest {
   screen_context?: ScreenContextPayload;
   capabilities?: {
     desktop_actions?: boolean;
+    desktop_gui?: boolean;
   };
 }
 

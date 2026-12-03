@@ -44,6 +44,7 @@ export interface ProactiveVisionCandidate {
 
 export interface DesktopActionsConfig {
   enabled: boolean;
+  guiEnabled?: boolean;
   workspaceDir: string;
 }
 

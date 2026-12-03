@@ -102,6 +102,7 @@ export const DESKTOP_TOOL_NAMES = new Set([
   'pc_app_control',
   'pc_run_powershell',
   'pc_look_at_screen',
+  'pc_gui_action',
 ]);
 const SCOPED_TOOL_NAMES = new Set([
   ...UPGRADE_TOOL_NAMES,
@@ -167,12 +168,33 @@ const DESKTOP_TOOL_DECLARATIONS: ToolDeclaration[] = [
   },
   {
     name: 'pc_look_at_screen',
-    description: '在任務過程中重新擷取並由本機視覺模型摘要主人目前的電腦畫面，確認操作結果或視窗狀態。',
+    description: '在任務過程中重新擷取並觀察主人目前的電腦畫面。進行 GUI 滑鼠點擊前可設 for_gui=true 取得精準 0-1000 座標截圖；純閱讀摘要時保持預設即可。',
     parameters: {
       type: 'OBJECT',
       properties: {
         prompt: { type: 'STRING', description: '想特別確認的畫面重點' },
+        for_gui: { type: 'BOOLEAN', description: 'true 時回傳截圖影像以定位 GUI 座標（僅 GUI 模式可用）' },
       },
+    },
+  },
+];
+
+const DESKTOP_GUI_TOOL_DECLARATIONS: ToolDeclaration[] = [
+  {
+    name: 'pc_gui_action',
+    description: '在主人電腦畫面執行 GUI 滑鼠與鍵盤操作（僅桌面版且開啟 GUI 操控授權時可用）。座標 x, y 一律使用 0-1000 正規化比例（左上角 0,0，右下角 1000,1000）；點擊／輸入／執行性快捷鍵會彈出原生視窗由主人批准。',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'move | click | double_click | right_click | scroll | type_text | hotkey' },
+        x: { type: 'NUMBER', description: '目標水平正規化座標 0-1000（move/click/scroll 必填）' },
+        y: { type: 'NUMBER', description: '目標垂直正規化座標 0-1000（move/click/scroll 必填）' },
+        delta_y: { type: 'NUMBER', description: '滾動格數（正數向上、負數向下，如 -3）' },
+        text: { type: 'STRING', description: '要輸入的文字內容（type_text 必填）' },
+        keys: { type: 'STRING', description: '快捷鍵組合（hotkey 必填，如 ctrl+c、alt+tab、enter、escape）' },
+        reason: { type: 'STRING', description: '操作目的說明（顯示於原生確認視窗）' },
+      },
+      required: ['action'],
     },
   },
 ];
@@ -188,10 +210,14 @@ const SKILL_INTENT_PATTERN =
 const CORE_ONLY_INTENT_PATTERN =
   /幾點|時間|日期|星期|\btime\b|待辦|todo|清單|記下|備忘|https?:\/\/|網頁|連結|網址|文章|摘要/i;
 
-export function getAllToolDeclarations(includeDesktopTools = false): ToolDeclaration[] {
+export function getAllToolDeclarations(
+  includeDesktopTools = false,
+  includeGuiTools = false
+): ToolDeclaration[] {
   return [
     ...CORE_TOOL_DECLARATIONS,
     ...(includeDesktopTools ? DESKTOP_TOOL_DECLARATIONS : []),
+    ...(includeDesktopTools && includeGuiTools ? DESKTOP_GUI_TOOL_DECLARATIONS : []),
     ...SAFE_CUSTOM_PLUGINS.map((p) => p.declaration),
   ];
 }
@@ -200,9 +226,10 @@ export function getToolDeclarationsForIntent(
   userMessage: string,
   tier?: ComplexityTier,
   hasSavedSkills = false,
-  includeDesktopTools = false
+  includeDesktopTools = false,
+  includeGuiTools = false
 ): ToolDeclaration[] {
-  const allDeclarations = getAllToolDeclarations(includeDesktopTools);
+  const allDeclarations = getAllToolDeclarations(includeDesktopTools, includeGuiTools);
   if (tier === 'complex' || includeDesktopTools) {
     return allDeclarations;
   }

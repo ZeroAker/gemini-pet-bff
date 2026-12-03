@@ -886,6 +886,12 @@
         typeof window.DesktopAdapter.canExecuteDesktopActions === 'function' &&
         window.DesktopAdapter.canExecuteDesktopActions()
       );
+      var desktopGuiCap = Boolean(
+        desktopActionsCap &&
+        window.DesktopAdapter &&
+        typeof window.DesktopAdapter.canExecuteDesktopGui === 'function' &&
+        window.DesktopAdapter.canExecuteDesktopGui()
+      );
       var requestPayload = {
         user_id: cfg.uid,
         device: {
@@ -895,7 +901,10 @@
         input: inputPayload
       };
       if (desktopActionsCap) {
-        requestPayload.capabilities = { desktop_actions: true };
+        requestPayload.capabilities = {
+          desktop_actions: true,
+          desktop_gui: desktopGuiCap
+        };
       }
       if (screenContext) {
         requestPayload.screen_context = screenContext;
@@ -1007,13 +1016,14 @@
           pc_files: '處理本機檔案',
           pc_app_control: '控制電腦程式/視窗',
           pc_run_powershell: '執行 PowerShell 指令',
-          pc_look_at_screen: '重新辨識目前畫面'
+          pc_look_at_screen: '重新辨識目前畫面',
+          pc_gui_action: '操控滑鼠／鍵盤'
         };
         while (
           data &&
           data.status === 'pending_local_actions' &&
           data.continuation_id &&
-          resumeRound < 6 &&
+          resumeRound < 8 &&
           window.DesktopAdapter &&
           typeof window.DesktopAdapter.executePendingActions === 'function'
         ) {

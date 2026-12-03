@@ -34,12 +34,14 @@
       var actionsSettingsSectionEl = document.getElementById('actionsSettingsSection');
       var actionsStatusBadgeEl = document.getElementById('actionsStatusBadge');
       var actionsEnabledChkEl = document.getElementById('actionsEnabledChk');
+      var actionsGuiEnabledChkEl = document.getElementById('actionsGuiEnabledChk');
       var actionsWorkspaceInputEl = document.getElementById('actionsWorkspaceInput');
       var screenAttachActive = false;
       var isReactingToScreen = false;
       var activeActionProgressHandler = null;
       var cachedActionsConfig = {
         enabled: false,
+        guiEnabled: false,
         workspaceDir: ''
       };
       var cachedVisionConfig = {
@@ -1088,18 +1090,29 @@
         return Boolean(isGenuineElectronClient() && desktopModeActive && hasElectronActions() && cachedActionsConfig && cachedActionsConfig.enabled);
       }
 
+      function canExecuteDesktopGui() {
+        return Boolean(canExecuteDesktopActions() && cachedActionsConfig && cachedActionsConfig.guiEnabled);
+      }
+
       function renderActionsConfig(cfg) {
         if (!cfg) return;
         cachedActionsConfig = cfg;
         if (actionsEnabledChkEl) {
           actionsEnabledChkEl.checked = Boolean(cfg.enabled);
         }
+        if (actionsGuiEnabledChkEl) {
+          actionsGuiEnabledChkEl.checked = Boolean(cfg.guiEnabled);
+          actionsGuiEnabledChkEl.disabled = !cfg.enabled;
+        }
         if (actionsWorkspaceInputEl) {
           actionsWorkspaceInputEl.value = cfg.workspaceDir || '';
         }
         if (actionsStatusBadgeEl) {
           actionsStatusBadgeEl.className = 'wa-status-badge';
-          if (cfg.enabled) {
+          if (cfg.enabled && cfg.guiEnabled) {
+            actionsStatusBadgeEl.classList.add('connected');
+            actionsStatusBadgeEl.textContent = '已授權 + GUI';
+          } else if (cfg.enabled) {
             actionsStatusBadgeEl.classList.add('connected');
             actionsStatusBadgeEl.textContent = '已授權';
           } else {
@@ -1119,6 +1132,7 @@
         if (!hasElectronActions() || typeof window.electronPet.saveActionsConfig !== 'function') return;
         var nextCfg = {
           enabled: actionsEnabledChkEl ? Boolean(actionsEnabledChkEl.checked) : false,
+          guiEnabled: actionsGuiEnabledChkEl ? Boolean(actionsGuiEnabledChkEl.checked) : false,
           workspaceDir: actionsWorkspaceInputEl ? actionsWorkspaceInputEl.value.trim() : cachedActionsConfig.workspaceDir
         };
         Promise.resolve(window.electronPet.saveActionsConfig(nextCfg))
@@ -1131,6 +1145,14 @@
         if (actionsSettingsSectionEl) {
           actionsSettingsSectionEl.style.display = 'block';
           loadActionsConfigIntoUi();
+        }
+        if (actionsEnabledChkEl && actionsGuiEnabledChkEl) {
+          actionsEnabledChkEl.addEventListener('change', function () {
+            actionsGuiEnabledChkEl.disabled = !actionsEnabledChkEl.checked;
+            if (!actionsEnabledChkEl.checked) {
+              actionsGuiEnabledChkEl.checked = false;
+            }
+          });
         }
         if (typeof window.electronPet.onActionProgress === 'function') {
           window.electronPet.onActionProgress(function (payload) {
@@ -1340,6 +1362,7 @@
         onSettingsSaved: onSettingsSaved,
         prepareScreenContext: prepareScreenContext,
         canExecuteDesktopActions: canExecuteDesktopActions,
+        canExecuteDesktopGui: canExecuteDesktopGui,
         executePendingActions: executePendingActions
       };
 
