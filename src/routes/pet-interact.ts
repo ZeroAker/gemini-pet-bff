@@ -5,7 +5,15 @@ import {
   toStickerPayload,
 } from '../plugins/stickers';
 import { GeminiService, MemoryService, StateService } from '../services';
-import type { Env, InteractRequest, PetState, ScreenContextPayload } from '../types';
+import type { AgentTurnOutcome } from '../services/gemini-agent.service';
+import type {
+  Env,
+  InteractRequest,
+  InteractResumeRequest,
+  LocalActionResult,
+  PetState,
+  ScreenContextPayload,
+} from '../types';
 
 function sanitizeScreenContext(raw: unknown): ScreenContextPayload | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -32,6 +40,91 @@ function sanitizeScreenContext(raw: unknown): ScreenContextPayload | undefined {
     ...(summary ? { summary } : {}),
     ...(imageBase64 && allowedMime ? { image_base64: imageBase64, image_mime: allowedMime } : {}),
   };
+}
+
+async function finalizePetInteractReply(params: {
+  c: Context<{ Bindings: Env }>;
+  userId: string;
+  devicePlatform: string;
+  rawContent: string;
+  userStickerId?: string;
+  state: PetState;
+  outcome: Extract<AgentTurnOutcome, { kind: 'completed' }>;
+  stateSvc: StateService;
+  memorySvc: MemoryService;
+}) {
+  const { c, userId, devicePlatform, rawContent, userStickerId, state, outcome, stateSvc, memorySvc } = params;
+  const userStickerItem = getStickerById(userStickerId);
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const careToolUsed = Boolean(outcome.meta?.tools_used?.includes('manage_pet_care_game'));
+  const latestState = careToolUsed ? await stateSvc.getPetState(userId) : state;
+
+  const nextState: PetState = careToolUsed
+    ? {
+        ...latestState,
+        last_device: devicePlatform,
+        last_active_at: nowIso,
+        updated_at: nowIso,
+      }
+    : {
+        ...state,
+        affection: Math.min(100, Math.max(0, state.affection + outcome.affection_delta)),
+        energy: Math.max(10, state.energy - 1),
+        mood: outcome.emotion,
+        status_note: '啱啱同主人傾完計',
+        last_device: devicePlatform,
+        last_active_at: nowIso,
+        updated_at: nowIso,
+      };
+
+  const botStickerItem = getBotStickerById(outcome.sticker);
+  const botStickerPayload = botStickerItem ? toStickerPayload(botStickerItem) : null;
+
+  const botMetaParts: string[] = [];
+  if (outcome.meta?.model_used) botMetaParts.push(outcome.meta.model_used);
+  if (outcome.meta?.tools_used && outcome.meta.tools_used.length > 0) {
+    botMetaParts.push(`工具: ${outcome.meta.tools_used.join(', ')}`);
+  }
+  const botMetaStr = botMetaParts.join(' · ');
+
+  const newTurns = [
+    { role: 'user' as const, content: rawContent, sticker: userStickerId, ts: nowMs },
+    {
+      role: 'assistant' as const,
+      content: outcome.reply,
+      sticker: botStickerItem?.id,
+      ts: nowMs + 1,
+      meta: botMetaStr || undefined,
+    },
+  ];
+
+  const userReadableTurn = `${userStickerItem ? `[傳送貼圖：${userStickerItem.label}] ` : ''}${rawContent}`.trim();
+  const botReadableTurn = `${botStickerItem ? `[傳送貼圖：${botStickerItem.label}] ` : ''}${outcome.reply}`.trim();
+
+  c.executionCtx.waitUntil(
+    Promise.all([
+      stateSvc.registerActiveUser(userId),
+      stateSvc.savePetState(userId, nextState),
+      stateSvc.appendHistory(userId, newTurns),
+      stateSvc.appendDreamInbox(userId, [
+        { role: 'user', content: userReadableTurn, ts: nowMs },
+        { role: 'assistant', content: botReadableTurn, ts: nowMs + 1 },
+      ]),
+      memorySvc.addMemory(userId, [
+        { role: 'user', content: userReadableTurn },
+        { role: 'assistant', content: botReadableTurn },
+      ]),
+    ])
+  );
+
+  return c.json({
+    reply: outcome.reply,
+    sticker: botStickerPayload,
+    action: { emotion: outcome.emotion },
+    pet_state: nextState,
+    meta: outcome.meta,
+  });
 }
 
 export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
@@ -73,8 +166,9 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
     ]);
 
     const screenContext = sanitizeScreenContext(body.screen_context);
+    const hasDesktopCapabilities = Boolean(body.capabilities?.desktop_actions);
 
-    const aiResult = await geminiSvc.generateReply({
+    const outcome = await geminiSvc.generateReply({
       userId,
       userMessage: rawContent,
       userStickerId,
@@ -86,79 +180,89 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
       dreamProfile,
       skills,
       screenContext,
+      hasDesktopCapabilities,
       stateSvc,
       waitUntil: (p) => c.executionCtx.waitUntil(p),
     });
 
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    const careToolUsed = Boolean(aiResult.meta?.tools_used?.includes('manage_pet_care_game'));
-    const latestState = careToolUsed ? await stateSvc.getPetState(userId) : state;
-
-    const nextState: PetState = careToolUsed
-      ? {
-          ...latestState,
-          last_device: body.device.platform,
-          last_active_at: nowIso,
-          updated_at: nowIso,
-        }
-      : {
-          ...state,
-          affection: Math.min(100, Math.max(0, state.affection + aiResult.affection_delta)),
-          energy: Math.max(10, state.energy - 1),
-          mood: aiResult.emotion,
-          status_note: '啱啱同主人傾完計',
-          last_device: body.device.platform,
-          last_active_at: nowIso,
-          updated_at: nowIso,
-        };
-
-    const botStickerItem = getBotStickerById(aiResult.sticker);
-    const botStickerPayload = botStickerItem ? toStickerPayload(botStickerItem) : null;
-
-    const botMetaParts: string[] = [];
-    if (aiResult.meta?.model_used) botMetaParts.push(aiResult.meta.model_used);
-    if (aiResult.meta?.tools_used && aiResult.meta.tools_used.length > 0) {
-      botMetaParts.push(`工具: ${aiResult.meta.tools_used.join(', ')}`);
+    if (outcome.kind === 'pending_local_actions') {
+      return c.json({
+        status: 'pending_local_actions',
+        continuation_id: outcome.continuation_id,
+        actions: outcome.actions,
+        action: { emotion: 'thinking' },
+      });
     }
-    const botMetaStr = botMetaParts.join(' · ');
 
-    const newTurns = [
-      { role: 'user' as const, content: rawContent, sticker: userStickerId, ts: nowMs },
-      {
-        role: 'assistant' as const,
-        content: aiResult.reply,
-        sticker: botStickerItem?.id,
-        ts: nowMs + 1,
-        meta: botMetaStr || undefined,
-      },
-    ];
+    return finalizePetInteractReply({
+      c,
+      userId,
+      devicePlatform: body.device.platform,
+      rawContent,
+      userStickerId,
+      state,
+      outcome,
+      stateSvc,
+      memorySvc,
+    });
+  } finally {
+    await stateSvc.releaseLock(userId);
+  }
+}
 
-    const userReadableTurn = `${userStickerItem ? `[傳送貼圖：${userStickerItem.label}] ` : ''}${rawContent}`.trim();
-    const botReadableTurn = `${botStickerItem ? `[傳送貼圖：${botStickerItem.label}] ` : ''}${aiResult.reply}`.trim();
+export async function handlePetInteractResume(c: Context<{ Bindings: Env }>) {
+  let body: InteractResumeRequest;
+  try {
+    body = await c.req.json<InteractResumeRequest>();
+  } catch {
+    return c.json({ reply: '⚠️ 診斷錯誤：Request Body 不是合法的 JSON 格式' }, 200);
+  }
 
-    c.executionCtx.waitUntil(
-      Promise.all([
-        stateSvc.registerActiveUser(userId),
-        stateSvc.savePetState(userId, nextState),
-        stateSvc.appendHistory(userId, newTurns),
-        stateSvc.appendDreamInbox(userId, [
-          { role: 'user', content: userReadableTurn, ts: nowMs },
-          { role: 'assistant', content: botReadableTurn, ts: nowMs + 1 },
-        ]),
-        memorySvc.addMemory(userId, [
-          { role: 'user', content: userReadableTurn },
-          { role: 'assistant', content: botReadableTurn },
-        ]),
-      ])
-    );
+  const userId = body.user_id || 'default_user';
+  const continuationId = typeof body.continuation_id === 'string' ? body.continuation_id.trim() : '';
+  const actionResults: LocalActionResult[] = Array.isArray(body.action_results) ? body.action_results : [];
+  if (!continuationId) {
+    return c.json({ reply: '⚠️ 診斷錯誤：缺少 continuation_id' }, 200);
+  }
 
-    return c.json({
-      reply: aiResult.reply,
-      sticker: botStickerPayload,
-      action: { emotion: aiResult.emotion },
-      pet_state: nextState,
-      meta: aiResult.meta,
+  const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
+  const memorySvc = new MemoryService(c.env.MEM0_API_KEY);
+  const geminiSvc = new GeminiService(c.env);
+
+  const locked = await stateSvc.acquireLock(userId);
+  if (!locked) {
+    return c.json({ reply: '⚠️ 診斷錯誤：裝置鎖定中，請稍候再試' }, 200);
+  }
+
+  try {
+    const state = await stateSvc.getPetState(userId);
+    const outcome = await geminiSvc.resumeReply({
+      userId,
+      continuationId,
+      actionResults,
+      stateSvc,
+      waitUntil: (p) => c.executionCtx.waitUntil(p),
+    });
+
+    if (outcome.kind === 'pending_local_actions') {
+      return c.json({
+        status: 'pending_local_actions',
+        continuation_id: outcome.continuation_id,
+        actions: outcome.actions,
+        action: { emotion: 'thinking' },
+      });
+    }
+
+    return finalizePetInteractReply({
+      c,
+      userId,
+      devicePlatform: body.device?.platform || state.last_device || 'windows',
+      rawContent: outcome.userMessage || '',
+      userStickerId: outcome.userStickerId,
+      state,
+      outcome,
+      stateSvc,
+      memorySvc,
     });
   } finally {
     await stateSvc.releaseLock(userId);

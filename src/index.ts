@@ -9,7 +9,7 @@ import {
   setProactiveScheduleForApi,
 } from './plugins/proactive-messages';
 import { getBotStickerById, getStickerById, getUserStickers, STICKER_PACK_VERSION, toStickerPayload } from './plugins/stickers';
-import { handlePetInteract } from './routes/pet-interact';
+import { handlePetInteract, handlePetInteractResume } from './routes/pet-interact';
 import { GeminiService, StateService } from './services';
 import type { Env, PetState } from './types';
 import { CHAT_HTML } from './ui';
@@ -492,6 +492,7 @@ app.post('/v1/pet/proactive/claim', async (c) => {
 });
 
 app.post('/v1/pet/interact', handlePetInteract);
+app.post('/v1/pet/interact/resume', handlePetInteractResume);
 
 export default {
   fetch: app.fetch,

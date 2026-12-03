@@ -881,6 +881,11 @@
       if (stickerId) {
         inputPayload.sticker_id = stickerId;
       }
+      var desktopActionsCap = Boolean(
+        window.DesktopAdapter &&
+        typeof window.DesktopAdapter.canExecuteDesktopActions === 'function' &&
+        window.DesktopAdapter.canExecuteDesktopActions()
+      );
       var requestPayload = {
         user_id: cfg.uid,
         device: {
@@ -889,6 +894,9 @@
         },
         input: inputPayload
       };
+      if (desktopActionsCap) {
+        requestPayload.capabilities = { desktop_actions: true };
+      }
       if (screenContext) {
         requestPayload.screen_context = screenContext;
       }
@@ -899,6 +907,27 @@
           'Content-Type': 'application/json'
         },
         body: JSON.stringify(requestPayload)
+      });
+      return await res.json();
+    }
+
+    async function sendInteractResumeRequest(continuationId, contextLabel, actionResults) {
+      var cfg = getConfig();
+      var res = await fetch('/v1/pet/interact/resume', {
+        method: 'POST',
+        headers: {
+          'Authorization': 'Bearer ' + cfg.token,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          user_id: cfg.uid,
+          continuation_id: continuationId,
+          device: {
+            platform: detectPlatform(),
+            context: contextLabel || 'PWA 專屬介面'
+          },
+          action_results: actionResults || []
+        })
       });
       return await res.json();
     }
@@ -971,6 +1000,47 @@
         }
 
         var data = await sendInteractionRequest(text, 'PWA 專屬介面', chosenSticker ? chosenSticker.id : '', attachedScreenContext);
+
+        var resumeRound = 0;
+        var toolLabelMap = {
+          pc_clipboard: '讀取/寫入剪貼簿',
+          pc_files: '處理本機檔案',
+          pc_app_control: '控制電腦程式/視窗',
+          pc_run_powershell: '執行 PowerShell 指令',
+          pc_look_at_screen: '重新辨識目前畫面'
+        };
+        while (
+          data &&
+          data.status === 'pending_local_actions' &&
+          data.continuation_id &&
+          resumeRound < 6 &&
+          window.DesktopAdapter &&
+          typeof window.DesktopAdapter.executePendingActions === 'function'
+        ) {
+          resumeRound += 1;
+          var actionResults = await window.DesktopAdapter.executePendingActions(
+            data.actions || [],
+            function (progress) {
+              var bubbleTextNode = loadingEl.querySelector('.bubble-text');
+              if (!bubbleTextNode || !progress) return;
+              var label = toolLabelMap[progress.tool] || progress.tool || '執行本機操作';
+              if (progress.status === 'running') {
+                bubbleTextNode.textContent = '🦾 正在' + label + '...';
+              } else if (progress.status === 'done') {
+                bubbleTextNode.textContent = '✅ 已完成「' + label + '」，整理回覆中...';
+              } else if (progress.status === 'failed') {
+                var reason = (progress.result && (progress.result.error || progress.result.reason)) || '未執行';
+                bubbleTextNode.textContent = '⚠️ 「' + label + '」：' + reason;
+              }
+            }
+          );
+          var bubbleNodeAfter = loadingEl.querySelector('.bubble-text');
+          if (bubbleNodeAfter) {
+            bubbleNodeAfter.textContent = '思考中...';
+          }
+          data = await sendInteractResumeRequest(data.continuation_id, 'PWA 專屬介面', actionResults);
+        }
+
         loadingEl.remove();
 
         var botSticker = (data && data.sticker && data.sticker.url) ? data.sticker : null;

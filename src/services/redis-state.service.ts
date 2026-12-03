@@ -507,4 +507,20 @@ export class StateService {
       await this.command(['SET', `wa_alerts:${userId}`, JSON.stringify(remaining), 'EX', 86400]);
     }
   }
+
+  async saveInteractContinuation<T>(userId: string, continuationId: string, state: T): Promise<void> {
+    await this.command(['SET', `interact_ctx:${userId}:${continuationId}`, JSON.stringify(state), 'EX', 300]);
+  }
+
+  async consumeInteractContinuation<T>(userId: string, continuationId: string): Promise<T | null> {
+    const key = `interact_ctx:${userId}:${continuationId}`;
+    const raw = await this.command<string | null>(['GET', key]);
+    if (!raw) return null;
+    await this.command(['DEL', key]);
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
 }

@@ -3,12 +3,18 @@ import {
   getBotStickerById,
   getStickerById,
 } from '../plugins/stickers';
-import { executeAgentTool, getToolDeclarationsForIntent } from '../tools';
+import {
+  DESKTOP_TOOL_NAMES,
+  executeAgentTool,
+  getToolDeclarationsForIntent,
+} from '../tools';
 import type {
   ChatTurn,
   ComplexityTier,
   DreamProfile,
   Env,
+  LocalActionResult,
+  PendingLocalAction,
   PetSkill,
   PetState,
   PetEmotion,
@@ -30,6 +36,34 @@ interface GeminiPart {
 interface GeminiContent {
   role: 'user' | 'model';
   parts: GeminiPart[];
+}
+
+export type AgentTurnOutcome =
+  | ({
+      kind: 'completed';
+      userMessage?: string;
+      userStickerId?: string;
+    } & PetStructuredReply)
+  | {
+      kind: 'pending_local_actions';
+      continuation_id: string;
+      actions: PendingLocalAction[];
+    };
+
+interface SavedContinuationPayload {
+  systemPrompt: string;
+  contents: GeminiContent[];
+  route: RouteDecision;
+  toolsUsed: string[];
+  step: number;
+  maxSteps: number;
+  hasDesktopCapabilities: boolean;
+  hasSavedSkills: boolean;
+  userMessage: string;
+  userStickerId?: string;
+  totalCalls: number;
+  callOrder: Array<{ index: number; callId: string; name: string }>;
+  serverResponses: Record<string, Record<string, unknown>>;
 }
 
 export class GeminiService {
@@ -131,7 +165,11 @@ export class GeminiService {
     throw new Error(`Vertex AI 呼叫失敗：${errors.join(' | ')}`);
   }
 
-  private async routeComplexity(userMessage: string, hasSticker = false): Promise<RouteDecision> {
+  private async routeComplexity(
+    userMessage: string,
+    hasSticker = false,
+    hasDesktopCapabilities = false
+  ): Promise<RouteDecision> {
     const trimmed = userMessage.trim();
 
     if (!trimmed && hasSticker) {
@@ -140,6 +178,13 @@ export class GeminiService {
 
     if (/升級|upgrade|新增功能|加一個|修改功能|刪除功能|移除功能|插件|進度|介面|ui|外觀|配色|主題|排版|按鈕|畫面|技能|\bskill\b|記住流程|\bsop\b|步驟|下次這樣做|https?:\/\//i.test(trimmed)) {
       return { tier: 'medium', needsTools: true, reason: '偵測到自我升級、技能管理、UI 調整或工具指令' };
+    }
+
+    if (
+      hasDesktopCapabilities &&
+      /打開|開啟|執行|電腦|桌面|檔案|資料夾|剪貼簿|視窗|程式|音樂|暫停|播放|音量|powershell|cmd|copy|paste|open|run|folder|file|clipboard|window|睇下/i.test(trimmed)
+    ) {
+      return { tier: 'medium', needsTools: true, reason: '偵測到本機桌面操作指令' };
     }
 
     if (trimmed.length <= 12 && !/幾點|時間|待辦|提醒|記下|查|code|程式|技能|skill|流程|sop/i.test(trimmed)) {
@@ -271,13 +316,19 @@ export class GeminiService {
     skills?: Record<string, PetSkill>;
     userStickerId?: string;
     screenContext?: ScreenContextPayload;
+    hasDesktopCapabilities?: boolean;
     waitUntil?: (p: Promise<unknown>) => void;
-  }): Promise<PetStructuredReply> {
+  }): Promise<AgentTurnOutcome> {
     if (!this.apiKey) {
       throw new Error('找不到環境變數 GOOGLE_CLOUD_API_KEY');
     }
 
-    const baseRoute = await this.routeComplexity(params.userMessage, Boolean(params.userStickerId));
+    const hasDesktopCapabilities = Boolean(params.hasDesktopCapabilities);
+    const baseRoute = await this.routeComplexity(
+      params.userMessage,
+      Boolean(params.userStickerId),
+      hasDesktopCapabilities
+    );
     const hasScreenContext = Boolean(params.screenContext?.summary || params.screenContext?.image_base64);
     const route: RouteDecision =
       hasScreenContext && baseRoute.tier === 'simple'
@@ -414,24 +465,120 @@ export class GeminiService {
     ];
 
     const toolsUsed: string[] = [];
-    const toolDeclarations = getToolDeclarationsForIntent(
-      params.userMessage,
-      route.tier,
-      skillList.length > 0
+    const hasSavedSkills = skillList.length > 0;
+    const maxSteps = hasDesktopCapabilities ? 8 : 4;
+
+    return this.runAgentLoop({
+      userId: params.userId,
+      stateSvc: params.stateSvc,
+      systemPrompt,
+      contents,
+      route,
+      toolsUsed,
+      startStep: 0,
+      maxSteps,
+      hasDesktopCapabilities,
+      hasSavedSkills,
+      userMessage: params.userMessage,
+      userStickerId: params.userStickerId,
+      waitUntil: params.waitUntil,
+    });
+  }
+
+  async resumeReply(params: {
+    userId: string;
+    continuationId: string;
+    actionResults: LocalActionResult[];
+    stateSvc: StateService;
+    waitUntil?: (p: Promise<unknown>) => void;
+  }): Promise<AgentTurnOutcome> {
+    if (!this.apiKey) {
+      throw new Error('找不到環境變數 GOOGLE_CLOUD_API_KEY');
+    }
+
+    const saved = await params.stateSvc.consumeInteractContinuation<SavedContinuationPayload>(
+      params.userId,
+      params.continuationId
     );
-    let lastModelUsed = this.models[route.tier][0];
-    const MAX_AGENT_STEPS = 4;
+    if (!saved) {
+      throw new Error('本機操作續接憑證已過期或無效，請重新傳送訊息');
+    }
 
-    for (let step = 0; step < MAX_AGENT_STEPS; step++) {
-      const attachTools = route.needsTools && step < MAX_AGENT_STEPS - 1;
-      const forceJson = !route.needsTools;
+    const resultByCallId = new Map<string, Record<string, unknown>>();
+    for (const item of params.actionResults) {
+      if (item && typeof item.call_id === 'string') {
+        resultByCallId.set(item.call_id, item.result || {});
+      }
+    }
 
-      const { modelUsed, parts } = await this.callVertex(this.models[route.tier], (model) => {
+    const toolResponseParts: GeminiPart[] = saved.callOrder.map((entry) => {
+      const response =
+        saved.serverResponses[entry.callId] ??
+        resultByCallId.get(entry.callId) ??
+        { ok: false, error: '桌面端未回傳此動作結果' };
+      return {
+        functionResponse: {
+          name: entry.name,
+          response,
+        },
+      };
+    });
+
+    const nextContents: GeminiContent[] = [
+      ...saved.contents,
+      { role: 'user', parts: toolResponseParts },
+    ];
+
+    return this.runAgentLoop({
+      userId: params.userId,
+      stateSvc: params.stateSvc,
+      systemPrompt: saved.systemPrompt,
+      contents: nextContents,
+      route: saved.route,
+      toolsUsed: saved.toolsUsed,
+      startStep: saved.step + 1,
+      maxSteps: saved.maxSteps,
+      hasDesktopCapabilities: saved.hasDesktopCapabilities,
+      hasSavedSkills: saved.hasSavedSkills,
+      userMessage: saved.userMessage,
+      userStickerId: saved.userStickerId,
+      waitUntil: params.waitUntil,
+    });
+  }
+
+  private async runAgentLoop(loopParams: {
+    userId: string;
+    stateSvc: StateService;
+    systemPrompt: string;
+    contents: GeminiContent[];
+    route: RouteDecision;
+    toolsUsed: string[];
+    startStep: number;
+    maxSteps: number;
+    hasDesktopCapabilities: boolean;
+    hasSavedSkills: boolean;
+    userMessage: string;
+    userStickerId?: string;
+    waitUntil?: (p: Promise<unknown>) => void;
+  }): Promise<AgentTurnOutcome> {
+    const toolDeclarations = getToolDeclarationsForIntent(
+      loopParams.userMessage,
+      loopParams.route.tier,
+      loopParams.hasSavedSkills,
+      loopParams.hasDesktopCapabilities
+    );
+    let lastModelUsed = this.models[loopParams.route.tier][0];
+
+    for (let step = loopParams.startStep; step < loopParams.maxSteps; step++) {
+      const attachTools = loopParams.route.needsTools && step < loopParams.maxSteps - 1;
+      const forceJson = !loopParams.route.needsTools;
+
+      const { modelUsed, parts } = await this.callVertex(this.models[loopParams.route.tier], (model) => {
         const payload: Record<string, unknown> = {
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents,
+          systemInstruction: { parts: [{ text: loopParams.systemPrompt }] },
+          contents: loopParams.contents,
           generationConfig: this.buildGenerationConfig(model, {
-            tier: route.tier,
+            tier: loopParams.route.tier,
             forceJson,
           }),
         };
@@ -451,38 +598,87 @@ export class GeminiService {
           .join('');
         const parsed = this.parseStructuredReply(finalText);
         return {
+          kind: 'completed',
+          userMessage: loopParams.userMessage,
+          userStickerId: loopParams.userStickerId,
           ...parsed,
           meta: {
-            complexity: route.tier,
+            complexity: loopParams.route.tier,
             model_used: lastModelUsed,
-            tools_used: toolsUsed,
+            tools_used: loopParams.toolsUsed,
           },
         };
       }
 
       // 完整保留模型回傳的 parts（包含 Gemini 3/4 工具呼叫必備的 thoughtSignature）
-      contents.push({ role: 'model', parts });
+      loopParams.contents.push({ role: 'model', parts });
 
-      const toolResponseParts: GeminiPart[] = await Promise.all(
-        functionCalls.map(async (fc) => {
-          const call = fc.functionCall!;
-          toolsUsed.push(call.name);
-          const result = await executeAgentTool(call.name, call.args || {}, {
-            userId: params.userId,
-            stateSvc: params.stateSvc,
+      const callOrder: Array<{ index: number; callId: string; name: string }> = [];
+      const pendingActions: PendingLocalAction[] = [];
+      const serverCalls: Array<{ callId: string; name: string; args: Record<string, unknown> }> = [];
+
+      functionCalls.forEach((fc, idx) => {
+        const call = fc.functionCall!;
+        const callId = `call_${step}_${idx}`;
+        loopParams.toolsUsed.push(call.name);
+        callOrder.push({ index: idx, callId, name: call.name });
+        if (loopParams.hasDesktopCapabilities && DESKTOP_TOOL_NAMES.has(call.name)) {
+          pendingActions.push({ call_id: callId, tool: call.name, args: call.args || {} });
+        } else {
+          serverCalls.push({ callId, name: call.name, args: call.args || {} });
+        }
+      });
+
+      const serverResponses: Record<string, Record<string, unknown>> = {};
+      await Promise.all(
+        serverCalls.map(async (sc) => {
+          const result = await executeAgentTool(sc.name, sc.args, {
+            userId: loopParams.userId,
+            stateSvc: loopParams.stateSvc,
             env: this.env,
-            waitUntil: params.waitUntil,
+            waitUntil: loopParams.waitUntil,
           });
-          return {
-            functionResponse: {
-              name: call.name,
-              response: result,
-            },
-          };
+          serverResponses[sc.callId] = result;
         })
       );
 
-      contents.push({ role: 'user', parts: toolResponseParts });
+      if (pendingActions.length > 0) {
+        const continuationId = crypto.randomUUID();
+        const savedPayload: SavedContinuationPayload = {
+          systemPrompt: loopParams.systemPrompt,
+          contents: loopParams.contents,
+          route: loopParams.route,
+          toolsUsed: loopParams.toolsUsed,
+          step,
+          maxSteps: loopParams.maxSteps,
+          hasDesktopCapabilities: loopParams.hasDesktopCapabilities,
+          hasSavedSkills: loopParams.hasSavedSkills,
+          userMessage: loopParams.userMessage,
+          userStickerId: loopParams.userStickerId,
+          totalCalls: callOrder.length,
+          callOrder,
+          serverResponses,
+        };
+        await loopParams.stateSvc.saveInteractContinuation(
+          loopParams.userId,
+          continuationId,
+          savedPayload
+        );
+        return {
+          kind: 'pending_local_actions',
+          continuation_id: continuationId,
+          actions: pendingActions,
+        };
+      }
+
+      const toolResponseParts: GeminiPart[] = callOrder.map((entry) => ({
+        functionResponse: {
+          name: entry.name,
+          response: serverResponses[entry.callId] ?? { ok: false, error: '工具執行異常' },
+        },
+      }));
+
+      loopParams.contents.push({ role: 'user', parts: toolResponseParts });
     }
 
     throw new Error('Agent 思考步驟超過上限，請簡化問題後再試');

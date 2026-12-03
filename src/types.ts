@@ -55,6 +55,31 @@ export interface InteractRequest {
     sticker_id?: string;
   };
   screen_context?: ScreenContextPayload;
+  capabilities?: {
+    desktop_actions?: boolean;
+  };
+}
+
+export interface PendingLocalAction {
+  call_id: string;
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+export interface LocalActionResult {
+  call_id: string;
+  tool: string;
+  result: Record<string, unknown>;
+}
+
+export interface InteractResumeRequest {
+  user_id: string;
+  continuation_id: string;
+  device: {
+    platform: 'android' | 'windows' | 'macos';
+    context?: string;
+  };
+  action_results: LocalActionResult[];
 }
 
 export interface PetState {

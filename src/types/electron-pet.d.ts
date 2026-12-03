@@ -42,6 +42,30 @@ export interface ProactiveVisionCandidate {
   elapsed_ms?: number;
 }
 
+export interface DesktopActionsConfig {
+  enabled: boolean;
+  workspaceDir: string;
+}
+
+export interface DesktopActionItem {
+  call_id: string;
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+export interface DesktopActionResult {
+  call_id: string;
+  tool: string;
+  result: Record<string, unknown>;
+}
+
+export interface DesktopActionProgressPayload {
+  call_id: string;
+  tool: string;
+  status: 'running' | 'done' | 'failed';
+  result?: Record<string, unknown>;
+}
+
 export interface ScreenVisionStatus {
   online: boolean;
   modelReady: boolean;
@@ -93,4 +117,8 @@ export interface ElectronPetBridge {
   testProactiveVision: () => Promise<ProactiveVisionCandidate & { error?: string; reason?: string }>;
   onProactiveVisionCandidate: (cb: (candidate: ProactiveVisionCandidate) => void) => () => void;
   onVisionConfigUpdated: (cb: (cfg: ScreenVisionConfig) => void) => () => void;
+  executeDesktopActions: (actions: DesktopActionItem[]) => Promise<DesktopActionResult[]>;
+  getActionsConfig: () => Promise<DesktopActionsConfig | null>;
+  saveActionsConfig: (cfg: Partial<DesktopActionsConfig>) => Promise<DesktopActionsConfig | null>;
+  onActionProgress: (cb: (payload: DesktopActionProgressPayload) => void) => () => void;
 }

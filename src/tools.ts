@@ -96,12 +96,86 @@ const UPGRADE_TOOL_NAMES = new Set([
 const PET_CARE_TOOL_NAMES = new Set(['manage_pet_care_game']);
 const PROACTIVE_TOOL_NAMES = new Set(['manage_proactive_messages']);
 const SKILL_TOOL_NAMES = new Set(['skill_view', 'skill_manage']);
+export const DESKTOP_TOOL_NAMES = new Set([
+  'pc_clipboard',
+  'pc_files',
+  'pc_app_control',
+  'pc_run_powershell',
+  'pc_look_at_screen',
+]);
 const SCOPED_TOOL_NAMES = new Set([
   ...UPGRADE_TOOL_NAMES,
   ...PET_CARE_TOOL_NAMES,
   ...PROACTIVE_TOOL_NAMES,
   ...SKILL_TOOL_NAMES,
+  ...DESKTOP_TOOL_NAMES,
 ]);
+
+const DESKTOP_TOOL_DECLARATIONS: ToolDeclaration[] = [
+  {
+    name: 'pc_clipboard',
+    description: '讀取或寫入主人 Windows 電腦的剪貼簿文字（僅桌面版可用）。',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'read | write' },
+        text: { type: 'STRING', description: '寫入剪貼簿的內容（write 必填）' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'pc_files',
+    description: '管理主人電腦檔案與資料夾（list/read/write/mkdir/move/delete）。預設安全工作區為 workspace/（即 Documents/GeminiPetWorkspace）；亦可使用 desktop/、downloads/、documents/ 或完整路徑；工作區外寫入與任何刪除會觸發本機確認視窗。',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'list | read | write | mkdir | move | delete' },
+        path: { type: 'STRING', description: '目標檔案或目錄路徑（如 workspace/note.md 或 desktop/）' },
+        dest_path: { type: 'STRING', description: '搬移目的路徑（move 必填）' },
+        content: { type: 'STRING', description: '寫入的 UTF-8 文字內容（write 必填）' },
+        reason: { type: 'STRING', description: '簡述執行原因（高風險操作時顯示給主人確認）' },
+      },
+      required: ['action', 'path'],
+    },
+  },
+  {
+    name: 'pc_app_control',
+    description: '查詢開啟中視窗、切換視窗焦點、開啟網址、媒體鍵控制，或啟動本機應用程式／檔案。',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: { type: 'STRING', description: 'list_windows | focus_window | open_url | media_key | launch_app | open_path' },
+        target: { type: 'STRING', description: '網址、程式名、檔案路徑、視窗關鍵字或媒體鍵(play_pause|next|prev|mute|vol_up|vol_down)' },
+        reason: { type: 'STRING', description: '啟動程式或開檔時簡述原因' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'pc_run_powershell',
+    description: '在主人電腦執行 PowerShell 指令以完成系統查詢、批次處理、腳本或複雜本機操作（每次皆會彈出本機確認視窗由主人批准）。',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        command: { type: 'STRING', description: '要執行的單行或精簡 PowerShell 指令' },
+        reason: { type: 'STRING', description: '向主人說明為何需要執行此指令' },
+        cwd: { type: 'STRING', description: '選填工作目錄（預設為 workspace/）' },
+      },
+      required: ['command', 'reason'],
+    },
+  },
+  {
+    name: 'pc_look_at_screen',
+    description: '在任務過程中重新擷取並由本機視覺模型摘要主人目前的電腦畫面，確認操作結果或視窗狀態。',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        prompt: { type: 'STRING', description: '想特別確認的畫面重點' },
+      },
+    },
+  },
+];
 
 const UPGRADE_INTENT_PATTERN =
   /升級|upgrade|新增功能|加一個|修改功能|刪除功能|移除功能|插件|plugin|進度|介面|ui|外觀|配色|主題|排版|按鈕|畫面|貼圖規則|作息規則|github|actions|workflow|\bpr\b|部署|deploy/i;
@@ -114,17 +188,22 @@ const SKILL_INTENT_PATTERN =
 const CORE_ONLY_INTENT_PATTERN =
   /幾點|時間|日期|星期|\btime\b|待辦|todo|清單|記下|備忘|https?:\/\/|網頁|連結|網址|文章|摘要/i;
 
-export function getAllToolDeclarations(): ToolDeclaration[] {
-  return [...CORE_TOOL_DECLARATIONS, ...SAFE_CUSTOM_PLUGINS.map((p) => p.declaration)];
+export function getAllToolDeclarations(includeDesktopTools = false): ToolDeclaration[] {
+  return [
+    ...CORE_TOOL_DECLARATIONS,
+    ...(includeDesktopTools ? DESKTOP_TOOL_DECLARATIONS : []),
+    ...SAFE_CUSTOM_PLUGINS.map((p) => p.declaration),
+  ];
 }
 
 export function getToolDeclarationsForIntent(
   userMessage: string,
   tier?: ComplexityTier,
-  hasSavedSkills = false
+  hasSavedSkills = false,
+  includeDesktopTools = false
 ): ToolDeclaration[] {
-  const allDeclarations = getAllToolDeclarations();
-  if (tier === 'complex') {
+  const allDeclarations = getAllToolDeclarations(includeDesktopTools);
+  if (tier === 'complex' || includeDesktopTools) {
     return allDeclarations;
   }
 

@@ -74,6 +74,21 @@
           <button type="button" class="btn-icon" id="visionProactiveTestBtn" title="擷取目前畫面並於桌寵頭頂試彈一次主動反應氣泡">✨ 試觸發主動氣泡</button>
         </div>
       </div>
+      <div id="actionsSettingsSection" class="wa-settings-section" style="display:none;">
+        <div class="wa-settings-header">
+          <span>🦾 電腦操控權限（桌面版手腳）</span>
+          <span id="actionsStatusBadge" class="wa-status-badge">已關閉</span>
+        </div>
+        <div class="wa-status-detail">開啟後桌寵可使用剪貼簿、管理沙盒工作區檔案及開網址；高風險指令（PowerShell／刪除／工作區外寫入）強制彈出原生視窗由你批准。</div>
+        <label class="vision-checkbox-row" for="actionsEnabledChk">
+          <input id="actionsEnabledChk" type="checkbox" />
+          <span>允許桌寵操控此電腦（預設關閉）</span>
+        </label>
+        <div style="margin-top:8px;">
+          <label for="actionsWorkspaceInput">安全工作區資料夾（Tier 1 自由讀寫範圍）</label>
+          <input id="actionsWorkspaceInput" type="text" placeholder="Documents\GeminiPetWorkspace" />
+        </div>
+      </div>
       <div class="modal-actions">
         <button class="btn-icon" id="clearUiBtn">清空畫面</button>
         <button class="btn-icon" id="closeModalBtn">取消</button>

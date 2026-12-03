@@ -31,8 +31,17 @@
       var visionRefreshBtnEl = document.getElementById('visionRefreshBtn');
       var visionTestBtnEl = document.getElementById('visionTestBtn');
       var visionProactiveTestBtnEl = document.getElementById('visionProactiveTestBtn');
+      var actionsSettingsSectionEl = document.getElementById('actionsSettingsSection');
+      var actionsStatusBadgeEl = document.getElementById('actionsStatusBadge');
+      var actionsEnabledChkEl = document.getElementById('actionsEnabledChk');
+      var actionsWorkspaceInputEl = document.getElementById('actionsWorkspaceInput');
       var screenAttachActive = false;
       var isReactingToScreen = false;
+      var activeActionProgressHandler = null;
+      var cachedActionsConfig = {
+        enabled: false,
+        workspaceDir: ''
+      };
       var cachedVisionConfig = {
         ollamaUrl: 'http://127.0.0.1:11434',
         model: 'qwen3-vl:8b',
@@ -1071,6 +1080,81 @@
         }
       }
 
+      function hasElectronActions() {
+        return Boolean(
+          typeof window !== 'undefined' &&
+          window.electronPet &&
+          typeof window.electronPet.executeDesktopActions === 'function'
+        );
+      }
+
+      function canExecuteDesktopActions() {
+        return Boolean(desktopModeActive && hasElectronActions() && cachedActionsConfig && cachedActionsConfig.enabled);
+      }
+
+      function renderActionsConfig(cfg) {
+        if (!cfg) return;
+        cachedActionsConfig = cfg;
+        if (actionsEnabledChkEl) {
+          actionsEnabledChkEl.checked = Boolean(cfg.enabled);
+        }
+        if (actionsWorkspaceInputEl) {
+          actionsWorkspaceInputEl.value = cfg.workspaceDir || '';
+        }
+        if (actionsStatusBadgeEl) {
+          actionsStatusBadgeEl.className = 'wa-status-badge';
+          if (cfg.enabled) {
+            actionsStatusBadgeEl.classList.add('connected');
+            actionsStatusBadgeEl.textContent = '已授權';
+          } else {
+            actionsStatusBadgeEl.textContent = '已關閉';
+          }
+        }
+      }
+
+      function loadActionsConfigIntoUi() {
+        if (!hasElectronActions() || typeof window.electronPet.getActionsConfig !== 'function') return;
+        Promise.resolve(window.electronPet.getActionsConfig())
+          .then(renderActionsConfig)
+          .catch(function () {});
+      }
+
+      function saveActionsConfigFromUi() {
+        if (!hasElectronActions() || typeof window.electronPet.saveActionsConfig !== 'function') return;
+        var nextCfg = {
+          enabled: actionsEnabledChkEl ? Boolean(actionsEnabledChkEl.checked) : false,
+          workspaceDir: actionsWorkspaceInputEl ? actionsWorkspaceInputEl.value.trim() : cachedActionsConfig.workspaceDir
+        };
+        Promise.resolve(window.electronPet.saveActionsConfig(nextCfg))
+          .then(renderActionsConfig)
+          .catch(function () {});
+      }
+
+      function initElectronActionsUi() {
+        if (!desktopModeActive || !hasElectronActions()) return;
+        if (actionsSettingsSectionEl) {
+          actionsSettingsSectionEl.style.display = 'block';
+          loadActionsConfigIntoUi();
+        }
+        if (typeof window.electronPet.onActionProgress === 'function') {
+          window.electronPet.onActionProgress(function (payload) {
+            if (typeof activeActionProgressHandler === 'function') {
+              activeActionProgressHandler(payload);
+            }
+          });
+        }
+      }
+
+      async function executePendingActions(actions, onProgress) {
+        if (!hasElectronActions()) return [];
+        activeActionProgressHandler = onProgress || null;
+        try {
+          return await window.electronPet.executeDesktopActions(actions || []);
+        } finally {
+          activeActionProgressHandler = null;
+        }
+      }
+
       function onSettingsOpened(cfg) {
         var layer = (cfg && cfg.windowLayer) || getWindowLayerSetting();
         if (windowLayerSelectEl) {
@@ -1084,6 +1168,9 @@
           loadVisionConfigIntoUi();
           refreshVisionStatus();
         }
+        if (hasElectronActions()) {
+          loadActionsConfigIntoUi();
+        }
       }
 
       function onSettingsSaved() {
@@ -1091,6 +1178,7 @@
           applyWindowLayer(windowLayerSelectEl.value, true);
         }
         saveVisionConfigFromUi();
+        saveActionsConfigFromUi();
       }
 
       function notifyBotMessage(text, stickerObj, dedupId) {
@@ -1235,6 +1323,7 @@
         initElectronDesktopChannels();
         initElectronWhatsAppUi();
         initElectronVisionUi();
+        initElectronActionsUi();
 
         if (desktopModeActive && !hasElectronWhatsApp()) {
           var cfg = typeof getConfig === 'function' ? getConfig() : null;
@@ -1258,7 +1347,9 @@
         isChatPanelClosed: isDesktopChatBubbleClosed,
         onSettingsOpened: onSettingsOpened,
         onSettingsSaved: onSettingsSaved,
-        prepareScreenContext: prepareScreenContext
+        prepareScreenContext: prepareScreenContext,
+        canExecuteDesktopActions: canExecuteDesktopActions,
+        executePendingActions: executePendingActions
       };
 
       window.DesktopAdapter = adapter;
