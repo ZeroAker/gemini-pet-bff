@@ -30,7 +30,11 @@ interface GeminiPart {
   thoughtSignature?: string;
   inlineData?: { mimeType: string; data: string };
   functionCall?: { name: string; args?: Record<string, unknown> };
-  functionResponse?: { name: string; response: Record<string, unknown> };
+  functionResponse?: {
+    name: string;
+    response: Record<string, unknown>;
+    parts?: Array<{ inlineData: { mimeType: string; displayName?: string; data: string } }>;
+  };
 }
 
 interface GeminiContent {
@@ -515,7 +519,6 @@ export class GeminiService {
       }
     }
 
-    const extraImageParts: GeminiPart[] = [];
     const toolResponseParts: GeminiPart[] = saved.callOrder.map((entry) => {
       const rawResponse =
         saved.serverResponses[entry.callId] ??
@@ -523,6 +526,10 @@ export class GeminiService {
         { ok: false, error: '桌面端未回傳此動作結果' };
 
       let cleanResponse = rawResponse;
+      let responseParts:
+        | Array<{ inlineData: { mimeType: string; displayName?: string; data: string } }>
+        | undefined;
+
       if (
         rawResponse &&
         typeof rawResponse.image_base64 === 'string' &&
@@ -530,15 +537,20 @@ export class GeminiService {
         rawResponse.image_base64.length <= 2_000_000 &&
         (rawResponse.image_mime === 'image/jpeg' || rawResponse.image_mime === 'image/png')
       ) {
-        extraImageParts.push({
-          inlineData: {
-            mimeType: rawResponse.image_mime,
-            data: rawResponse.image_base64,
+        const displayName = rawResponse.image_mime === 'image/png' ? 'screen.png' : 'screen.jpg';
+        responseParts = [
+          {
+            inlineData: {
+              mimeType: rawResponse.image_mime,
+              displayName,
+              data: rawResponse.image_base64,
+            },
           },
-        });
+        ];
         const { image_base64: _dropped, ...rest } = rawResponse;
         cleanResponse = {
           ...rest,
+          image_ref: { $ref: displayName },
           note: '已附上最新螢幕截圖（請以 0-1000 正規化座標定位目標）',
         };
       }
@@ -547,13 +559,14 @@ export class GeminiService {
         functionResponse: {
           name: entry.name,
           response: cleanResponse,
+          ...(responseParts ? { parts: responseParts } : {}),
         },
       };
     });
 
     const nextContents: GeminiContent[] = [
       ...saved.contents,
-      { role: 'user', parts: [...toolResponseParts, ...extraImageParts] },
+      { role: 'user', parts: toolResponseParts },
     ];
 
     return this.runAgentLoop({
@@ -676,7 +689,18 @@ export class GeminiService {
         const continuationId = crypto.randomUUID();
         const strippedContents: GeminiContent[] = loopParams.contents.map((c) => ({
           role: c.role,
-          parts: c.parts.filter((p) => !p.inlineData),
+          parts: c.parts
+            .filter((p) => !p.inlineData)
+            .map((p) =>
+              p.functionResponse?.parts
+                ? {
+                    functionResponse: {
+                      name: p.functionResponse.name,
+                      response: p.functionResponse.response,
+                    },
+                  }
+                : p
+            ),
         }));
         const savedPayload: SavedContinuationPayload = {
           systemPrompt: loopParams.systemPrompt,
