@@ -57,12 +57,21 @@
           <span>啟用主動畫面陪伴（本機每 10 秒偵測視窗，冷卻後才分析）</span>
         </label>
         <div class="vision-cooldown-row">
-          <label for="visionCooldownInput">主動陪伴冷卻秒數（30–600）</label>
+          <label for="visionCooldownInput">冷卻秒數（30–600）</label>
           <input id="visionCooldownInput" type="number" min="30" max="600" step="10" placeholder="120" />
+        </div>
+        <div class="vision-cooldown-row">
+          <label for="visionSensitivitySelect">主動反應靈敏度</label>
+          <select id="visionSensitivitySelect">
+            <option value="quiet">🤫 安靜（僅報錯／切換娛樂）</option>
+            <option value="balanced">🙂 均衡（推薦）</option>
+            <option value="chatty">💬 健談（積極互動）</option>
+          </select>
         </div>
         <div class="wa-actions">
           <button type="button" class="btn-icon" id="visionRefreshBtn">檢查 Ollama</button>
           <button type="button" class="btn-icon" id="visionTestBtn">🧪 測試睇畫面</button>
+          <button type="button" class="btn-icon" id="visionProactiveTestBtn" title="擷取目前畫面並於桌寵頭頂試彈一次主動反應氣泡">✨ 試觸發主動氣泡</button>
         </div>
       </div>
       <div class="modal-actions">

@@ -21,12 +21,15 @@ export interface WhatsAppAlertPayload {
   ts: number;
 }
 
+export type ProactiveVisionSensitivity = 'quiet' | 'balanced' | 'chatty';
+
 export interface ScreenVisionConfig {
   ollamaUrl: string;
   model: string;
   allowCloudFallback: boolean;
   proactiveEnabled?: boolean;
   proactiveCooldownSec?: number;
+  proactiveSensitivity?: ProactiveVisionSensitivity;
   privacyKeywords: string[];
 }
 
@@ -87,6 +90,7 @@ export interface ElectronPetBridge {
   checkVisionStatus: () => Promise<ScreenVisionStatus>;
   getVisionConfig: () => Promise<ScreenVisionConfig | null>;
   saveVisionConfig: (cfg: Partial<ScreenVisionConfig>) => Promise<ScreenVisionConfig | null>;
+  testProactiveVision: () => Promise<ProactiveVisionCandidate & { error?: string; reason?: string }>;
   onProactiveVisionCandidate: (cb: (candidate: ProactiveVisionCandidate) => void) => () => void;
   onVisionConfigUpdated: (cb: (cfg: ScreenVisionConfig) => void) => () => void;
 }

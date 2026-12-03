@@ -27,8 +27,10 @@
       var visionCloudFallbackChkEl = document.getElementById('visionCloudFallbackChk');
       var visionProactiveChkEl = document.getElementById('visionProactiveChk');
       var visionCooldownInputEl = document.getElementById('visionCooldownInput');
+      var visionSensitivitySelectEl = document.getElementById('visionSensitivitySelect');
       var visionRefreshBtnEl = document.getElementById('visionRefreshBtn');
       var visionTestBtnEl = document.getElementById('visionTestBtn');
+      var visionProactiveTestBtnEl = document.getElementById('visionProactiveTestBtn');
       var screenAttachActive = false;
       var isReactingToScreen = false;
       var cachedVisionConfig = {
@@ -36,7 +38,8 @@
         model: 'qwen3-vl:8b',
         allowCloudFallback: false,
         proactiveEnabled: false,
-        proactiveCooldownSec: 120
+        proactiveCooldownSec: 120,
+        proactiveSensitivity: 'balanced'
       };
       var SCREEN_INTENT_PATTERN = /睇下我畫面|睇下個畫面|睇下螢幕|睇下個螢幕|睇下電腦畫面|睇畫面|畫面有咩|畫面發生咩|畫面做緊咩|螢幕有咩|螢幕發生咩|呢個error|呢個報錯|幫我睇畫面|look at my screen|what'?s on my screen/i;
       var CLOUD_DETAIL_PATTERN = /原圖|細字|精準睇圖|高清睇/i;
@@ -845,6 +848,9 @@
         if (visionCooldownInputEl) {
           visionCooldownInputEl.value = String(cfg.proactiveCooldownSec || 120);
         }
+        if (visionSensitivitySelectEl) {
+          visionSensitivitySelectEl.value = cfg.proactiveSensitivity || 'balanced';
+        }
       }
 
       function loadVisionConfigIntoUi() {
@@ -873,7 +879,8 @@
           model: visionModelInputEl ? visionModelInputEl.value.trim() : cachedVisionConfig.model,
           allowCloudFallback: visionCloudFallbackChkEl ? Boolean(visionCloudFallbackChkEl.checked) : false,
           proactiveEnabled: visionProactiveChkEl ? Boolean(visionProactiveChkEl.checked) : false,
-          proactiveCooldownSec: Number.isFinite(cooldownNum) ? cooldownNum : 120
+          proactiveCooldownSec: Number.isFinite(cooldownNum) ? cooldownNum : 120,
+          proactiveSensitivity: visionSensitivitySelectEl ? visionSensitivitySelectEl.value : 'balanced'
         };
         Promise.resolve(window.electronPet.saveVisionConfig(nextCfg))
           .then(function (saved) {
@@ -882,11 +889,13 @@
           .catch(function () {});
       }
 
-      async function handleProactiveVisionCandidate(candidate) {
-        if (!desktopModeActive || !candidate || !candidate.summary) return;
-        if (!isDesktopChatBubbleClosed() || isReactingToScreen) return;
+      async function handleProactiveVisionCandidate(candidate, options) {
+        var opts = options || {};
+        var forceShow = Boolean(opts.force);
+        if (!desktopModeActive || !candidate || !candidate.summary) return { shown: false };
+        if ((!forceShow && !isDesktopChatBubbleClosed()) || isReactingToScreen) return { shown: false };
         var cfg = typeof getConfig === 'function' ? getConfig() : null;
-        if (!cfg || !cfg.token) return;
+        if (!cfg || !cfg.token) return { shown: false, error: '未填入 BFF_ACCESS_TOKEN' };
 
         isReactingToScreen = true;
         try {
@@ -900,7 +909,9 @@
               uid: cfg.uid,
               app_title: candidate.app_title || '',
               summary: candidate.summary,
-              mood_hint: candidate.mood_hint || ''
+              mood_hint: candidate.mood_hint || '',
+              sensitivity: candidate.sensitivity || (cachedVisionConfig && cachedVisionConfig.proactiveSensitivity) || 'balanced',
+              force: forceShow
             })
           });
           var data = await res.json();
@@ -913,11 +924,22 @@
             if (typeof triggerAvatarBounce === 'function') {
               triggerAvatarBounce();
             }
-            if (isDesktopChatBubbleClosed()) {
+            if (forceShow) {
+              var settingsModalEl = document.getElementById('settingsModal');
+              if (settingsModalEl) settingsModalEl.classList.remove('open');
+              setChatPanelCollapsed(true);
+              setTimeout(function () {
+                showAvatarComicBubble(data.reply, data.sticker || null, 'screen-test:' + Date.now());
+              }, 240);
+            } else if (isDesktopChatBubbleClosed()) {
               showAvatarComicBubble(data.reply, data.sticker || null, 'screen:' + Date.now());
             }
+            return { shown: true, reply: data.reply };
           }
-        } catch (e) {} finally {
+          return { shown: false, skippedByAi: true };
+        } catch (e) {
+          return { shown: false, error: e && e.message ? e.message : String(e) };
+        } finally {
           isReactingToScreen = false;
         }
       }
@@ -979,6 +1001,38 @@
               .finally(function () {
                 visionTestBtnEl.disabled = false;
               });
+          };
+        }
+        if (visionProactiveTestBtnEl && typeof window.electronPet.testProactiveVision === 'function') {
+          visionProactiveTestBtnEl.onclick = async function () {
+            saveVisionConfigFromUi();
+            visionProactiveTestBtnEl.disabled = true;
+            if (visionStatusDetailEl) {
+              visionStatusDetailEl.textContent = '正在擷取畫面並生成主動反應氣泡...';
+            }
+            try {
+              var candidate = await window.electronPet.testProactiveVision();
+              if (!candidate || !candidate.ok) {
+                if (visionStatusDetailEl) {
+                  visionStatusDetailEl.textContent = '⚠️ ' + ((candidate && (candidate.reason || candidate.error)) || '無法分析畫面');
+                }
+                return;
+              }
+              var outcome = await handleProactiveVisionCandidate(candidate, { force: true });
+              if (visionStatusDetailEl) {
+                if (outcome && outcome.shown) {
+                  visionStatusDetailEl.textContent = '✅ 已彈出主動氣泡：「' + outcome.reply + '」';
+                } else {
+                  visionStatusDetailEl.textContent = '⚠️ ' + ((outcome && outcome.error) || 'Gemini 暫時選擇略過反應');
+                }
+              }
+            } catch (err) {
+              if (visionStatusDetailEl) {
+                visionStatusDetailEl.textContent = '⚠️ 測試失敗：' + (err && err.message ? err.message : String(err));
+              }
+            } finally {
+              visionProactiveTestBtnEl.disabled = false;
+            }
           };
         }
       }

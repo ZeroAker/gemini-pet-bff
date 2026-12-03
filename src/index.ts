@@ -168,6 +168,9 @@ app.post('/v1/pet/screen-react', async (c) => {
   const summary = typeof body.summary === 'string' ? body.summary.trim().slice(0, 800) : '';
   const appTitle = typeof body.app_title === 'string' ? body.app_title.trim().slice(0, 120) : undefined;
   const moodHint = typeof body.mood_hint === 'string' ? body.mood_hint.trim().slice(0, 30) : undefined;
+  const sensitivity =
+    body.sensitivity === 'quiet' || body.sensitivity === 'chatty' ? body.sensitivity : 'balanced';
+  const force = Boolean(body.force);
 
   if (!summary) {
     return c.json({ ok: false, error: 'Missing summary' }, 400);
@@ -186,6 +189,8 @@ app.post('/v1/pet/screen-react', async (c) => {
     appTitle,
     summary,
     moodHint,
+    sensitivity,
+    force,
   });
 
   const stickerItem = getBotStickerById(reaction.sticker);
