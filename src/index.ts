@@ -8,7 +8,7 @@ import {
   getProactiveScheduleForApi,
   setProactiveScheduleForApi,
 } from './plugins/proactive-messages';
-import { getStickerById, getUserStickers, STICKER_PACK_VERSION, toStickerPayload } from './plugins/stickers';
+import { getBotStickerById, getStickerById, getUserStickers, STICKER_PACK_VERSION, toStickerPayload } from './plugins/stickers';
 import { handlePetInteract } from './routes/pet-interact';
 import { GeminiService, StateService } from './services';
 import type { Env, PetState } from './types';
@@ -151,6 +151,51 @@ app.get('/v1/pet/history', async (c) => {
     };
   });
   return c.json({ ok: true, count: history.length, history });
+});
+
+app.post('/v1/pet/screen-react', async (c) => {
+  let body: Record<string, unknown> = {};
+  try {
+    body = await c.req.json<Record<string, unknown>>();
+  } catch {
+    return c.json({ ok: false, error: 'Invalid JSON body' }, 400);
+  }
+
+  const userId =
+    (typeof body.uid === 'string' && body.uid.trim()) ||
+    c.req.query('uid') ||
+    'zero_main';
+  const summary = typeof body.summary === 'string' ? body.summary.trim().slice(0, 800) : '';
+  const appTitle = typeof body.app_title === 'string' ? body.app_title.trim().slice(0, 120) : undefined;
+  const moodHint = typeof body.mood_hint === 'string' ? body.mood_hint.trim().slice(0, 30) : undefined;
+
+  if (!summary) {
+    return c.json({ ok: false, error: 'Missing summary' }, 400);
+  }
+
+  const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
+  const geminiSvc = new GeminiService(c.env);
+  const [state, dreamProfile] = await Promise.all([
+    stateSvc.getPetState(userId),
+    stateSvc.getDreamProfile(userId),
+  ]);
+
+  const reaction = await geminiSvc.generateScreenReaction({
+    state,
+    dreamProfile,
+    appTitle,
+    summary,
+    moodHint,
+  });
+
+  const stickerItem = getBotStickerById(reaction.sticker);
+  return c.json({
+    ok: true,
+    should_react: reaction.should_react,
+    reply: reaction.reply,
+    emotion: reaction.emotion,
+    sticker: stickerItem ? toStickerPayload(stickerItem) : null,
+  });
 });
 
 app.post('/v1/pet/whatsapp/event', async (c) => {

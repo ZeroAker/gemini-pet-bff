@@ -1453,6 +1453,24 @@
       width: auto;
       accent-color: #6c5ce7;
     }
+    body.mode-desktop .vision-cooldown-row {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    body.mode-desktop .vision-cooldown-row label {
+      margin-bottom: 0;
+      font-size: 11.5px;
+      color: #b7bdd6;
+    }
+    body.mode-desktop .vision-cooldown-row input {
+      width: 84px;
+      padding: 5px 8px;
+      font-size: 12px;
+      text-align: right;
+    }
     body.mode-desktop .avatar-comic-bubble {
       display: none;
       position: absolute;

@@ -25,7 +25,18 @@ export interface ScreenVisionConfig {
   ollamaUrl: string;
   model: string;
   allowCloudFallback: boolean;
+  proactiveEnabled?: boolean;
+  proactiveCooldownSec?: number;
   privacyKeywords: string[];
+}
+
+export interface ProactiveVisionCandidate {
+  ok: boolean;
+  should_react?: boolean;
+  app_title?: string;
+  summary?: string;
+  mood_hint?: string;
+  elapsed_ms?: number;
 }
 
 export interface ScreenVisionStatus {
@@ -76,4 +87,6 @@ export interface ElectronPetBridge {
   checkVisionStatus: () => Promise<ScreenVisionStatus>;
   getVisionConfig: () => Promise<ScreenVisionConfig | null>;
   saveVisionConfig: (cfg: Partial<ScreenVisionConfig>) => Promise<ScreenVisionConfig | null>;
+  onProactiveVisionCandidate: (cb: (candidate: ProactiveVisionCandidate) => void) => () => void;
+  onVisionConfigUpdated: (cb: (cfg: ScreenVisionConfig) => void) => () => void;
 }

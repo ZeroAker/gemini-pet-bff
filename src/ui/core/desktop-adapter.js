@@ -25,13 +25,18 @@
       var visionOllamaUrlInputEl = document.getElementById('visionOllamaUrlInput');
       var visionModelInputEl = document.getElementById('visionModelInput');
       var visionCloudFallbackChkEl = document.getElementById('visionCloudFallbackChk');
+      var visionProactiveChkEl = document.getElementById('visionProactiveChk');
+      var visionCooldownInputEl = document.getElementById('visionCooldownInput');
       var visionRefreshBtnEl = document.getElementById('visionRefreshBtn');
       var visionTestBtnEl = document.getElementById('visionTestBtn');
       var screenAttachActive = false;
+      var isReactingToScreen = false;
       var cachedVisionConfig = {
         ollamaUrl: 'http://127.0.0.1:11434',
         model: 'qwen3-vl:8b',
-        allowCloudFallback: false
+        allowCloudFallback: false,
+        proactiveEnabled: false,
+        proactiveCooldownSec: 120
       };
       var SCREEN_INTENT_PATTERN = /睇下我畫面|睇下個畫面|睇下螢幕|睇下個螢幕|睇下電腦畫面|睇畫面|畫面有咩|畫面發生咩|畫面做緊咩|螢幕有咩|螢幕發生咩|呢個error|呢個報錯|幫我睇畫面|look at my screen|what'?s on my screen/i;
       var CLOUD_DETAIL_PATTERN = /原圖|細字|精準睇圖|高清睇/i;
@@ -830,16 +835,22 @@
         }
       }
 
+      function applyVisionConfigToFields(cfg) {
+        if (!cfg) return;
+        cachedVisionConfig = cfg;
+        if (visionOllamaUrlInputEl) visionOllamaUrlInputEl.value = cfg.ollamaUrl || 'http://127.0.0.1:11434';
+        if (visionModelInputEl) visionModelInputEl.value = cfg.model || 'qwen3-vl:8b';
+        if (visionCloudFallbackChkEl) visionCloudFallbackChkEl.checked = Boolean(cfg.allowCloudFallback);
+        if (visionProactiveChkEl) visionProactiveChkEl.checked = Boolean(cfg.proactiveEnabled);
+        if (visionCooldownInputEl) {
+          visionCooldownInputEl.value = String(cfg.proactiveCooldownSec || 120);
+        }
+      }
+
       function loadVisionConfigIntoUi() {
         if (!hasElectronVision() || typeof window.electronPet.getVisionConfig !== 'function') return;
         Promise.resolve(window.electronPet.getVisionConfig())
-          .then(function (cfg) {
-            if (!cfg) return;
-            cachedVisionConfig = cfg;
-            if (visionOllamaUrlInputEl) visionOllamaUrlInputEl.value = cfg.ollamaUrl || 'http://127.0.0.1:11434';
-            if (visionModelInputEl) visionModelInputEl.value = cfg.model || 'qwen3-vl:8b';
-            if (visionCloudFallbackChkEl) visionCloudFallbackChkEl.checked = Boolean(cfg.allowCloudFallback);
-          })
+          .then(applyVisionConfigToFields)
           .catch(function () {});
       }
 
@@ -856,16 +867,59 @@
 
       function saveVisionConfigFromUi() {
         if (!hasElectronVision() || typeof window.electronPet.saveVisionConfig !== 'function') return;
+        var cooldownNum = visionCooldownInputEl ? Number(visionCooldownInputEl.value) : 120;
         var nextCfg = {
           ollamaUrl: visionOllamaUrlInputEl ? visionOllamaUrlInputEl.value.trim() : cachedVisionConfig.ollamaUrl,
           model: visionModelInputEl ? visionModelInputEl.value.trim() : cachedVisionConfig.model,
-          allowCloudFallback: visionCloudFallbackChkEl ? Boolean(visionCloudFallbackChkEl.checked) : false
+          allowCloudFallback: visionCloudFallbackChkEl ? Boolean(visionCloudFallbackChkEl.checked) : false,
+          proactiveEnabled: visionProactiveChkEl ? Boolean(visionProactiveChkEl.checked) : false,
+          proactiveCooldownSec: Number.isFinite(cooldownNum) ? cooldownNum : 120
         };
         Promise.resolve(window.electronPet.saveVisionConfig(nextCfg))
           .then(function (saved) {
-            if (saved) cachedVisionConfig = saved;
+            if (saved) applyVisionConfigToFields(saved);
           })
           .catch(function () {});
+      }
+
+      async function handleProactiveVisionCandidate(candidate) {
+        if (!desktopModeActive || !candidate || !candidate.summary) return;
+        if (!isDesktopChatBubbleClosed() || isReactingToScreen) return;
+        var cfg = typeof getConfig === 'function' ? getConfig() : null;
+        if (!cfg || !cfg.token) return;
+
+        isReactingToScreen = true;
+        try {
+          var res = await fetch('/v1/pet/screen-react', {
+            method: 'POST',
+            headers: {
+              'Authorization': 'Bearer ' + cfg.token,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              uid: cfg.uid,
+              app_title: candidate.app_title || '',
+              summary: candidate.summary,
+              mood_hint: candidate.mood_hint || ''
+            })
+          });
+          var data = await res.json();
+          if (data && data.ok && data.should_react && data.reply) {
+            if (typeof setPetMood === 'function') {
+              setPetMood(data.emotion || 'caring');
+            } else {
+              setDesktopMood(data.emotion || 'caring');
+            }
+            if (typeof triggerAvatarBounce === 'function') {
+              triggerAvatarBounce();
+            }
+            if (isDesktopChatBubbleClosed()) {
+              showAvatarComicBubble(data.reply, data.sticker || null, 'screen:' + Date.now());
+            }
+          }
+        } catch (e) {} finally {
+          isReactingToScreen = false;
+        }
       }
 
       function initElectronVisionUi() {
@@ -881,6 +935,16 @@
         if (visionSettingsSectionEl) {
           visionSettingsSectionEl.style.display = 'block';
           loadVisionConfigIntoUi();
+        }
+        if (typeof window.electronPet.onProactiveVisionCandidate === 'function') {
+          window.electronPet.onProactiveVisionCandidate(function (candidate) {
+            handleProactiveVisionCandidate(candidate);
+          });
+        }
+        if (typeof window.electronPet.onVisionConfigUpdated === 'function') {
+          window.electronPet.onVisionConfigUpdated(function (cfg) {
+            applyVisionConfigToFields(cfg);
+          });
         }
         if (visionRefreshBtnEl) {
           visionRefreshBtnEl.onclick = function () {

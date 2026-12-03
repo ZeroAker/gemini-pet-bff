@@ -52,6 +52,14 @@
           <input id="visionCloudFallbackChk" type="checkbox" />
           <span>問到「原圖 / 細字」時允許傳送壓縮原圖給 Gemini Vision</span>
         </label>
+        <label class="vision-checkbox-row" for="visionProactiveChk">
+          <input id="visionProactiveChk" type="checkbox" />
+          <span>啟用主動畫面陪伴（本機每 10 秒偵測視窗，冷卻後才分析）</span>
+        </label>
+        <div class="vision-cooldown-row">
+          <label for="visionCooldownInput">主動陪伴冷卻秒數（30–600）</label>
+          <input id="visionCooldownInput" type="number" min="30" max="600" step="10" placeholder="120" />
+        </div>
         <div class="wa-actions">
           <button type="button" class="btn-icon" id="visionRefreshBtn">檢查 Ollama</button>
           <button type="button" class="btn-icon" id="visionTestBtn">🧪 測試睇畫面</button>
