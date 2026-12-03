@@ -5,7 +5,34 @@ import {
   toStickerPayload,
 } from '../plugins/stickers';
 import { GeminiService, MemoryService, StateService } from '../services';
-import type { Env, InteractRequest, PetState } from '../types';
+import type { Env, InteractRequest, PetState, ScreenContextPayload } from '../types';
+
+function sanitizeScreenContext(raw: unknown): ScreenContextPayload | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const src = raw as Record<string, unknown>;
+  const source = src.source === 'cloud_vision' ? 'cloud_vision' : 'local_vlm';
+  const appTitle = typeof src.app_title === 'string' ? src.app_title.trim().slice(0, 120) : undefined;
+  const summary = typeof src.summary === 'string' ? src.summary.trim().slice(0, 1200) : undefined;
+  const allowedMime =
+    src.image_mime === 'image/jpeg' || src.image_mime === 'image/png' || src.image_mime === 'image/webp'
+      ? src.image_mime
+      : undefined;
+  const imageBase64 =
+    typeof src.image_base64 === 'string' &&
+    src.image_base64.length > 0 &&
+    src.image_base64.length <= 2_000_000 &&
+    allowedMime
+      ? src.image_base64
+      : undefined;
+
+  if (!summary && !imageBase64) return undefined;
+  return {
+    source,
+    ...(appTitle ? { app_title: appTitle } : {}),
+    ...(summary ? { summary } : {}),
+    ...(imageBase64 && allowedMime ? { image_base64: imageBase64, image_mime: allowedMime } : {}),
+  };
+}
 
 export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
   let body: InteractRequest;
@@ -45,6 +72,8 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
       stateSvc.getSkills(userId),
     ]);
 
+    const screenContext = sanitizeScreenContext(body.screen_context);
+
     const aiResult = await geminiSvc.generateReply({
       userId,
       userMessage: rawContent,
@@ -56,6 +85,7 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
       history,
       dreamProfile,
       skills,
+      screenContext,
       stateSvc,
       waitUntil: (p) => c.executionCtx.waitUntil(p),
     });

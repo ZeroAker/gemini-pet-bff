@@ -1280,6 +1280,17 @@
       padding: 8px 9px;
       font-size: 16px;
     }
+    body.mode-desktop .desktop-chat-bubble .screen-toggle-btn {
+      padding: 8px 9px;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+    body.mode-desktop .screen-toggle-btn.active {
+      border-color: #38bdf8;
+      background: rgba(56, 189, 248, 0.22);
+      color: #bae6fd;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+    }
     body.mode-desktop .desktop-chat-bubble .sticker-drawer {
       padding: 8px 10px;
     }
@@ -1411,6 +1422,36 @@
       display: flex;
       gap: 8px;
       flex-wrap: wrap;
+    }
+    body.mode-desktop .vision-form-grid {
+      margin-top: 8px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    body.mode-desktop .vision-form-grid label {
+      display: block;
+      font-size: 11px;
+      margin-bottom: 4px;
+      color: #b7bdd6;
+    }
+    body.mode-desktop .vision-form-grid input {
+      width: 100%;
+      font-size: 12px;
+      padding: 6px 8px;
+    }
+    body.mode-desktop .vision-checkbox-row {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11.5px;
+      color: #cfd5e6;
+      cursor: pointer;
+    }
+    body.mode-desktop .vision-checkbox-row input {
+      width: auto;
+      accent-color: #6c5ce7;
     }
     body.mode-desktop .avatar-comic-bubble {
       display: none;

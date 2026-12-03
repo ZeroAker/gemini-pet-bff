@@ -872,7 +872,7 @@
     }
 
     // ==================== [CHAT_API] ====================
-    async function sendInteractionRequest(contentText, contextLabel, stickerId) {
+    async function sendInteractionRequest(contentText, contextLabel, stickerId, screenContext) {
       var cfg = getConfig();
       var inputPayload = {
         type: stickerId ? 'sticker' : 'text',
@@ -881,20 +881,24 @@
       if (stickerId) {
         inputPayload.sticker_id = stickerId;
       }
+      var requestPayload = {
+        user_id: cfg.uid,
+        device: {
+          platform: detectPlatform(),
+          context: contextLabel || 'PWA 專屬介面'
+        },
+        input: inputPayload
+      };
+      if (screenContext) {
+        requestPayload.screen_context = screenContext;
+      }
       var res = await fetch('/v1/pet/interact', {
         method: 'POST',
         headers: {
           'Authorization': 'Bearer ' + cfg.token,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({
-          user_id: cfg.uid,
-          device: {
-            platform: detectPlatform(),
-            context: contextLabel || 'PWA 專屬介面'
-          },
-          input: inputPayload
-        })
+        body: JSON.stringify(requestPayload)
       });
       return await res.json();
     }
@@ -936,7 +940,37 @@
       setPetMood('thinking');
 
       try {
-        var data = await sendInteractionRequest(text, 'PWA 專屬介面', chosenSticker ? chosenSticker.id : '');
+        var attachedScreenContext = null;
+        if (window.DesktopAdapter && typeof window.DesktopAdapter.prepareScreenContext === 'function') {
+          var loadingTextNode = loadingEl.querySelector('.bubble-text');
+          var screenOutcome = await window.DesktopAdapter.prepareScreenContext(text, function (mode) {
+            if (loadingTextNode) {
+              loadingTextNode.textContent = mode === 'cloud_vision'
+                ? '👁️ 正在擷取畫面（高精度模式）...'
+                : '👁️ 正在由本機 qwen3-vl:8b 辨識畫面...';
+            }
+          });
+          if (screenOutcome && screenOutcome.attach) {
+            var sr = screenOutcome.result;
+            if (sr && sr.ok) {
+              attachedScreenContext = {
+                source: sr.source || 'local_vlm',
+                app_title: sr.app_title,
+                summary: sr.summary,
+                image_base64: sr.image_base64,
+                image_mime: sr.image_mime
+              };
+            } else if (sr) {
+              var warnReason = sr.reason || sr.error || '無法擷取畫面';
+              renderMessage('bot', '⚠️ 畫面未附帶（' + warnReason + '），我先直接回覆你：', '', Date.now());
+            }
+          }
+          if (loadingTextNode) {
+            loadingTextNode.textContent = '思考中...';
+          }
+        }
+
+        var data = await sendInteractionRequest(text, 'PWA 專屬介面', chosenSticker ? chosenSticker.id : '', attachedScreenContext);
         loadingEl.remove();
 
         var botSticker = (data && data.sticker && data.sticker.url) ? data.sticker : null;

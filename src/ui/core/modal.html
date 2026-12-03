@@ -32,6 +32,31 @@
           <button type="button" class="btn-icon" id="waDisconnectBtn" style="display:none;">中斷／登出</button>
         </div>
       </div>
+      <div id="visionSettingsSection" class="wa-settings-section" style="display:none;">
+        <div class="wa-settings-header">
+          <span>👁️ 電腦畫面感知（本機 Ollama）</span>
+          <span id="visionStatusBadge" class="wa-status-badge">未檢查</span>
+        </div>
+        <div id="visionStatusDetail" class="wa-status-detail">截圖僅傳送至本機 Ollama 轉成純文字摘要，原圖不會上傳雲端。</div>
+        <div class="vision-form-grid">
+          <div>
+            <label for="visionOllamaUrlInput">Ollama 位址</label>
+            <input id="visionOllamaUrlInput" type="text" placeholder="http://127.0.0.1:11434" />
+          </div>
+          <div>
+            <label for="visionModelInput">視覺模型</label>
+            <input id="visionModelInput" type="text" placeholder="qwen3-vl:8b" />
+          </div>
+        </div>
+        <label class="vision-checkbox-row" for="visionCloudFallbackChk">
+          <input id="visionCloudFallbackChk" type="checkbox" />
+          <span>問到「原圖 / 細字」時允許傳送壓縮原圖給 Gemini Vision</span>
+        </label>
+        <div class="wa-actions">
+          <button type="button" class="btn-icon" id="visionRefreshBtn">檢查 Ollama</button>
+          <button type="button" class="btn-icon" id="visionTestBtn">🧪 測試睇畫面</button>
+        </div>
+      </div>
       <div class="modal-actions">
         <button class="btn-icon" id="clearUiBtn">清空畫面</button>
         <button class="btn-icon" id="closeModalBtn">取消</button>

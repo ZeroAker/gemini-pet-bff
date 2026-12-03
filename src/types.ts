@@ -35,6 +35,14 @@ export interface StickerPayload {
   label: string;
 }
 
+export interface ScreenContextPayload {
+  source?: 'local_vlm' | 'cloud_vision';
+  app_title?: string;
+  summary?: string;
+  image_base64?: string;
+  image_mime?: 'image/jpeg' | 'image/png' | 'image/webp';
+}
+
 export interface InteractRequest {
   user_id: string;
   device: {
@@ -46,6 +54,7 @@ export interface InteractRequest {
     content: string;
     sticker_id?: string;
   };
+  screen_context?: ScreenContextPayload;
 }
 
 export interface PetState {

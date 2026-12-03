@@ -18,6 +18,23 @@
       var waQrImgEl = document.getElementById('waQrImg');
       var waConnectBtnEl = document.getElementById('waConnectBtn');
       var waDisconnectBtnEl = document.getElementById('waDisconnectBtn');
+      var screenAttachBtnEl = document.getElementById('screenAttachBtn');
+      var visionSettingsSectionEl = document.getElementById('visionSettingsSection');
+      var visionStatusBadgeEl = document.getElementById('visionStatusBadge');
+      var visionStatusDetailEl = document.getElementById('visionStatusDetail');
+      var visionOllamaUrlInputEl = document.getElementById('visionOllamaUrlInput');
+      var visionModelInputEl = document.getElementById('visionModelInput');
+      var visionCloudFallbackChkEl = document.getElementById('visionCloudFallbackChk');
+      var visionRefreshBtnEl = document.getElementById('visionRefreshBtn');
+      var visionTestBtnEl = document.getElementById('visionTestBtn');
+      var screenAttachActive = false;
+      var cachedVisionConfig = {
+        ollamaUrl: 'http://127.0.0.1:11434',
+        model: 'qwen3-vl:8b',
+        allowCloudFallback: false
+      };
+      var SCREEN_INTENT_PATTERN = /睇下我畫面|睇下個畫面|睇下螢幕|睇下個螢幕|睇下電腦畫面|睇畫面|畫面有咩|畫面發生咩|畫面做緊咩|螢幕有咩|螢幕發生咩|呢個error|呢個報錯|幫我睇畫面|look at my screen|what'?s on my screen/i;
+      var CLOUD_DETAIL_PATTERN = /原圖|細字|精準睇圖|高清睇/i;
 
       function detectDesktopMode() {
         if (typeof window !== 'undefined' && window.electronPet && window.electronPet.isElectron) {
@@ -780,6 +797,162 @@
         }
       }
 
+      function hasElectronVision() {
+        return Boolean(
+          typeof window !== 'undefined' &&
+          window.electronPet &&
+          typeof window.electronPet.captureScreenContext === 'function'
+        );
+      }
+
+      function updateScreenAttachButtonUi() {
+        if (!screenAttachBtnEl) return;
+        screenAttachBtnEl.classList.toggle('active', screenAttachActive);
+        screenAttachBtnEl.title = screenAttachActive
+          ? '已啟用：下一則訊息將附帶目前電腦畫面（點擊取消）'
+          : '附帶目前電腦畫面（本機 Ollama qwen3-vl:8b 轉文字）';
+      }
+
+      function renderVisionStatus(st) {
+        if (!visionStatusBadgeEl || !visionStatusDetailEl || !st) return;
+        visionStatusBadgeEl.className = 'wa-status-badge';
+        if (st.online && st.modelReady) {
+          visionStatusBadgeEl.classList.add('connected');
+          visionStatusBadgeEl.textContent = '已就緒';
+          visionStatusDetailEl.textContent = 'Ollama 運行中，模型 ' + (st.model || 'qwen3-vl:8b') + ' 可直接分析電腦畫面（原圖不出機）。';
+        } else if (st.online && !st.modelReady) {
+          visionStatusBadgeEl.classList.add('qr');
+          visionStatusBadgeEl.textContent = '缺少模型';
+          visionStatusDetailEl.textContent = 'Ollama 已啟動，但未偵測到「' + (st.model || 'qwen3-vl:8b') + '」。請執行 ollama pull ' + (st.model || 'qwen3-vl:8b') + '。';
+        } else {
+          visionStatusBadgeEl.textContent = '未連線';
+          visionStatusDetailEl.textContent = '無法連線至 Ollama（' + (st.error || '請確認 Ollama 已啟動') + '）。';
+        }
+      }
+
+      function loadVisionConfigIntoUi() {
+        if (!hasElectronVision() || typeof window.electronPet.getVisionConfig !== 'function') return;
+        Promise.resolve(window.electronPet.getVisionConfig())
+          .then(function (cfg) {
+            if (!cfg) return;
+            cachedVisionConfig = cfg;
+            if (visionOllamaUrlInputEl) visionOllamaUrlInputEl.value = cfg.ollamaUrl || 'http://127.0.0.1:11434';
+            if (visionModelInputEl) visionModelInputEl.value = cfg.model || 'qwen3-vl:8b';
+            if (visionCloudFallbackChkEl) visionCloudFallbackChkEl.checked = Boolean(cfg.allowCloudFallback);
+          })
+          .catch(function () {});
+      }
+
+      function refreshVisionStatus() {
+        if (!hasElectronVision() || typeof window.electronPet.checkVisionStatus !== 'function') return;
+        if (visionStatusBadgeEl) {
+          visionStatusBadgeEl.className = 'wa-status-badge';
+          visionStatusBadgeEl.textContent = '檢查中...';
+        }
+        Promise.resolve(window.electronPet.checkVisionStatus())
+          .then(renderVisionStatus)
+          .catch(function () {});
+      }
+
+      function saveVisionConfigFromUi() {
+        if (!hasElectronVision() || typeof window.electronPet.saveVisionConfig !== 'function') return;
+        var nextCfg = {
+          ollamaUrl: visionOllamaUrlInputEl ? visionOllamaUrlInputEl.value.trim() : cachedVisionConfig.ollamaUrl,
+          model: visionModelInputEl ? visionModelInputEl.value.trim() : cachedVisionConfig.model,
+          allowCloudFallback: visionCloudFallbackChkEl ? Boolean(visionCloudFallbackChkEl.checked) : false
+        };
+        Promise.resolve(window.electronPet.saveVisionConfig(nextCfg))
+          .then(function (saved) {
+            if (saved) cachedVisionConfig = saved;
+          })
+          .catch(function () {});
+      }
+
+      function initElectronVisionUi() {
+        if (!desktopModeActive || !hasElectronVision()) return;
+        if (screenAttachBtnEl) {
+          screenAttachBtnEl.style.display = 'inline-flex';
+          updateScreenAttachButtonUi();
+          screenAttachBtnEl.onclick = function () {
+            screenAttachActive = !screenAttachActive;
+            updateScreenAttachButtonUi();
+          };
+        }
+        if (visionSettingsSectionEl) {
+          visionSettingsSectionEl.style.display = 'block';
+          loadVisionConfigIntoUi();
+        }
+        if (visionRefreshBtnEl) {
+          visionRefreshBtnEl.onclick = function () {
+            saveVisionConfigFromUi();
+            setTimeout(refreshVisionStatus, 80);
+          };
+        }
+        if (visionTestBtnEl) {
+          visionTestBtnEl.onclick = function () {
+            saveVisionConfigFromUi();
+            visionTestBtnEl.disabled = true;
+            if (visionStatusDetailEl) {
+              visionStatusDetailEl.textContent = '正在擷取畫面並交由本機 qwen3-vl:8b 分析中...';
+            }
+            Promise.resolve(window.electronPet.captureScreenContext({
+              mode: 'local_vlm',
+              userPrompt: '請簡短摘要目前螢幕畫面內容'
+            }))
+              .then(function (res) {
+                if (!visionStatusDetailEl) return;
+                if (res && res.ok) {
+                  visionStatusDetailEl.textContent = '✅ 成功（' + (res.elapsed_ms || 0) + 'ms）：' + (res.summary || '已擷取畫面');
+                } else {
+                  visionStatusDetailEl.textContent = '⚠️ ' + ((res && (res.reason || res.error)) || '測試失敗');
+                }
+              })
+              .catch(function (err) {
+                if (visionStatusDetailEl) {
+                  visionStatusDetailEl.textContent = '⚠️ 測試失敗：' + (err && err.message ? err.message : String(err));
+                }
+              })
+              .finally(function () {
+                visionTestBtnEl.disabled = false;
+              });
+          };
+        }
+      }
+
+      async function prepareScreenContext(userText, onCapturing) {
+        if (!desktopModeActive || !hasElectronVision()) {
+          return { attach: false };
+        }
+        var trimmed = typeof userText === 'string' ? userText.trim() : '';
+        var autoTriggered = Boolean(trimmed && SCREEN_INTENT_PATTERN.test(trimmed));
+        if (!screenAttachActive && !autoTriggered) {
+          return { attach: false };
+        }
+        screenAttachActive = false;
+        updateScreenAttachButtonUi();
+
+        var mode = (cachedVisionConfig && cachedVisionConfig.allowCloudFallback && CLOUD_DETAIL_PATTERN.test(trimmed))
+          ? 'cloud_vision'
+          : 'local_vlm';
+
+        if (typeof onCapturing === 'function') {
+          onCapturing(mode);
+        }
+
+        try {
+          var res = await window.electronPet.captureScreenContext({
+            mode: mode,
+            userPrompt: trimmed
+          });
+          return { attach: true, result: res };
+        } catch (err) {
+          return {
+            attach: true,
+            result: { ok: false, error: err && err.message ? err.message : String(err) }
+          };
+        }
+      }
+
       function onSettingsOpened(cfg) {
         var layer = (cfg && cfg.windowLayer) || getWindowLayerSetting();
         if (windowLayerSelectEl) {
@@ -789,12 +962,17 @@
         if (hasElectronWhatsApp() && typeof window.electronPet.waGetStatus === 'function') {
           Promise.resolve(window.electronPet.waGetStatus()).then(renderWaStatus).catch(function () {});
         }
+        if (hasElectronVision()) {
+          loadVisionConfigIntoUi();
+          refreshVisionStatus();
+        }
       }
 
       function onSettingsSaved() {
         if (windowLayerSelectEl) {
           applyWindowLayer(windowLayerSelectEl.value, true);
         }
+        saveVisionConfigFromUi();
       }
 
       function notifyBotMessage(text, stickerObj, dedupId) {
@@ -938,6 +1116,7 @@
         bindDesktopExternalLinks();
         initElectronDesktopChannels();
         initElectronWhatsAppUi();
+        initElectronVisionUi();
 
         if (desktopModeActive && !hasElectronWhatsApp()) {
           var cfg = typeof getConfig === 'function' ? getConfig() : null;
@@ -960,7 +1139,8 @@
         toggleChatPanel: togglePetChatPanel,
         isChatPanelClosed: isDesktopChatBubbleClosed,
         onSettingsOpened: onSettingsOpened,
-        onSettingsSaved: onSettingsSaved
+        onSettingsSaved: onSettingsSaved,
+        prepareScreenContext: prepareScreenContext
       };
 
       window.DesktopAdapter = adapter;

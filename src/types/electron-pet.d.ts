@@ -21,6 +21,35 @@ export interface WhatsAppAlertPayload {
   ts: number;
 }
 
+export interface ScreenVisionConfig {
+  ollamaUrl: string;
+  model: string;
+  allowCloudFallback: boolean;
+  privacyKeywords: string[];
+}
+
+export interface ScreenVisionStatus {
+  online: boolean;
+  modelReady: boolean;
+  model: string;
+  ollamaUrl?: string;
+  availableModels?: string[];
+  error?: string;
+}
+
+export interface ScreenContextResult {
+  ok: boolean;
+  blocked?: boolean;
+  reason?: string;
+  error?: string;
+  source?: 'local_vlm' | 'cloud_vision';
+  app_title?: string;
+  summary?: string;
+  image_base64?: string;
+  image_mime?: 'image/jpeg' | 'image/png' | 'image/webp';
+  elapsed_ms?: number;
+}
+
 export interface ElectronPetBridge {
   isElectron: boolean;
   setExpanded: (expanded: boolean) => void;
@@ -43,4 +72,8 @@ export interface ElectronPetBridge {
   onWaAlert: (cb: (alert: WhatsAppAlertPayload) => void) => () => void;
   onTogglePanel: (cb: () => void) => () => void;
   onDisplaySettings: (cb: (settings: DesktopDisplaySettings) => void) => () => void;
+  captureScreenContext: (opts?: { mode?: 'local_vlm' | 'cloud_vision'; userPrompt?: string }) => Promise<ScreenContextResult>;
+  checkVisionStatus: () => Promise<ScreenVisionStatus>;
+  getVisionConfig: () => Promise<ScreenVisionConfig | null>;
+  saveVisionConfig: (cfg: Partial<ScreenVisionConfig>) => Promise<ScreenVisionConfig | null>;
 }
