@@ -809,11 +809,20 @@
       border-color: #6c5ce7;
     }
     .btn-sm.danger { color: #ff7675; border-color: #5c2b33; }
-    .sticker-toggle-btn {
-      padding: 10px 11px;
+    .sticker-toggle-btn,
+    .screen-toggle-btn {
+      width: 40px;
+      height: 40px;
+      padding: 0;
       font-size: 17px;
       border-radius: 12px;
       line-height: 1;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .sticker-toggle-btn {
+      display: inline-flex;
     }
     .sticker-attach-bar {
       background: #171b2d;
@@ -1179,9 +1188,38 @@
       padding: 8px 10px;
       gap: 6px;
     }
+    body.mode-desktop .desktop-chat-bubble .desktop-minimize-btn,
+    body.is-desktop .desktop-chat-bubble .desktop-minimize-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #cfd5e6;
+      align-items: center;
+      justify-content: center;
+      z-index: 20;
+      transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.15s ease;
+    }
+    body.mode-desktop .desktop-chat-bubble .desktop-minimize-btn:hover,
+    body.is-desktop .desktop-chat-bubble .desktop-minimize-btn:hover {
+      background: rgba(124, 111, 247, 0.28);
+      border-color: rgba(124, 111, 247, 0.75);
+      color: #ffffff;
+      transform: scale(1.06);
+    }
+    body.mode-desktop .desktop-chat-bubble .desktop-minimize-btn:active,
+    body.is-desktop .desktop-chat-bubble .desktop-minimize-btn:active {
+      transform: scale(0.94);
+    }
     body.mode-desktop .desktop-chat-bubble .pet-info {
       flex: 1 1 100%;
       min-width: 0;
+      padding-right: 30px;
     }
     body.mode-desktop .desktop-chat-bubble .pet-meta {
       min-width: 0;
@@ -1276,13 +1314,16 @@
       padding: 8px 12px;
       font-size: 13.5px;
     }
-    body.mode-desktop .desktop-chat-bubble .sticker-toggle-btn {
-      padding: 8px 9px;
-      font-size: 16px;
-    }
+    body.mode-desktop .desktop-chat-bubble .sticker-toggle-btn,
     body.mode-desktop .desktop-chat-bubble .screen-toggle-btn {
-      padding: 8px 9px;
+      width: 36px;
+      height: 36px;
+      padding: 0;
       font-size: 16px;
+      border-radius: 10px;
+      line-height: 1;
+      align-items: center;
+      justify-content: center;
       flex-shrink: 0;
     }
     body.mode-desktop .screen-toggle-btn.active {

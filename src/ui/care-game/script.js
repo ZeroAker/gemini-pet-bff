@@ -56,18 +56,20 @@
       } else if (careStageAvatarEl) {
         renderMoodStickerInto(careStageAvatarEl, (loadCareLocalStore().mood || 'happy'), 'care-stage-sticker-img');
       }
-      careStageAvatarEl.classList.add('anim');
+      if (careStageAvatarEl) {
+        careStageAvatarEl.classList.add('anim');
+        setTimeout(function () {
+          careStageAvatarEl.classList.remove('anim');
+        }, 300);
+      }
       triggerAvatarBounce();
-      setTimeout(function () {
-        careStageAvatarEl.classList.remove('anim');
-      }, 300);
     }
 
     window.refreshCareModalBars = function (st, boredomVal, activityStr) {
       if (!careEnergyTextEl) return;
-      careEnergyTextEl.textContent = st.energy + ' / 100';
+      careEnergyTextEl.textContent = st.energy + '%';
       careEnergyBarEl.style.width = st.energy + '%';
-      careAffectionTextEl.textContent = st.affection + ' / 100';
+      careAffectionTextEl.textContent = st.affection + '%';
       careAffectionBarEl.style.width = st.affection + '%';
       var derivedMood = getMoodFromStats(st.energy, st.affection, st.mood);
       if (careStageAvatarEl) {
