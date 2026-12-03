@@ -134,8 +134,7 @@
             if (window.electronPet) {
               if (typeof window.electronPet.setWindowLayer === 'function') {
                 window.electronPet.setWindowLayer(normalized, electronLevel);
-              }
-              if (typeof window.electronPet.setAlwaysOnTop === 'function') {
+              } else if (typeof window.electronPet.setAlwaysOnTop === 'function') {
                 window.electronPet.setAlwaysOnTop(isTop, electronLevel);
               }
             }
@@ -803,10 +802,141 @@
         showAvatarComicBubble(text, stickerObj, dedupId);
       }
 
+      function applyElectronDisplaySettings(settings) {
+        if (!desktopModeActive || !settings || typeof settings !== 'object') return;
+        var avatarScale = Number(settings.avatarScale) || 1;
+        var bubbleScale = Number(settings.bubbleScale) || 1;
+        var root = document.documentElement;
+
+        root.style.setProperty('--pet-avatar-scale', String(avatarScale));
+        root.style.setProperty('--desktop-chat-bubble-scale', String(bubbleScale));
+
+        var styleEl = document.getElementById('electron-pet-custom-scale');
+        if (!styleEl) {
+          styleEl = document.createElement('style');
+          styleEl.id = 'electron-pet-custom-scale';
+          document.head.appendChild(styleEl);
+        }
+
+        var stageWidth = Math.round(180 * avatarScale);
+        var stageHeight = Math.round(200 * avatarScale);
+        var bubbleRight = Math.max(10, Math.round(10 + stageWidth - 15));
+
+        styleEl.textContent = [
+          ':root {',
+          '  --pet-avatar-scale: ' + avatarScale + ';',
+          '  --desktop-chat-bubble-scale: ' + bubbleScale + ';',
+          '}',
+          '#petStage, body.mode-desktop #petStage, .pet-stage {',
+          '  width: ' + stageWidth + 'px !important;',
+          '  height: ' + stageHeight + 'px !important;',
+          '  min-width: ' + stageWidth + 'px !important;',
+          '  min-height: ' + stageHeight + 'px !important;',
+          '  max-width: ' + stageWidth + 'px !important;',
+          '  max-height: ' + stageHeight + 'px !important;',
+          '  right: 10px !important;',
+          '  bottom: 10px !important;',
+          '  transform-origin: center bottom !important;',
+          '}',
+          '#petStageAvatarWrap, .pet-stage-avatar-wrap {',
+          '  width: 100% !important;',
+          '  height: 100% !important;',
+          '  max-width: 100% !important;',
+          '  max-height: 100% !important;',
+          '  display: flex !important;',
+          '  align-items: center !important;',
+          '  justify-content: center !important;',
+          '}',
+          '#petAvatarImg, .pet-avatar-img {',
+          '  width: 100% !important;',
+          '  height: 100% !important;',
+          '  max-width: 100% !important;',
+          '  max-height: 100% !important;',
+          '  object-fit: contain !important;',
+          '}',
+          'body.mode-desktop .desktop-chat-bubble .avatar, .pet-info .avatar, #petEmoji {',
+          '  width: calc(34px * ' + avatarScale + ') !important;',
+          '  height: calc(34px * ' + avatarScale + ') !important;',
+          '  font-size: calc(18px * ' + avatarScale + ') !important;',
+          '}',
+          '#desktopChatBubble, .desktop-chat-bubble, [data-desktop-chat-bubble] {',
+          '  zoom: ' + bubbleScale + ' !important;',
+          '  right: calc(' + bubbleRight + 'px / ' + bubbleScale + ') !important;',
+          '  transform-origin: bottom right !important;',
+          '}'
+        ].join('\n');
+
+        if (petStageEl) {
+          petStageEl.style.setProperty('width', stageWidth + 'px', 'important');
+          petStageEl.style.setProperty('height', stageHeight + 'px', 'important');
+          petStageEl.style.setProperty('min-width', stageWidth + 'px', 'important');
+          petStageEl.style.setProperty('min-height', stageHeight + 'px', 'important');
+          petStageEl.style.setProperty('max-width', stageWidth + 'px', 'important');
+          petStageEl.style.setProperty('max-height', stageHeight + 'px', 'important');
+        }
+
+        if (petAvatarImgEl) {
+          petAvatarImgEl.style.setProperty('width', '100%', 'important');
+          petAvatarImgEl.style.setProperty('height', '100%', 'important');
+          petAvatarImgEl.style.setProperty('object-fit', 'contain', 'important');
+        }
+
+        var desktopChatBubble = document.getElementById('desktopChatBubble');
+        if (desktopChatBubble) {
+          desktopChatBubble.style.setProperty('zoom', String(bubbleScale), 'important');
+          desktopChatBubble.style.setProperty('right', (bubbleRight / bubbleScale) + 'px', 'important');
+        }
+
+        if (settings.windowLayer) {
+          var savedLocal = null;
+          try {
+            savedLocal = localStorage.getItem(WINDOW_LAYER_STORAGE_KEY);
+          } catch (e) {}
+          if (!savedLocal) {
+            applyWindowLayer(settings.windowLayer, false);
+          }
+        }
+
+        window.dispatchEvent(new CustomEvent('electron-pet-settings', { detail: settings }));
+      }
+
+      function bindDesktopExternalLinks() {
+        if (!desktopModeActive || !window.electronPet || typeof window.electronPet.openExternal !== 'function') return;
+        document.addEventListener('click', function (e) {
+          var target = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+          if (!target) return;
+          var href = target.getAttribute('href') || '';
+          if (!/^https?:\/\//i.test(href)) return;
+          try {
+            var parsed = new URL(href, window.location.href);
+            if (parsed.origin !== window.location.origin || target.getAttribute('target') === '_blank') {
+              e.preventDefault();
+              window.electronPet.openExternal(parsed.toString());
+            }
+          } catch (err) {}
+        });
+      }
+
+      function initElectronDesktopChannels() {
+        if (!desktopModeActive || typeof window === 'undefined' || !window.electronPet) return;
+        if (typeof window.electronPet.onTogglePanel === 'function') {
+          window.electronPet.onTogglePanel(function () {
+            togglePetChatPanel();
+          });
+        }
+        if (typeof window.electronPet.onDisplaySettings === 'function') {
+          window.electronPet.onDisplaySettings(function (settings) {
+            applyElectronDisplaySettings(settings);
+          });
+        }
+      }
+
       function init() {
         initDesktopBubbleLayout();
         applyWindowLayer(getWindowLayerSetting(), false);
         bindDesktopStageEvents();
+        bindDesktopExternalLinks();
+        initElectronDesktopChannels();
         initElectronWhatsAppUi();
 
         if (desktopModeActive && !hasElectronWhatsApp()) {
