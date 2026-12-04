@@ -29,7 +29,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  
+
 concurrency:
   group: self-upgrade-main
   cancel-in-progress: false
@@ -37,22 +37,26 @@ concurrency:
 jobs:
   upgrade:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
 
-      - name: Install dependencies
+      - name: Install project dependencies
         run: npm ci
 
-      - name: Run self-upgrade agent
+      - name: Install Gemini CLI
+        run: npm install -g @google/gemini-cli
+
+      - name: Run self-upgrade wrapper
         env:
           GOOGLE_CLOUD_API_KEY: ${{ secrets.GOOGLE_CLOUD_API_KEY }}
           UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}

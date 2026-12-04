@@ -1,0 +1,8 @@
+{
+  "general": {
+    "defaultApprovalMode": "auto_edit"
+  },
+  "policyPaths": [
+    ".gemini/policies/self-upgrade-safety.toml"
+  ]
+}

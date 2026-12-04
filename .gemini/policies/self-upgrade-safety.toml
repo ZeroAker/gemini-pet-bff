@@ -1,0 +1,28 @@
+# Gemini CLI 自我升級安全策略：阻斷危險刪除、Git 寫入、PR 操作與外部腳本下載
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = [
+  "rm -rf",
+  "rm -fr",
+  "rm -r",
+  "git push",
+  "git commit",
+  "git checkout",
+  "git reset",
+  "git clean",
+  "git branch -D",
+  "git rebase",
+  "gh ",
+  "curl ",
+  "wget ",
+  "npx wrangler deploy"
+]
+decision = "deny"
+priority = 100
+
+[[rule]]
+toolName = "run_shell_command"
+commandRegex = ".*(\\brm\\s+-[a-zA-Z]*[rf]|\\bgit\\s+(push|commit|reset|clean|checkout|switch|merge|rebase)|\\bgh\\s+pr\\b|\\bwrangler\\s+deploy\\b(?!.*--dry-run)).*"
+decision = "deny"
+priority = 100
