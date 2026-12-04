@@ -26,12 +26,16 @@ PROACTIVE_SCHEMA: dict[str, Any] = {
     "properties": {
         "should_react": {"type": "boolean"},
         "summary": {"type": "string"},
+        "keywords": {
+            "type": "array",
+            "items": {"type": "string"},
+        },
         "mood_hint": {
             "type": "string",
             "enum": ["idle", "happy", "caring", "thinking", "excited", "surprised", "teasing"],
         },
     },
-    "required": ["should_react", "summary", "mood_hint"],
+    "required": ["should_react", "summary", "keywords", "mood_hint"],
 }
 
 CAPTURE_SYSTEM_PROMPT = (
@@ -46,7 +50,9 @@ PROACTIVE_SYSTEM_PROMPT = (
     "You are a local privacy-first proactive screen observer for an AI desktop pet. "
     "Decide if something interesting, notable, frustrating (like an error), exciting (like a game moment), or worth a warm reaction is happening. "
     "Set should_react=false for boring static browsing, blank screens, or routine idle windows. "
-    "Write summary in concise Traditional Chinese / Cantonese (under 120 chars). "
+    "Write summary in concise Traditional Chinese / Cantonese (under 120 chars) describing ONLY what is currently visible on screen. "
+    "Output 2 to 4 concise lowercase keywords representing the core app/topic/task (e.g. ['vscode','typescript','pet-bff'] or ['youtube','gaming']) so we can detect if the user continues or returns to the same task. "
+    "NEVER guess or mention how long the user has been viewing the screen (no 'for hours', 'a long time', etc.). "
     "NEVER transcribe passwords, API keys, bank details, or private messages. "
     "Return ONLY JSON matching the schema."
 )
@@ -148,6 +154,15 @@ class LocalVlmClient:
             model_override=model,
         )
         parsed["summary"] = redact_sensitive_text(str(parsed.get("summary", "")))
+        raw_kw = parsed.get("keywords")
+        if isinstance(raw_kw, list):
+            parsed["keywords"] = [
+                redact_sensitive_text(str(k)).strip().lower()[:32]
+                for k in raw_kw
+                if isinstance(k, str) and str(k).strip()
+            ][:5]
+        else:
+            parsed["keywords"] = []
         return parsed, ms
 
     def analyze_proactive(
@@ -172,4 +187,13 @@ class LocalVlmClient:
             model_override=model,
         )
         parsed["summary"] = redact_sensitive_text(str(parsed.get("summary", "")))
+        raw_kw = parsed.get("keywords")
+        if isinstance(raw_kw, list):
+            parsed["keywords"] = [
+                redact_sensitive_text(str(k)).strip().lower()[:32]
+                for k in raw_kw
+                if isinstance(k, str) and str(k).strip()
+            ][:5]
+        else:
+            parsed["keywords"] = []
         return parsed, ms

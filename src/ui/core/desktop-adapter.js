@@ -897,6 +897,42 @@
           .catch(function () {});
       }
 
+      var recentScreenMemoryLog = [];
+
+      function buildScreenMemoryPayload(candidate) {
+        var now = Date.now();
+        // Keep last 30 minutes of local reaction memory
+        recentScreenMemoryLog = recentScreenMemoryLog.filter(function (entry) {
+          return now - entry.ts <= 30 * 60 * 1000;
+        });
+
+        var merged = [];
+        if (Array.isArray(candidate.recent_memory)) {
+          for (var i = 0; i < candidate.recent_memory.length; i++) {
+            var obs = candidate.recent_memory[i];
+            if (!obs || typeof obs !== 'object') continue;
+            merged.push({
+              age_sec: typeof obs.age_sec === 'number' ? Math.max(0, Math.round(obs.age_sec)) : 0,
+              app_title: typeof obs.app_title === 'string' ? obs.app_title.slice(0, 100) : '',
+              summary: typeof obs.summary === 'string' ? obs.summary.slice(0, 180) : '',
+              keywords: Array.isArray(obs.keywords) ? obs.keywords.slice(0, 5) : []
+            });
+          }
+        }
+        for (var j = 0; j < recentScreenMemoryLog.length; j++) {
+          var rec = recentScreenMemoryLog[j];
+          merged.push({
+            age_sec: Math.max(0, Math.round((now - rec.ts) / 1000)),
+            app_title: rec.app_title,
+            summary: rec.summary,
+            keywords: rec.keywords || [],
+            reply: rec.reply
+          });
+        }
+        merged.sort(function (a, b) { return b.age_sec - a.age_sec; });
+        return merged.slice(-6);
+      }
+
       async function handleProactiveVisionCandidate(candidate, options) {
         var opts = options || {};
         var forceShow = Boolean(opts.force);
@@ -917,13 +953,29 @@
               uid: cfg.uid,
               app_title: candidate.app_title || '',
               summary: candidate.summary,
+              keywords: Array.isArray(candidate.keywords) ? candidate.keywords.slice(0, 5) : undefined,
+              continuity: typeof candidate.continuity === 'string' ? candidate.continuity : undefined,
+              matched_keywords: Array.isArray(candidate.matched_keywords) ? candidate.matched_keywords.slice(0, 5) : undefined,
+              returned_after_sec: typeof candidate.returned_after_sec === 'number' ? Math.max(0, Math.round(candidate.returned_after_sec)) : undefined,
               mood_hint: candidate.mood_hint || '',
+              stay_sec: typeof candidate.stay_sec === 'number' ? Math.max(0, Math.round(candidate.stay_sec)) : undefined,
+              recent_memory: buildScreenMemoryPayload(candidate),
               sensitivity: candidate.sensitivity || (cachedVisionConfig && cachedVisionConfig.proactiveSensitivity) || 'balanced',
               force: forceShow
             })
           });
           var data = await res.json();
           if (data && data.ok && data.should_react && data.reply) {
+            recentScreenMemoryLog.push({
+              ts: Date.now(),
+              app_title: String(candidate.app_title || '').slice(0, 100),
+              summary: String(candidate.summary || '').slice(0, 180),
+              keywords: Array.isArray(candidate.keywords) ? candidate.keywords.slice(0, 5) : [],
+              reply: String(data.reply || '').slice(0, 100)
+            });
+            if (recentScreenMemoryLog.length > 6) {
+              recentScreenMemoryLog = recentScreenMemoryLog.slice(-6);
+            }
             if (typeof setPetMood === 'function') {
               setPetMood(data.emotion || 'caring');
             } else {

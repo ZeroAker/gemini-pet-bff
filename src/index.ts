@@ -176,6 +176,39 @@ app.post('/v1/pet/screen-react', async (c) => {
   const sensitivity =
     body.sensitivity === 'quiet' || body.sensitivity === 'chatty' ? body.sensitivity : 'balanced';
   const force = Boolean(body.force);
+  const rawStaySec = Number(body.stay_sec);
+  const staySec = Number.isFinite(rawStaySec) && rawStaySec >= 0 ? Math.min(86400, Math.round(rawStaySec)) : undefined;
+  const sanitizeKeywordList = (val: unknown): string[] | undefined =>
+    Array.isArray(val)
+      ? val
+          .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+          .map((k) => k.trim().toLowerCase().slice(0, 32))
+          .slice(0, 5)
+      : undefined;
+  const keywords = sanitizeKeywordList(body.keywords);
+  const matchedKeywords = sanitizeKeywordList(body.matched_keywords);
+  const continuity =
+    body.continuity === 'same_task' || body.continuity === 'returned_to_task' || body.continuity === 'new_task'
+      ? body.continuity
+      : undefined;
+  const rawReturnedSec = Number(body.returned_after_sec);
+  const returnedAfterSec =
+    Number.isFinite(rawReturnedSec) && rawReturnedSec >= 0 ? Math.min(86400, Math.round(rawReturnedSec)) : undefined;
+  const recentMemory = Array.isArray(body.recent_memory)
+    ? body.recent_memory
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .slice(-6)
+        .map((item) => ({
+          age_sec:
+            typeof item.age_sec === 'number' && Number.isFinite(item.age_sec) && item.age_sec >= 0
+              ? Math.min(86400, Math.round(item.age_sec))
+              : 0,
+          app_title: typeof item.app_title === 'string' ? item.app_title.trim().slice(0, 100) : undefined,
+          summary: typeof item.summary === 'string' ? item.summary.trim().slice(0, 180) : undefined,
+          keywords: sanitizeKeywordList(item.keywords),
+          reply: typeof item.reply === 'string' ? item.reply.trim().slice(0, 100) : undefined,
+        }))
+    : undefined;
 
   if (!summary) {
     return c.json({ ok: false, error: 'Missing summary' }, 400);
@@ -193,7 +226,13 @@ app.post('/v1/pet/screen-react', async (c) => {
     dreamProfile,
     appTitle,
     summary,
+    keywords,
+    continuity,
+    matchedKeywords,
+    returnedAfterSec,
     moodHint,
+    staySec,
+    recentMemory,
     sensitivity,
     force,
   });

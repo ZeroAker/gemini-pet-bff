@@ -161,6 +161,7 @@ class VisionServiceContext:
             "should_react": bool(parsed.get("should_react", False)),
             "app_title": decision.foreground_title,
             "summary": parsed.get("summary", ""),
+            "keywords": parsed.get("keywords", []),
             "mood_hint": parsed.get("mood_hint", "caring"),
             "resolution": f"{img.width}x{img.height}",
             "crop_applied": img.crop_applied,

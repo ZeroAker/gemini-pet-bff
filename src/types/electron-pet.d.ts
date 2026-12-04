@@ -33,12 +33,28 @@ export interface ScreenVisionConfig {
   privacyKeywords: string[];
 }
 
+export type ScreenTaskContinuity = 'same_task' | 'returned_to_task' | 'new_task';
+
+export interface ScreenMemoryEntry {
+  age_sec: number;
+  app_title?: string;
+  summary?: string;
+  keywords?: string[];
+  reply?: string;
+}
+
 export interface ProactiveVisionCandidate {
   ok: boolean;
   should_react?: boolean;
   app_title?: string;
   summary?: string;
+  keywords?: string[];
+  continuity?: ScreenTaskContinuity;
+  matched_keywords?: string[];
+  returned_after_sec?: number;
   mood_hint?: string;
+  stay_sec?: number;
+  recent_memory?: ScreenMemoryEntry[];
   elapsed_ms?: number;
 }
 
