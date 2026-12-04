@@ -55,17 +55,33 @@ CAPTURE_SYSTEM_PROMPT = (
     "Return ONLY JSON matching the schema."
 )
 
-PROACTIVE_SYSTEM_PROMPT = (
+PROACTIVE_SYSTEM_PROMPT_BASE = (
     "You are a strict, factual proactive screen observer for an AI desktop pet. "
     "STEP 1 (visible_evidence): List 1 to 3 concrete objects, UI elements, or short visible texts you ACTUALLY see in the image. "
     "STEP 2 (summary): Describe ONLY objective facts visible in the image in concise Traditional Chinese / Cantonese (under 120 chars), strictly grounded in visible_evidence. "
     "Do NOT hallucinate actions or infer unshown events from the window title alone. "
-    "Set should_react=false for boring static browsing, blank screens, unclear crops, or routine idle windows. "
     "Output 2 to 4 concise lowercase keywords representing the core app/topic/task (e.g. ['vscode','typescript','pet-bff'] or ['youtube','gaming']). "
     "NEVER guess or mention how long the user has been viewing the screen (no 'for hours', 'a long time', etc.). "
     "NEVER transcribe passwords, API keys, bank details, or private messages. "
     "Return ONLY JSON matching the schema."
 )
+
+SENSITIVITY_RULES: dict[str, str] = {
+    "chatty": (
+        "REACTION POLICY (CHATTY): Set should_react=true for ALMOST ANY visible activity "
+        "(coding, browsing, watching videos, gaming, reading, editing, etc.). "
+        "ONLY set should_react=false if the screen is completely blank, black, locked, or unreadable."
+    ),
+    "balanced": (
+        "REACTION POLICY (BALANCED): Set should_react=true whenever you see concrete user activity "
+        "(writing/debugging code, reading an article/post, watching video, playing a game, errors, or clear UI content). "
+        "ONLY set should_react=false for empty desktop, blank/loading screens, or totally uninteresting OS dialogs."
+    ),
+    "quiet": (
+        "REACTION POLICY (QUIET): ONLY set should_react=true for obvious errors/crashes, completed tasks/popups, "
+        "or clear entertainment (games/videos). Set should_react=false for routine coding, browsing, or idle screens."
+    ),
+}
 
 
 class LocalVlmClient:
@@ -193,12 +209,14 @@ class LocalVlmClient:
         ollama_url: str | None = None,
         model: str | None = None,
     ) -> tuple[dict[str, Any], float]:
+        sens_key = sensitivity if sensitivity in SENSITIVITY_RULES else "balanced"
+        system_prompt = f"{PROACTIVE_SYSTEM_PROMPT_BASE}\n{SENSITIVITY_RULES[sens_key]}"
         user_text = (
             f"Active window: {app_title or 'Unknown'}. "
-            f"Sensitivity: {sensitivity} (quiet=only major events/errors, balanced=notable moments, chatty=friendly observations)."
+            f"Follow the {sens_key.upper()} reaction policy strictly."
         )
         parsed, ms = self._call_ollama(
-            system_prompt=PROACTIVE_SYSTEM_PROMPT,
+            system_prompt=system_prompt,
             user_text=user_text,
             img_b64=img_b64,
             schema=PROACTIVE_SCHEMA,
@@ -224,4 +242,7 @@ class LocalVlmClient:
             ][:5]
         else:
             parsed["keywords"] = []
+        # In chatty mode, if the VLM found concrete visible_evidence & summary, default to reacting
+        if sens_key == "chatty" and parsed["visible_evidence"] and parsed["summary"]:
+            parsed["should_react"] = True
         return parsed, ms

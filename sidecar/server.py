@@ -230,6 +230,7 @@ class VisionServiceContext:
             {
                 "kind": "proactive",
                 "status": "react" if result["should_react"] else "quiet",
+                "sensitivity": sensitivity,
                 "app_title": decision.foreground_title,
                 "visible_evidence": parsed.get("visible_evidence", []),
                 "summary": result["summary"],
@@ -360,6 +361,7 @@ DEBUG_HTML = """<!DOCTYPE html>
             <div class="row">
               <span class="meta">${esc(it.ts)}</span>
               <span class="badge b-${esc(it.status)}">${esc((it.kind || '').toUpperCase())} · ${esc((it.status || '').toUpperCase())}</span>
+              ${it.sensitivity ? `<span class="meta">mode: ${esc(it.sensitivity)}</span>` : ''}
               ${it.resolution ? `<span class="meta">${esc(it.resolution)}</span>` : ''}
               ${it.elapsed_ms ? `<span class="meta">${esc(it.elapsed_ms)} ms</span>` : ''}
               ${it.mood_hint ? `<span class="meta">mood: ${esc(it.mood_hint)}</span>` : ''}
