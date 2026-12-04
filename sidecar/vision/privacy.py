@@ -10,6 +10,23 @@ from pathlib import Path
 from vision.config import PrivacyConfig
 
 
+def _enable_windows_dpi_awareness() -> None:
+    """Ensure GetWindowRect returns physical 4K pixels matching DXGI (bettercam)."""
+    if sys.platform != "win32":
+        return
+    try:
+        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+_enable_windows_dpi_awareness()
+
+
 @dataclass
 class WindowInfo:
     hwnd: int

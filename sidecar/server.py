@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
 import json
 import logging
@@ -32,6 +33,24 @@ class VisionServiceContext:
         self.vlm = LocalVlmClient(self.settings.vlm)
         self._logs_lock = threading.Lock()
         self._logs: deque[dict[str, Any]] = deque(maxlen=40)
+        self._latest_frame_jpeg: bytes | None = None
+
+    def set_latest_frame_b64(self, jpeg_b64: str) -> None:
+        try:
+            raw = base64.b64decode(jpeg_b64)
+            with self._logs_lock:
+                self._latest_frame_jpeg = raw
+        except Exception:
+            pass
+
+    def get_latest_frame_jpeg(self) -> bytes | None:
+        with self._logs_lock:
+            return self._latest_frame_jpeg
+
+    def clear_logs(self) -> None:
+        with self._logs_lock:
+            self._logs.clear()
+            self._latest_frame_jpeg = None
 
     def record_log(self, entry: dict[str, Any]) -> None:
         with self._logs_lock:
@@ -46,10 +65,6 @@ class VisionServiceContext:
     def get_logs(self) -> list[dict[str, Any]]:
         with self._logs_lock:
             return list(self._logs)
-
-    def clear_logs(self) -> None:
-        with self._logs_lock:
-            self._logs.clear()
 
     def close(self) -> None:
         self.capturer.close()
@@ -95,6 +110,7 @@ class VisionServiceContext:
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
 
+        self.set_latest_frame_b64(img.jpeg_b64)
         parsed, vlm_ms = self.vlm.analyze_capture(
             img.jpeg_b64,
             decision.foreground_title,
@@ -128,6 +144,7 @@ class VisionServiceContext:
                 "kind": "capture",
                 "status": "ok",
                 "app_title": decision.foreground_title,
+                "visible_evidence": parsed.get("visible_evidence", []),
                 "summary": result["summary"],
                 "mood_hint": result["mood_hint"],
                 "keywords": parsed.get("keywords", []),
@@ -178,6 +195,7 @@ class VisionServiceContext:
             self.record_log({"kind": "proactive", "status": "skipped_static", "app_title": decision.foreground_title, "frame_diff": res["frame_diff"], "elapsed_ms": res["elapsed_ms"]})
             return res
 
+        self.set_latest_frame_b64(img.jpeg_b64)
         parsed, vlm_ms = self.vlm.analyze_proactive(
             img.jpeg_b64,
             decision.foreground_title,
@@ -213,6 +231,7 @@ class VisionServiceContext:
                 "kind": "proactive",
                 "status": "react" if result["should_react"] else "quiet",
                 "app_title": decision.foreground_title,
+                "visible_evidence": parsed.get("visible_evidence", []),
                 "summary": result["summary"],
                 "keywords": result["keywords"],
                 "mood_hint": result["mood_hint"],
@@ -288,33 +307,46 @@ DEBUG_HTML = """<!DOCTYPE html>
     .summary { font-size: 14px; line-height: 1.5; color: #f4f7ff; margin: 4px 0 8px; }
     .kws { display: flex; gap: 6px; flex-wrap: wrap; }
     .kw { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(162,155,254,0.18); color: #c7c2ff; font-family: ui-monospace, Consolas, monospace; }
+    .ev { font-size: 12px; color: #9ee6c2; background: rgba(46,204,113,0.08); border-left: 2px solid #2ecc71; padding: 4px 8px; margin: 4px 0 6px; border-radius: 4px; }
+    .preview-box { margin-bottom: 14px; display: none; }
+    .preview-box img { max-width: 560px; width: 100%; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); }
     .empty { color: #8c98b8; padding: 24px 0; }
   </style>
 </head>
 <body>
   <div class="top">
     <div>
-      <div class="title">👁️ Local GPU Vision — 即時觀察日誌（零截圖存檔）</div>
+      <div class="title">👁️ Local GPU Vision — 即時觀察日誌（Visual Grounding · 零落碟）</div>
       <div class="meta" id="statusLine">載入狀態中...</div>
     </div>
     <div class="actions">
+      <label class="meta"><input type="checkbox" id="previewChk" /> 顯示最新一幀（純 RAM）</label>
       <label class="meta"><input type="checkbox" id="autoChk" checked /> 每 2 秒自動刷新</label>
       <button id="refreshBtn">立即刷新</button>
       <button id="clearBtn">清空紀錄</button>
     </div>
   </div>
+  <div class="preview-box" id="previewBox"><img id="previewImg" alt="Latest RAM frame" /></div>
   <div class="list" id="logList"><div class="empty">尚無觀察紀錄，等桌寵主動掃描一次或點擊「測試主動視覺」就會出現。</div></div>
   <script>
     const statusLine = document.getElementById('statusLine');
     const logList = document.getElementById('logList');
     const autoChk = document.getElementById('autoChk');
+    const previewChk = document.getElementById('previewChk');
+    const previewBox = document.getElementById('previewBox');
+    const previewImg = document.getElementById('previewImg');
     function esc(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+    previewChk.onchange = () => {
+      previewBox.style.display = previewChk.checked ? 'block' : 'none';
+      if (previewChk.checked) previewImg.src = '/v1/vision/latest-frame?t=' + Date.now();
+    };
     async function load() {
       try {
         const [stRes, lgRes] = await Promise.all([fetch('/v1/vision/status'), fetch('/v1/vision/logs')]);
         const st = await stRes.json();
         const lg = await lgRes.json();
         statusLine.textContent = `Model: ${st.model} | Backend: ${st.captureBackend} | Crop: ${st.cropMode} | Ollama: ${st.online ? 'ONLINE' : 'OFFLINE'}`;
+        if (previewChk.checked) previewImg.src = '/v1/vision/latest-frame?t=' + Date.now();
         const items = lg.logs || [];
         if (!items.length) {
           logList.innerHTML = '<div class="empty">尚無觀察紀錄，等桌寵主動掃描一次或點擊「測試主動視覺」就會出現。</div>';
@@ -322,6 +354,7 @@ DEBUG_HTML = """<!DOCTYPE html>
         }
         logList.innerHTML = items.map(it => {
           const kws = (it.keywords || []).map(k => `<span class="kw">#${esc(k)}</span>`).join('');
+          const evs = (it.visible_evidence || []).length ? `<div class="ev">🔎 畫面證據：${(it.visible_evidence || []).map(esc).join(' ｜ ')}</div>` : '';
           const body = it.summary ? `<div class="summary">${esc(it.summary)}</div>` : (it.reason ? `<div class="summary">🛡️ 已略過：${esc(it.reason)}</div>` : `<div class="summary">畫面靜止未變化（diff=${esc(it.frame_diff)}），跳過 VLM。</div>`);
           return `<div class="card">
             <div class="row">
@@ -332,6 +365,7 @@ DEBUG_HTML = """<!DOCTYPE html>
               ${it.mood_hint ? `<span class="meta">mood: ${esc(it.mood_hint)}</span>` : ''}
             </div>
             <div class="app">${esc(it.app_title || '(無視窗標題)')}</div>
+            ${evs}
             ${body}
             ${kws ? `<div class="kws">${kws}</div>` : ''}
           </div>`;
@@ -375,13 +409,26 @@ def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer
             self._send_json(200, {"ok": True})
 
         def do_GET(self) -> None:
-            if self.path in ("/debug", "/"):
+            path_only = self.path.split("?", 1)[0]
+            if path_only in ("/debug", "/"):
                 self._send_html(200, DEBUG_HTML)
                 return
-            if self.path == "/v1/vision/logs":
+            if path_only == "/v1/vision/latest-frame":
+                raw = ctx.get_latest_frame_jpeg()
+                if not raw:
+                    self._send_json(404, {"ok": False, "error": "No frame in RAM yet"})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            if path_only == "/v1/vision/logs":
                 self._send_json(200, {"ok": True, "logs": ctx.get_logs()})
                 return
-            if self.path in ("/health", "/v1/vision/status"):
+            if path_only in ("/health", "/v1/vision/status"):
                 status = ctx.vlm.check_status()
                 status["captureBackend"] = ctx.capturer.backend_name
                 status["cropMode"] = ctx.settings.capture.crop_mode

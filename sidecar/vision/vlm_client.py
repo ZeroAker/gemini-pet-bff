@@ -12,18 +12,26 @@ from vision.privacy import redact_sensitive_text
 CAPTURE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
+        "visible_evidence": {
+            "type": "array",
+            "items": {"type": "string"},
+        },
         "summary": {"type": "string"},
         "mood_hint": {
             "type": "string",
             "enum": ["idle", "happy", "caring", "thinking", "excited", "surprised", "teasing"],
         },
     },
-    "required": ["summary", "mood_hint"],
+    "required": ["visible_evidence", "summary", "mood_hint"],
 }
 
 PROACTIVE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
+        "visible_evidence": {
+            "type": "array",
+            "items": {"type": "string"},
+        },
         "should_react": {"type": "boolean"},
         "summary": {"type": "string"},
         "keywords": {
@@ -35,23 +43,25 @@ PROACTIVE_SCHEMA: dict[str, Any] = {
             "enum": ["idle", "happy", "caring", "thinking", "excited", "surprised", "teasing"],
         },
     },
-    "required": ["should_react", "summary", "keywords", "mood_hint"],
+    "required": ["visible_evidence", "should_react", "summary", "keywords", "mood_hint"],
 }
 
 CAPTURE_SYSTEM_PROMPT = (
-    "You are a local privacy-first desktop vision analyzer for an AI desktop pet. "
-    "Summarize what the user is currently viewing or doing on screen in concise Traditional Chinese / Cantonese (under 180 chars), "
-    "including key visible context such as error messages, code language, game, video topic, or app activity. "
+    "You are a strict, factual desktop vision analyzer for an AI desktop pet. "
+    "STEP 1 (visible_evidence): List 1 to 3 concrete things, headings, UI elements, or short literal texts you ACTUALLY see in the screenshot. "
+    "STEP 2 (summary): Write a concise Traditional Chinese / Cantonese summary (under 180 chars) STRICTLY grounded in visible_evidence and the image itself. "
+    "Do NOT invent details or assume what the user is doing purely from the window title; if the image is unclear or blank, state that objectively. "
     "NEVER transcribe passwords, API keys, bank balances, private chat contents, or personal identifiers. "
     "Return ONLY JSON matching the schema."
 )
 
 PROACTIVE_SYSTEM_PROMPT = (
-    "You are a local privacy-first proactive screen observer for an AI desktop pet. "
-    "Decide if something interesting, notable, frustrating (like an error), exciting (like a game moment), or worth a warm reaction is happening. "
-    "Set should_react=false for boring static browsing, blank screens, or routine idle windows. "
-    "Write summary in concise Traditional Chinese / Cantonese (under 120 chars) describing ONLY what is currently visible on screen. "
-    "Output 2 to 4 concise lowercase keywords representing the core app/topic/task (e.g. ['vscode','typescript','pet-bff'] or ['youtube','gaming']) so we can detect if the user continues or returns to the same task. "
+    "You are a strict, factual proactive screen observer for an AI desktop pet. "
+    "STEP 1 (visible_evidence): List 1 to 3 concrete objects, UI elements, or short visible texts you ACTUALLY see in the image. "
+    "STEP 2 (summary): Describe ONLY objective facts visible in the image in concise Traditional Chinese / Cantonese (under 120 chars), strictly grounded in visible_evidence. "
+    "Do NOT hallucinate actions or infer unshown events from the window title alone. "
+    "Set should_react=false for boring static browsing, blank screens, unclear crops, or routine idle windows. "
+    "Output 2 to 4 concise lowercase keywords representing the core app/topic/task (e.g. ['vscode','typescript','pet-bff'] or ['youtube','gaming']). "
     "NEVER guess or mention how long the user has been viewing the screen (no 'for hours', 'a long time', etc.). "
     "NEVER transcribe passwords, API keys, bank details, or private messages. "
     "Return ONLY JSON matching the schema."
@@ -118,7 +128,7 @@ class LocalVlmClient:
             "think": self.config.think,
             "keep_alive": self.config.keep_alive,
             "format": schema,
-            "options": {"temperature": 0.15, "num_predict": self.config.num_predict},
+            "options": {"temperature": 0.0, "num_predict": max(220, self.config.num_predict)},
             "messages": messages,
         }
 
@@ -154,6 +164,15 @@ class LocalVlmClient:
             model_override=model,
         )
         parsed["summary"] = redact_sensitive_text(str(parsed.get("summary", "")))
+        raw_ev = parsed.get("visible_evidence")
+        if isinstance(raw_ev, list):
+            parsed["visible_evidence"] = [
+                redact_sensitive_text(str(e)).strip()[:80]
+                for e in raw_ev
+                if isinstance(e, str) and str(e).strip()
+            ][:4]
+        else:
+            parsed["visible_evidence"] = []
         raw_kw = parsed.get("keywords")
         if isinstance(raw_kw, list):
             parsed["keywords"] = [
@@ -187,6 +206,15 @@ class LocalVlmClient:
             model_override=model,
         )
         parsed["summary"] = redact_sensitive_text(str(parsed.get("summary", "")))
+        raw_ev = parsed.get("visible_evidence")
+        if isinstance(raw_ev, list):
+            parsed["visible_evidence"] = [
+                redact_sensitive_text(str(e)).strip()[:80]
+                for e in raw_ev
+                if isinstance(e, str) and str(e).strip()
+            ][:4]
+        else:
+            parsed["visible_evidence"] = []
         raw_kw = parsed.get("keywords")
         if isinstance(raw_kw, list):
             parsed["keywords"] = [
