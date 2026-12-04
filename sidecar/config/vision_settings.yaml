@@ -1,0 +1,60 @@
+# Local GPU Screen Vision Sidecar Configuration (RTX 5090 Optimized)
+
+server:
+  host: "127.0.0.1"
+  port: 8766
+
+capture:
+  backend: "auto"                # auto (bettercam DXGI -> mss) | bettercam | mss
+  monitor_index: 0
+  crop_mode: "active_window"     # active_window (recommended for privacy & sharpness) | full_monitor
+  proactive_max_width: 1280
+  proactive_max_height: 720
+  detail_max_width: 1600
+  detail_max_height: 900
+  jpeg_quality: 82
+  frame_diff_threshold: 1.8      # Skip proactive VLM if screen diff is below this value
+
+privacy:
+  block_if_any_visible: true     # Scan ALL visible windows on screen (not just foreground)
+  mask_private_windows: true     # In full_monitor mode, paint black boxes over mask_keywords windows
+  block_keywords:
+    - "1Password"
+    - "Bitwarden"
+    - "KeePass"
+    - "InPrivate"
+    - "Incognito"
+    - "無痕"
+    - "Password"
+    - "密碼"
+    - "Bank"
+    - "銀行"
+    - "HSBC"
+    - "PayMe"
+    - "Alipay"
+    - "轉數快"
+    - "Authenticator"
+    - "Credential"
+    - "Sign in"
+    - "登入"
+  block_processes:
+    - "1password.exe"
+    - "bitwarden.exe"
+    - "keepass.exe"
+    - "keepassxc.exe"
+    - "credentialuibroker.exe"
+  mask_keywords:
+    - "WhatsApp"
+    - "Telegram"
+    - "Signal"
+    - "LINE"
+    - "Gmail"
+    - "Outlook"
+
+vlm:
+  base_url: "http://127.0.0.1:11434"
+  model: "qwen3-vl:8b"
+  think: false                   # Uses assistant prefill to suppress Qwen3 thinking tokens
+  keep_alive: "30m"
+  timeout_sec: 12.0
+  num_predict: 160
