@@ -115,6 +115,8 @@ class VisionServiceContext:
             img.jpeg_b64,
             decision.foreground_title,
             user_prompt,
+            app_identity=decision.foreground_app_identity,
+            process_name=decision.foreground_process,
             ollama_url=str(body.get("ollama_url") or "") or None,
             model=str(body.get("model") or "") or None,
         )
@@ -127,12 +129,14 @@ class VisionServiceContext:
             img.width,
             img.height,
             img.crop_applied,
-            decision.foreground_title[:40],
+            decision.foreground_app_identity[:40],
         )
         result = {
             "ok": True,
             "source": "local_vlm",
             "app_title": decision.foreground_title,
+            "app_identity": decision.foreground_app_identity,
+            "process_name": decision.foreground_process,
             "summary": parsed.get("summary", ""),
             "mood_hint": parsed.get("mood_hint", "thinking"),
             "resolution": f"{img.width}x{img.height}",
@@ -143,7 +147,7 @@ class VisionServiceContext:
             {
                 "kind": "capture",
                 "status": "ok",
-                "app_title": decision.foreground_title,
+                "app_title": decision.foreground_app_identity or decision.foreground_title,
                 "visible_evidence": parsed.get("visible_evidence", []),
                 "summary": result["summary"],
                 "mood_hint": result["mood_hint"],
@@ -200,6 +204,8 @@ class VisionServiceContext:
             img.jpeg_b64,
             decision.foreground_title,
             sensitivity,
+            app_identity=decision.foreground_app_identity,
+            process_name=decision.foreground_process,
             ollama_url=str(body.get("ollama_url") or "") or None,
             model=str(body.get("model") or "") or None,
         )
@@ -213,12 +219,14 @@ class VisionServiceContext:
             img.height,
             img.frame_diff,
             parsed.get("should_react"),
-            decision.foreground_title[:40],
+            decision.foreground_app_identity[:40],
         )
         result = {
             "ok": True,
             "should_react": bool(parsed.get("should_react", False)),
             "app_title": decision.foreground_title,
+            "app_identity": decision.foreground_app_identity,
+            "process_name": decision.foreground_process,
             "summary": parsed.get("summary", ""),
             "keywords": parsed.get("keywords", []),
             "mood_hint": parsed.get("mood_hint", "caring"),
@@ -231,7 +239,7 @@ class VisionServiceContext:
                 "kind": "proactive",
                 "status": "react" if result["should_react"] else "quiet",
                 "sensitivity": sensitivity,
-                "app_title": decision.foreground_title,
+                "app_title": decision.foreground_app_identity or decision.foreground_title,
                 "visible_evidence": parsed.get("visible_evidence", []),
                 "summary": result["summary"],
                 "keywords": result["keywords"],

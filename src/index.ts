@@ -172,6 +172,8 @@ app.post('/v1/pet/screen-react', async (c) => {
     'zero_main';
   const summary = typeof body.summary === 'string' ? body.summary.trim().slice(0, 800) : '';
   const appTitle = typeof body.app_title === 'string' ? body.app_title.trim().slice(0, 120) : undefined;
+  const appIdentity = typeof body.app_identity === 'string' ? body.app_identity.trim().slice(0, 140) : undefined;
+  const processName = typeof body.process_name === 'string' ? body.process_name.trim().slice(0, 64) : undefined;
   const moodHint = typeof body.mood_hint === 'string' ? body.mood_hint.trim().slice(0, 30) : undefined;
   const sensitivity =
     body.sensitivity === 'quiet' || body.sensitivity === 'chatty' ? body.sensitivity : 'balanced';
@@ -225,6 +227,8 @@ app.post('/v1/pet/screen-react', async (c) => {
     state,
     dreamProfile,
     appTitle,
+    appIdentity,
+    processName,
     summary,
     keywords,
     continuity,

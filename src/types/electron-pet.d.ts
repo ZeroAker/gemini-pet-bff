@@ -47,6 +47,8 @@ export interface ProactiveVisionCandidate {
   ok: boolean;
   should_react?: boolean;
   app_title?: string;
+  app_identity?: string;
+  process_name?: string;
   summary?: string;
   keywords?: string[];
   continuity?: ScreenTaskContinuity;

@@ -32,6 +32,7 @@ class WindowInfo:
     hwnd: int
     title: str
     process_name: str
+    exe_path: str
     rect: tuple[int, int, int, int]  # left, top, right, bottom
     is_foreground: bool = False
 
@@ -41,8 +42,73 @@ class PrivacyDecision:
     blocked: bool
     reason: str = ""
     foreground_title: str = ""
+    foreground_process: str = ""
+    foreground_app_identity: str = ""
     foreground_rect: tuple[int, int, int, int] | None = None
     mask_rects: list[tuple[int, int, int, int]] = field(default_factory=list)
+
+
+_GAME_LIBRARY_MARKERS = (
+    "steamapps\\common\\",
+    "epic games\\",
+    "xboxgames\\",
+    "ubisoft game launcher\\games\\",
+    "ea games\\",
+    "riot games\\",
+    "gog galaxy\\games\\",
+    "battle.net\\",
+    "blizzard\\",
+)
+
+_KNOWN_APP_NAMES: dict[str, str] = {
+    "wow.exe": "World of Warcraft",
+    "wowclassic.exe": "World of Warcraft Classic",
+    "diablo iv.exe": "Diablo IV",
+    "eldenring.exe": "Elden Ring",
+    "code.exe": "VS Code",
+    "cursor.exe": "Cursor",
+    "chrome.exe": "Google Chrome",
+    "msedge.exe": "Microsoft Edge",
+    "firefox.exe": "Firefox",
+    "discord.exe": "Discord",
+    "spotify.exe": "Spotify",
+    "windowsterminal.exe": "Windows Terminal",
+    "powershell.exe": "PowerShell",
+}
+
+
+def infer_app_identity(title: str, process_name: str, exe_path: str) -> str:
+    """Infer an exact human-readable game/app/tab identity from exe path, process name, and window title."""
+    proc_low = (process_name or "").strip().lower()
+    clean_title = (title or "").strip()
+
+    # 1. Extract exact game folder name from Steam / Epic / Xbox / Battle.net paths
+    if exe_path:
+        path_low = exe_path.replace("/", "\\").lower()
+        orig_norm = exe_path.replace("/", "\\")
+        for marker in _GAME_LIBRARY_MARKERS:
+            idx = path_low.find(marker)
+            if idx != -1:
+                after = orig_norm[idx + len(marker) :]
+                folder = after.split("\\", 1)[0].strip()
+                if folder:
+                    suffix = f" ({process_name})" if process_name else ""
+                    return f"{folder}{suffix}"
+
+    # 2. Known app / browser with tab title
+    known = _KNOWN_APP_NAMES.get(proc_low)
+    if known:
+        if proc_low in ("chrome.exe", "msedge.exe", "firefox.exe") and clean_title:
+            return f"{known} | {clean_title[:90]}"
+        if clean_title and known.lower() not in clean_title.lower():
+            return f"{known} | {clean_title[:80]}"
+        return f"{known} ({process_name})" if process_name else known
+
+    # 3. Fallback: combine cleaned title + process name
+    stem = Path(process_name).stem if process_name else ""
+    if clean_title and stem and stem.lower() not in clean_title.lower():
+        return f"{clean_title[:80]} ({process_name})"
+    return clean_title[:100] or process_name or "Unknown"
 
 
 # Regex patterns for secondary text redaction before returning summaries
@@ -63,20 +129,21 @@ def redact_sensitive_text(text: str) -> str:
     return cleaned.strip()
 
 
-def _get_process_name(pid: int) -> str:
+def _get_process_info(pid: int) -> tuple[str, str]:
     if sys.platform != "win32" or pid <= 0:
-        return ""
+        return "", ""
     PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     kernel32 = ctypes.windll.kernel32
     handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
-        return ""
+        return "", ""
     try:
-        size = wintypes.DWORD(260)
-        buf = ctypes.create_unicode_buffer(260)
+        size = wintypes.DWORD(520)
+        buf = ctypes.create_unicode_buffer(520)
         if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
-            return Path(buf.value).name.lower()
-        return ""
+            full_path = buf.value
+            return Path(full_path).name.lower(), full_path
+        return "", ""
     finally:
         kernel32.CloseHandle(handle)
 
@@ -112,13 +179,14 @@ def enumerate_visible_windows() -> list[WindowInfo]:
 
         pid = wintypes.DWORD(0)
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        proc = _get_process_name(pid.value)
+        proc, exe_path = _get_process_info(pid.value)
 
         results.append(
             WindowInfo(
                 hwnd=int(hwnd),
                 title=title,
                 process_name=proc,
+                exe_path=exe_path,
                 rect=(int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)),
                 is_foreground=(int(hwnd) == int(fg_hwnd)),
             )
@@ -149,6 +217,8 @@ def evaluate_privacy(
 
     fg_win: WindowInfo | None = next((w for w in windows if w.is_foreground), None)
     fg_title = fg_win.title if fg_win else ""
+    fg_proc = fg_win.process_name if fg_win else ""
+    fg_identity = infer_app_identity(fg_title, fg_proc, fg_win.exe_path if fg_win else "")
     fg_rect = fg_win.rect if fg_win else None
 
     # 1. Check foreground window first (always enforced)
@@ -158,6 +228,8 @@ def evaluate_privacy(
                 blocked=True,
                 reason=f"privacy_process:{fg_win.process_name}",
                 foreground_title=fg_title,
+                foreground_process=fg_proc,
+                foreground_app_identity=fg_identity,
                 foreground_rect=fg_rect,
             )
         hit = _matches_any(fg_win.title, block_keywords)
@@ -166,6 +238,8 @@ def evaluate_privacy(
                 blocked=True,
                 reason=f"privacy_keyword:{hit}",
                 foreground_title=fg_title,
+                foreground_process=fg_proc,
+                foreground_app_identity=fg_identity,
                 foreground_rect=fg_rect,
             )
 
@@ -178,6 +252,8 @@ def evaluate_privacy(
                     blocked=True,
                     reason=f"visible_privacy_process:{win.process_name}",
                     foreground_title=fg_title,
+                    foreground_process=fg_proc,
+                    foreground_app_identity=fg_identity,
                     foreground_rect=fg_rect,
                 )
             hit = _matches_any(win.title, block_keywords)
@@ -186,6 +262,8 @@ def evaluate_privacy(
                     blocked=True,
                     reason=f"visible_privacy_keyword:{hit}",
                     foreground_title=fg_title,
+                    foreground_process=fg_proc,
+                    foreground_app_identity=fg_identity,
                     foreground_rect=fg_rect,
                 )
 
@@ -196,6 +274,8 @@ def evaluate_privacy(
     return PrivacyDecision(
         blocked=False,
         foreground_title=fg_title,
+        foreground_process=fg_proc,
+        foreground_app_identity=fg_identity,
         foreground_rect=fg_rect,
         mask_rects=mask_rects,
     )

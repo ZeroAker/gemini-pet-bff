@@ -165,10 +165,16 @@ class LocalVlmClient:
         app_title: str,
         user_prompt: str = "",
         *,
+        app_identity: str = "",
+        process_name: str = "",
         ollama_url: str | None = None,
         model: str | None = None,
     ) -> tuple[dict[str, Any], float]:
-        prompt_line = f"Active window: {app_title or 'Unknown'}."
+        prompt_line = f"Identified App/Game: {app_identity or app_title or 'Unknown'}."
+        if process_name:
+            prompt_line += f" Process: {process_name}."
+        if app_title and app_title != app_identity:
+            prompt_line += f" Window title: {app_title}."
         if user_prompt.strip():
             prompt_line += f" User question: {user_prompt.strip()[:240]}"
         parsed, ms = self._call_ollama(
@@ -206,14 +212,17 @@ class LocalVlmClient:
         app_title: str,
         sensitivity: str = "balanced",
         *,
+        app_identity: str = "",
+        process_name: str = "",
         ollama_url: str | None = None,
         model: str | None = None,
     ) -> tuple[dict[str, Any], float]:
         sens_key = sensitivity if sensitivity in SENSITIVITY_RULES else "balanced"
         system_prompt = f"{PROACTIVE_SYSTEM_PROMPT_BASE}\n{SENSITIVITY_RULES[sens_key]}"
         user_text = (
-            f"Active window: {app_title or 'Unknown'}. "
-            f"Follow the {sens_key.upper()} reaction policy strictly."
+            f"Identified App/Game: {app_identity or app_title or 'Unknown'}. "
+            + (f"Process: {process_name}. " if process_name else "")
+            + f"Follow the {sens_key.upper()} reaction policy strictly."
         )
         parsed, ms = self._call_ollama(
             system_prompt=system_prompt,
