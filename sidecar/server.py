@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import argparse
+import ctypes
 import json
 import logging
+import os
+import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -67,7 +72,13 @@ class VisionServiceContext:
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
 
-        parsed, vlm_ms = self.vlm.analyze_capture(img.jpeg_b64, decision.foreground_title, user_prompt)
+        parsed, vlm_ms = self.vlm.analyze_capture(
+            img.jpeg_b64,
+            decision.foreground_title,
+            user_prompt,
+            ollama_url=str(body.get("ollama_url") or "") or None,
+            model=str(body.get("model") or "") or None,
+        )
         total_ms = (time.perf_counter() - t0) * 1000.0
         logger.info(
             "capture [%dms | cap=%.1fms vlm=%.0fms | %dx%d crop=%s] app=%r",
@@ -126,7 +137,13 @@ class VisionServiceContext:
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
 
-        parsed, vlm_ms = self.vlm.analyze_proactive(img.jpeg_b64, decision.foreground_title, sensitivity)
+        parsed, vlm_ms = self.vlm.analyze_proactive(
+            img.jpeg_b64,
+            decision.foreground_title,
+            sensitivity,
+            ollama_url=str(body.get("ollama_url") or "") or None,
+            model=str(body.get("model") or "") or None,
+        )
         total_ms = (time.perf_counter() - t0) * 1000.0
         logger.info(
             "proactive [%dms | cap=%.1fms vlm=%.0fms | %dx%d diff=%.1f] react=%s app=%r",
@@ -151,7 +168,43 @@ class VisionServiceContext:
         }
 
 
-def make_handler(ctx: VisionServiceContext):
+def _is_pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return True
+    if sys.platform == "win32":
+        SYNCHRONIZE = 0x00100000
+        handle = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+        if not handle:
+            return False
+        try:
+            WAIT_TIMEOUT = 0x00000102
+            res = ctypes.windll.kernel32.WaitForSingleObject(handle, 0)
+            return res == WAIT_TIMEOUT
+        finally:
+            ctypes.windll.kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _start_parent_watchdog(parent_pid: int, server: ThreadingHTTPServer) -> None:
+    if parent_pid <= 0:
+        return
+
+    def _watch() -> None:
+        while True:
+            time.sleep(2.0)
+            if not _is_pid_alive(parent_pid):
+                logger.info("Parent process (pid=%d) exited; shutting down sidecar...", parent_pid)
+                server.shutdown()
+                return
+
+    threading.Thread(target=_watch, name="parent-watchdog", daemon=True).start()
+
+
+def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer]):
     class VisionHttpHandler(BaseHTTPRequestHandler):
         def _send_json(self, code: int, payload: dict[str, Any]) -> None:
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -178,6 +231,12 @@ def make_handler(ctx: VisionServiceContext):
             self._send_json(404, {"ok": False, "error": "Not found"})
 
         def do_POST(self) -> None:
+            if self.path == "/v1/vision/shutdown":
+                self._send_json(200, {"ok": True, "shutting_down": True})
+                if server_ref:
+                    threading.Thread(target=server_ref[0].shutdown, daemon=True).start()
+                return
+
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 raw_body = self.rfile.read(length) if length > 0 else b"{}"
@@ -206,18 +265,28 @@ def make_handler(ctx: VisionServiceContext):
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Local GPU Screen Vision Sidecar")
+    parser.add_argument("--parent-pid", type=int, default=0, help="Auto-exit when this parent PID terminates")
+    parser.add_argument("--port", type=int, default=0, help="Override HTTP port")
+    args = parser.parse_args()
+
     root = Path(__file__).resolve().parent
     ctx = VisionServiceContext(root)
     host = ctx.settings.server.host
-    port = ctx.settings.server.port
-    server = ThreadingHTTPServer((host, port), make_handler(ctx))
+    port = args.port or ctx.settings.server.port
+    server_ref: list[ThreadingHTTPServer] = []
+    server = ThreadingHTTPServer((host, port), make_handler(ctx, server_ref))
+    server_ref.append(server)
+    _start_parent_watchdog(args.parent_pid, server)
+
     logger.info(
-        "Local GPU Vision Sidecar listening on http://%s:%d (backend=%s, model=%s, crop=%s)",
+        "Local GPU Vision Sidecar listening on http://%s:%d (backend=%s, model=%s, crop=%s, parent_pid=%d)",
         host,
         port,
         ctx.capturer.backend_name,
         ctx.settings.vlm.model,
         ctx.settings.capture.crop_mode,
+        args.parent_pid,
     )
     try:
         server.serve_forever()

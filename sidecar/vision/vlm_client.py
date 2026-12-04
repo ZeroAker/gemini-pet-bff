@@ -92,8 +92,12 @@ class LocalVlmClient:
         user_text: str,
         img_b64: str,
         schema: dict[str, Any],
+        ollama_url_override: str | None = None,
+        model_override: str | None = None,
     ) -> tuple[dict[str, Any], float]:
-        url = f"{self.config.base_url.rstrip('/')}/api/chat"
+        base_url = (ollama_url_override or self.config.base_url).rstrip("/")
+        model_name = (model_override or self.config.model).strip()
+        url = f"{base_url}/api/chat"
         sys_text = ("/no_think\n" + system_prompt) if not self.config.think else system_prompt
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": sys_text},
@@ -103,7 +107,7 @@ class LocalVlmClient:
             messages.append({"role": "assistant", "content": "<think>\n\n</think>\n"})
 
         payload = {
-            "model": self.config.model,
+            "model": model_name,
             "stream": False,
             "think": self.config.think,
             "keep_alive": self.config.keep_alive,
@@ -123,7 +127,15 @@ class LocalVlmClient:
             raise RuntimeError("Ollama returned empty content")
         return json.loads(content), elapsed_ms
 
-    def analyze_capture(self, img_b64: str, app_title: str, user_prompt: str = "") -> tuple[dict[str, Any], float]:
+    def analyze_capture(
+        self,
+        img_b64: str,
+        app_title: str,
+        user_prompt: str = "",
+        *,
+        ollama_url: str | None = None,
+        model: str | None = None,
+    ) -> tuple[dict[str, Any], float]:
         prompt_line = f"Active window: {app_title or 'Unknown'}."
         if user_prompt.strip():
             prompt_line += f" User question: {user_prompt.strip()[:240]}"
@@ -132,11 +144,21 @@ class LocalVlmClient:
             user_text=prompt_line,
             img_b64=img_b64,
             schema=CAPTURE_SCHEMA,
+            ollama_url_override=ollama_url,
+            model_override=model,
         )
         parsed["summary"] = redact_sensitive_text(str(parsed.get("summary", "")))
         return parsed, ms
 
-    def analyze_proactive(self, img_b64: str, app_title: str, sensitivity: str = "balanced") -> tuple[dict[str, Any], float]:
+    def analyze_proactive(
+        self,
+        img_b64: str,
+        app_title: str,
+        sensitivity: str = "balanced",
+        *,
+        ollama_url: str | None = None,
+        model: str | None = None,
+    ) -> tuple[dict[str, Any], float]:
         user_text = (
             f"Active window: {app_title or 'Unknown'}. "
             f"Sensitivity: {sensitivity} (quiet=only major events/errors, balanced=notable moments, chatty=friendly observations)."
@@ -146,6 +168,8 @@ class LocalVlmClient:
             user_text=user_text,
             img_b64=img_b64,
             schema=PROACTIVE_SCHEMA,
+            ollama_url_override=ollama_url,
+            model_override=model,
         )
         parsed["summary"] = redact_sensitive_text(str(parsed.get("summary", "")))
         return parsed, ms
