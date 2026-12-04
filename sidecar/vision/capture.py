@@ -136,6 +136,8 @@ class GpuScreenCapturer:
         decision: PrivacyDecision,
         *,
         detail: bool = False,
+        max_width_override: int | None = None,
+        max_height_override: int | None = None,
         crop_mode_override: str | None = None,
         check_diff: bool = False,
     ) -> CapturedImage:
@@ -150,8 +152,10 @@ class GpuScreenCapturer:
             diff = self._compute_proactive_diff(processed, update_baseline=check_diff)
 
             t1 = time.perf_counter()
-            max_w = self.config.detail_max_width if detail else self.config.proactive_max_width
-            max_h = self.config.detail_max_height if detail else self.config.proactive_max_height
+            default_w = self.config.detail_max_width if detail else self.config.proactive_max_width
+            default_h = self.config.detail_max_height if detail else self.config.proactive_max_height
+            max_w = max(320, min(3840, int(max_width_override))) if max_width_override else default_w
+            max_h = max(180, min(2160, int(max_height_override))) if max_height_override else default_h
             resized = self._resize_fit(processed, max_w, max_h)
             ok, buf = cv2.imencode(
                 ".jpg",

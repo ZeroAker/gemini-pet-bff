@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from vision.capture import GpuScreenCapturer
-from vision.config import VisionSettings, load_vision_settings, match_app_hint
+from vision.config import AppHintRule, VisionSettings, load_vision_settings, match_app_hint
 from vision.privacy import evaluate_privacy
 from vision.vlm_client import LocalVlmClient
 
@@ -90,6 +90,25 @@ class VisionServiceContext:
         self.capturer.close()
         self.vlm.close()
 
+    @staticmethod
+    def _parse_override_hints(raw_hints: Any, fallback: list[AppHintRule]) -> list[AppHintRule]:
+        if not isinstance(raw_hints, list):
+            return fallback
+        parsed: list[AppHintRule] = []
+        for item in raw_hints[:30]:
+            if not isinstance(item, dict):
+                continue
+            parsed.append(
+                AppHintRule(
+                    match_process=[str(p).strip().lower() for p in (item.get("match_process") or []) if str(p).strip()],
+                    match_title=[str(t).strip().lower() for t in (item.get("match_title") or []) if str(t).strip()],
+                    display_name=str(item.get("display_name") or "").strip(),
+                    tags=[str(t).strip().lower() for t in (item.get("tags") or []) if str(t).strip()],
+                    focus_prompt=str(item.get("focus_prompt") or "").strip(),
+                )
+            )
+        return parsed
+
     def handle_capture(self, body: dict[str, Any]) -> dict[str, Any]:
         self.reload_settings_if_changed()
         t0 = time.perf_counter()
@@ -97,7 +116,10 @@ class VisionServiceContext:
         user_prompt = str(body.get("userPrompt") or body.get("user_prompt") or "")
         detail = bool(body.get("detail", True))
         crop_mode = body.get("crop_mode")
+        max_w = body.get("max_width")
+        max_h = body.get("max_height")
         extra_kw = body.get("privacy_keywords") if isinstance(body.get("privacy_keywords"), list) else None
+        active_hints = self._parse_override_hints(body.get("app_hints"), self.settings.app_hints)
 
         decision = evaluate_privacy(self.settings.privacy, extra_keywords=extra_kw)
         if decision.blocked:
@@ -114,6 +136,8 @@ class VisionServiceContext:
         img = self.capturer.capture(
             decision,
             detail=detail,
+            max_width_override=int(max_w) if isinstance(max_w, (int, float)) and max_w > 0 else None,
+            max_height_override=int(max_h) if isinstance(max_h, (int, float)) and max_h > 0 else None,
             crop_mode_override=str(crop_mode) if crop_mode else None,
             check_diff=False,
         )
@@ -131,7 +155,7 @@ class VisionServiceContext:
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
 
-        app_hint = match_app_hint(self.settings.app_hints, decision.foreground_process, decision.foreground_title)
+        app_hint = match_app_hint(active_hints, decision.foreground_process, decision.foreground_title)
         effective_identity = (
             f"{app_hint.display_name} ({decision.foreground_process})"
             if app_hint and app_hint.display_name and decision.foreground_process
@@ -196,7 +220,10 @@ class VisionServiceContext:
         sensitivity = str(body.get("sensitivity") or "balanced").strip()
         force = bool(body.get("force", False))
         crop_mode = body.get("crop_mode")
+        max_w = body.get("max_width")
+        max_h = body.get("max_height")
         extra_kw = body.get("privacy_keywords") if isinstance(body.get("privacy_keywords"), list) else None
+        active_hints = self._parse_override_hints(body.get("app_hints"), self.settings.app_hints)
 
         decision = evaluate_privacy(self.settings.privacy, extra_keywords=extra_kw)
         if decision.blocked:
@@ -214,6 +241,8 @@ class VisionServiceContext:
         img = self.capturer.capture(
             decision,
             detail=False,
+            max_width_override=int(max_w) if isinstance(max_w, (int, float)) and max_w > 0 else None,
+            max_height_override=int(max_h) if isinstance(max_h, (int, float)) and max_h > 0 else None,
             crop_mode_override=str(crop_mode) if crop_mode else None,
             check_diff=True,
         )
@@ -231,7 +260,7 @@ class VisionServiceContext:
             self.record_log({"kind": "proactive", "status": "skipped_static", "app_title": decision.foreground_title, "frame_diff": res["frame_diff"], "elapsed_ms": res["elapsed_ms"]})
             return res
 
-        app_hint = match_app_hint(self.settings.app_hints, decision.foreground_process, decision.foreground_title)
+        app_hint = match_app_hint(active_hints, decision.foreground_process, decision.foreground_title)
         effective_identity = (
             f"{app_hint.display_name} ({decision.foreground_process})"
             if app_hint and app_hint.display_name and decision.foreground_process

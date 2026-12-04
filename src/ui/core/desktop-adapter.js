@@ -28,6 +28,12 @@
       var visionProactiveChkEl = document.getElementById('visionProactiveChk');
       var visionCooldownInputEl = document.getElementById('visionCooldownInput');
       var visionSensitivitySelectEl = document.getElementById('visionSensitivitySelect');
+      var visionResolutionSelectEl = document.getElementById('visionResolutionSelect');
+      var visionCropModeSelectEl = document.getElementById('visionCropModeSelect');
+      var visionAppHintsInputEl = document.getElementById('visionAppHintsInput');
+      var visionHintsStatusEl = document.getElementById('visionHintsStatus');
+      var visionSaveHintsBtnEl = document.getElementById('visionSaveHintsBtn');
+      var visionDebugBtnEl = document.getElementById('visionDebugBtn');
       var visionRefreshBtnEl = document.getElementById('visionRefreshBtn');
       var visionTestBtnEl = document.getElementById('visionTestBtn');
       var visionProactiveTestBtnEl = document.getElementById('visionProactiveTestBtn');
@@ -47,10 +53,13 @@
       var cachedVisionConfig = {
         ollamaUrl: 'http://127.0.0.1:11434',
         model: 'qwen3-vl:8b',
+        resolution: '1440p',
+        cropMode: 'active_window',
         allowCloudFallback: false,
         proactiveEnabled: false,
         proactiveCooldownSec: 120,
-        proactiveSensitivity: 'balanced'
+        proactiveSensitivity: 'balanced',
+        appHints: []
       };
       var SCREEN_INTENT_PATTERN = /睇下我畫面|睇下個畫面|睇下螢幕|睇下個螢幕|睇下電腦畫面|睇畫面|畫面有咩|畫面發生咩|畫面做緊咩|螢幕有咩|螢幕發生咩|呢個error|呢個報錯|幫我睇畫面|look at my screen|what'?s on my screen/i;
       var CLOUD_DETAIL_PATTERN = /原圖|細字|精準睇圖|高清睇/i;
@@ -859,6 +868,20 @@
         if (visionSensitivitySelectEl) {
           visionSensitivitySelectEl.value = cfg.proactiveSensitivity || 'balanced';
         }
+        if (visionResolutionSelectEl) {
+          visionResolutionSelectEl.value = cfg.resolution || '1440p';
+        }
+        if (visionCropModeSelectEl) {
+          visionCropModeSelectEl.value = cfg.cropMode || 'active_window';
+        }
+        if (visionAppHintsInputEl && Array.isArray(cfg.appHints)) {
+          try {
+            visionAppHintsInputEl.value = JSON.stringify(cfg.appHints, null, 2);
+            if (visionHintsStatusEl) {
+              visionHintsStatusEl.textContent = '目前共 ' + cfg.appHints.length + ' 條自訂程式／遊戲規則';
+            }
+          } catch (_e) {}
+        }
       }
 
       function loadVisionConfigIntoUi() {
@@ -882,13 +905,32 @@
       function saveVisionConfigFromUi() {
         if (!hasElectronVision() || typeof window.electronPet.saveVisionConfig !== 'function') return;
         var cooldownNum = visionCooldownInputEl ? Number(visionCooldownInputEl.value) : 120;
+        var parsedAppHints = Array.isArray(cachedVisionConfig.appHints) ? cachedVisionConfig.appHints : undefined;
+        if (visionAppHintsInputEl && visionAppHintsInputEl.value.trim()) {
+          try {
+            var candidateHints = JSON.parse(visionAppHintsInputEl.value);
+            if (Array.isArray(candidateHints)) {
+              parsedAppHints = candidateHints;
+              if (visionHintsStatusEl) {
+                visionHintsStatusEl.textContent = '✅ 已儲存 ' + candidateHints.length + ' 條規則';
+              }
+            }
+          } catch (parseErr) {
+            if (visionHintsStatusEl) {
+              visionHintsStatusEl.textContent = '⚠️ JSON 格式錯誤，未覆寫規則：' + (parseErr && parseErr.message ? parseErr.message : String(parseErr));
+            }
+          }
+        }
         var nextCfg = {
           ollamaUrl: visionOllamaUrlInputEl ? visionOllamaUrlInputEl.value.trim() : cachedVisionConfig.ollamaUrl,
           model: visionModelInputEl ? visionModelInputEl.value.trim() : cachedVisionConfig.model,
+          resolution: visionResolutionSelectEl ? visionResolutionSelectEl.value : (cachedVisionConfig.resolution || '1440p'),
+          cropMode: visionCropModeSelectEl ? visionCropModeSelectEl.value : (cachedVisionConfig.cropMode || 'active_window'),
           allowCloudFallback: visionCloudFallbackChkEl ? Boolean(visionCloudFallbackChkEl.checked) : false,
           proactiveEnabled: visionProactiveChkEl ? Boolean(visionProactiveChkEl.checked) : false,
           proactiveCooldownSec: Number.isFinite(cooldownNum) ? cooldownNum : 120,
-          proactiveSensitivity: visionSensitivitySelectEl ? visionSensitivitySelectEl.value : 'balanced'
+          proactiveSensitivity: visionSensitivitySelectEl ? visionSensitivitySelectEl.value : 'balanced',
+          appHints: parsedAppHints
         };
         Promise.resolve(window.electronPet.saveVisionConfig(nextCfg))
           .then(function (saved) {
@@ -1034,6 +1076,30 @@
           visionRefreshBtnEl.onclick = function () {
             saveVisionConfigFromUi();
             setTimeout(refreshVisionStatus, 80);
+          };
+        }
+        if (visionResolutionSelectEl) {
+          visionResolutionSelectEl.onchange = function () {
+            saveVisionConfigFromUi();
+          };
+        }
+        if (visionCropModeSelectEl) {
+          visionCropModeSelectEl.onchange = function () {
+            saveVisionConfigFromUi();
+          };
+        }
+        if (visionSaveHintsBtnEl) {
+          visionSaveHintsBtnEl.onclick = function () {
+            saveVisionConfigFromUi();
+          };
+        }
+        if (visionDebugBtnEl) {
+          visionDebugBtnEl.onclick = function () {
+            if (window.electronPet && typeof window.electronPet.openExternal === 'function') {
+              window.electronPet.openExternal('http://127.0.0.1:8766/debug');
+            } else {
+              window.open('http://127.0.0.1:8766/debug', '_blank');
+            }
           };
         }
         if (visionTestBtnEl) {

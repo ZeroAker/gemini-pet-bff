@@ -75,10 +75,37 @@
               <option value="chatty">💬 健談（積極互動）</option>
             </select>
           </div>
+          <div class="vision-cooldown-row">
+            <label for="visionResolutionSelect">GPU 畫面解像度</label>
+            <select id="visionResolutionSelect">
+              <option value="720p">720p（1280×720 · 最快）</option>
+              <option value="1080p">1080p（1920×1080 · 均衡）</option>
+              <option value="1440p">2K（2560×1440 · 清晰文字推薦）</option>
+              <option value="2160p">4K（3840×2160 · 原生極清）</option>
+            </select>
+          </div>
+          <div class="vision-cooldown-row">
+            <label for="visionCropModeSelect">擷取範圍（私隱模式）</label>
+            <select id="visionCropModeSelect">
+              <option value="active_window">🛡️ 僅前景視窗（推薦：私隱＋字最清）</option>
+              <option value="full_monitor">🖥️ 全螢幕（自動塗黑私人視窗）</option>
+            </select>
+          </div>
+          <details style="margin-top:6px;">
+            <summary style="cursor:pointer;font-size:12px;color:#b8c4e0;user-select:none;">🏷️ 自訂程式／遊戲辨識標籤（JSON）</summary>
+            <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
+              <textarea id="visionAppHintsInput" rows="6" style="width:100%;font-family:ui-monospace,Consolas,monospace;font-size:11px;padding:8px;border-radius:8px;background:rgba(15,18,30,0.75);color:#e6ecff;border:1px solid rgba(255,255,255,0.14);resize:vertical;" placeholder="[]"></textarea>
+              <div style="display:flex;gap:6px;align-items:center;justify-content:space-between;">
+                <span id="visionHintsStatus" style="font-size:11px;color:#9aa5be;">已載入桌面端預設規則（WoW / 異環 / Antigravity / YouTube）</span>
+                <button type="button" class="btn-icon" id="visionSaveHintsBtn" style="padding:4px 10px;font-size:11px;">💾 儲存規則</button>
+              </div>
+            </div>
+          </details>
           <div class="wa-actions">
             <button type="button" class="btn-icon" id="visionRefreshBtn">檢查 Ollama</button>
             <button type="button" class="btn-icon" id="visionTestBtn">🧪 測試睇畫面</button>
             <button type="button" class="btn-icon" id="visionProactiveTestBtn" title="擷取目前畫面並於桌寵頭頂試彈一次主動反應氣泡">✨ 試觸發主動氣泡</button>
+            <button type="button" class="btn-icon" id="visionDebugBtn" title="開啟本地 GPU Vision 即時觀察日誌">🔍 /debug 日誌</button>
           </div>
         </div>
       </details>

@@ -22,15 +22,28 @@ export interface WhatsAppAlertPayload {
 }
 
 export type ProactiveVisionSensitivity = 'quiet' | 'balanced' | 'chatty';
+export type VisionResolutionPreset = '720p' | '1080p' | '1440p' | '2160p';
+export type VisionCropMode = 'active_window' | 'full_monitor';
+
+export interface VisionAppHintRule {
+  match_process: string[];
+  match_title?: string[];
+  display_name: string;
+  tags: string[];
+  focus_prompt: string;
+}
 
 export interface ScreenVisionConfig {
   ollamaUrl: string;
   model: string;
+  resolution?: VisionResolutionPreset;
+  cropMode?: VisionCropMode;
   allowCloudFallback: boolean;
   proactiveEnabled?: boolean;
   proactiveCooldownSec?: number;
   proactiveSensitivity?: ProactiveVisionSensitivity;
   privacyKeywords: string[];
+  appHints?: VisionAppHintRule[];
 }
 
 export type ScreenTaskContinuity = 'same_task' | 'returned_to_task' | 'new_task';
