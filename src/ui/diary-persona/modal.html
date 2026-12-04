@@ -1,10 +1,11 @@
 <div class="modal" id="diaryPersonaModal">
     <div class="modal-card wide">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <div class="modal-header">
         <h3>📖 日記與性格</h3>
-        <button class="btn-sm" id="closeDiaryPersonaTopBtn" type="button">✕ 關閉</button>
+        <button class="btn-icon modal-close-min-btn" id="closeDiaryPersonaTopBtn" type="button" title="關閉" aria-label="關閉"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
       </div>
 
+      <div class="modal-body">
       <div class="diary-persona-tabs">
         <button class="diary-persona-tab active" id="tabDiaryBtn" type="button">📖 日記本</button>
         <button class="diary-persona-tab" id="tabPersonaBtn" type="button">🌱 性格演化</button>
@@ -91,9 +92,6 @@
           <div class="persona-text-box" id="personaRecentSnapshot">載入中...</div>
         </div>
       </div>
-
-      <div class="modal-actions">
-        <button class="btn-icon" id="closeDiaryPersonaModalBtn" type="button">關閉</button>
       </div>
     </div>
   </div>

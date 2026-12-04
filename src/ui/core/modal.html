@@ -1,6 +1,10 @@
 <div class="modal" id="settingsModal">
     <div class="modal-card">
-      <h3>連線設定</h3>
+      <div class="modal-header">
+        <h3>連線設定</h3>
+        <button class="btn-icon modal-close-min-btn" id="closeModalBtn" type="button" title="關閉" aria-label="關閉"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      </div>
+      <div class="modal-body">
       <div>
         <label>BFF_ACCESS_TOKEN（連線密碼）</label>
         <input id="tokenInput" type="password" placeholder="填入你在 Cloudflare 設定的 Token" />
@@ -18,84 +22,90 @@
         </select>
         <div class="window-layer-hint" id="windowLayerHint">預設保持於最上層（Top Layer: z-index 99999），桌面端外殼將同步套用視窗置頂狀態。</div>
       </div>
-      <div id="waSettingsSection" class="wa-settings-section" style="display:none;">
-        <div class="wa-settings-header">
-          <span>💬 WhatsApp 來訊提示（桌面版）</span>
+      <details id="waSettingsSection" class="wa-settings-section settings-accordion" style="display:none;">
+        <summary class="wa-settings-header settings-accordion-summary">
+          <span>💬 WhatsApp 來訊提示</span>
           <span id="waStatusBadge" class="wa-status-badge">未連結</span>
+        </summary>
+        <div class="settings-accordion-body">
+          <div id="waStatusDetail" class="wa-status-detail">點擊下方按鈕產生 QR Code，用手機 WhatsApp 掃描即可接收私訊與群組 Tag / 回覆提示。</div>
+          <div id="waQrWrap" class="wa-qr-wrap" style="display:none;">
+            <img id="waQrImg" class="wa-qr-img" alt="WhatsApp QR Code" />
+          </div>
+          <div class="wa-actions">
+            <button type="button" class="btn-icon" id="waConnectBtn">連結 WhatsApp</button>
+            <button type="button" class="btn-icon" id="waDisconnectBtn" style="display:none;">中斷／登出</button>
+          </div>
         </div>
-        <div id="waStatusDetail" class="wa-status-detail">點擊下方按鈕產生 QR Code，用手機 WhatsApp 掃描即可接收私訊與群組 Tag / 回覆提示。</div>
-        <div id="waQrWrap" class="wa-qr-wrap" style="display:none;">
-          <img id="waQrImg" class="wa-qr-img" alt="WhatsApp QR Code" />
-        </div>
-        <div class="wa-actions">
-          <button type="button" class="btn-icon" id="waConnectBtn">連結 WhatsApp</button>
-          <button type="button" class="btn-icon" id="waDisconnectBtn" style="display:none;">中斷／登出</button>
-        </div>
-      </div>
-      <div id="visionSettingsSection" class="wa-settings-section" style="display:none;">
-        <div class="wa-settings-header">
-          <span>👁️ 電腦畫面感知（本機 Ollama）</span>
+      </details>
+      <details id="visionSettingsSection" class="wa-settings-section settings-accordion" style="display:none;">
+        <summary class="wa-settings-header settings-accordion-summary">
+          <span>👁️ 電腦畫面感知（Ollama）</span>
           <span id="visionStatusBadge" class="wa-status-badge">未檢查</span>
-        </div>
-        <div id="visionStatusDetail" class="wa-status-detail">截圖僅傳送至本機 Ollama 轉成純文字摘要，原圖不會上傳雲端。</div>
-        <div class="vision-form-grid">
-          <div>
-            <label for="visionOllamaUrlInput">Ollama 位址</label>
-            <input id="visionOllamaUrlInput" type="text" placeholder="http://127.0.0.1:11434" />
+        </summary>
+        <div class="settings-accordion-body">
+          <div id="visionStatusDetail" class="wa-status-detail">截圖僅傳送至本機 Ollama 轉成純文字摘要，原圖不會上傳雲端。</div>
+          <div class="vision-form-grid">
+            <div>
+              <label for="visionOllamaUrlInput">Ollama 位址</label>
+              <input id="visionOllamaUrlInput" type="text" placeholder="http://127.0.0.1:11434" />
+            </div>
+            <div>
+              <label for="visionModelInput">視覺模型</label>
+              <input id="visionModelInput" type="text" placeholder="qwen3-vl:8b" />
+            </div>
           </div>
-          <div>
-            <label for="visionModelInput">視覺模型</label>
-            <input id="visionModelInput" type="text" placeholder="qwen3-vl:8b" />
+          <label class="vision-checkbox-row" for="visionCloudFallbackChk">
+            <input id="visionCloudFallbackChk" type="checkbox" />
+            <span>問到「原圖 / 細字」時允許傳送壓縮原圖給 Gemini Vision</span>
+          </label>
+          <label class="vision-checkbox-row" for="visionProactiveChk">
+            <input id="visionProactiveChk" type="checkbox" />
+            <span>啟用主動畫面陪伴（本機每 10 秒偵測視窗，冷卻後才分析）</span>
+          </label>
+          <div class="vision-cooldown-row">
+            <label for="visionCooldownInput">冷卻秒數（30–600）</label>
+            <input id="visionCooldownInput" type="number" min="30" max="600" step="10" placeholder="120" />
+          </div>
+          <div class="vision-cooldown-row">
+            <label for="visionSensitivitySelect">主動反應靈敏度</label>
+            <select id="visionSensitivitySelect">
+              <option value="quiet">🤫 安靜（僅報錯／切換娛樂）</option>
+              <option value="balanced">🙂 均衡（推薦）</option>
+              <option value="chatty">💬 健談（積極互動）</option>
+            </select>
+          </div>
+          <div class="wa-actions">
+            <button type="button" class="btn-icon" id="visionRefreshBtn">檢查 Ollama</button>
+            <button type="button" class="btn-icon" id="visionTestBtn">🧪 測試睇畫面</button>
+            <button type="button" class="btn-icon" id="visionProactiveTestBtn" title="擷取目前畫面並於桌寵頭頂試彈一次主動反應氣泡">✨ 試觸發主動氣泡</button>
           </div>
         </div>
-        <label class="vision-checkbox-row" for="visionCloudFallbackChk">
-          <input id="visionCloudFallbackChk" type="checkbox" />
-          <span>問到「原圖 / 細字」時允許傳送壓縮原圖給 Gemini Vision</span>
-        </label>
-        <label class="vision-checkbox-row" for="visionProactiveChk">
-          <input id="visionProactiveChk" type="checkbox" />
-          <span>啟用主動畫面陪伴（本機每 10 秒偵測視窗，冷卻後才分析）</span>
-        </label>
-        <div class="vision-cooldown-row">
-          <label for="visionCooldownInput">冷卻秒數（30–600）</label>
-          <input id="visionCooldownInput" type="number" min="30" max="600" step="10" placeholder="120" />
-        </div>
-        <div class="vision-cooldown-row">
-          <label for="visionSensitivitySelect">主動反應靈敏度</label>
-          <select id="visionSensitivitySelect">
-            <option value="quiet">🤫 安靜（僅報錯／切換娛樂）</option>
-            <option value="balanced">🙂 均衡（推薦）</option>
-            <option value="chatty">💬 健談（積極互動）</option>
-          </select>
-        </div>
-        <div class="wa-actions">
-          <button type="button" class="btn-icon" id="visionRefreshBtn">檢查 Ollama</button>
-          <button type="button" class="btn-icon" id="visionTestBtn">🧪 測試睇畫面</button>
-          <button type="button" class="btn-icon" id="visionProactiveTestBtn" title="擷取目前畫面並於桌寵頭頂試彈一次主動反應氣泡">✨ 試觸發主動氣泡</button>
-        </div>
-      </div>
-      <div id="actionsSettingsSection" class="wa-settings-section" style="display:none;">
-        <div class="wa-settings-header">
-          <span>🦾 電腦操控權限（桌面版手腳）</span>
+      </details>
+      <details id="actionsSettingsSection" class="wa-settings-section settings-accordion" style="display:none;">
+        <summary class="wa-settings-header settings-accordion-summary">
+          <span>🦾 電腦操控權限</span>
           <span id="actionsStatusBadge" class="wa-status-badge">已關閉</span>
+        </summary>
+        <div class="settings-accordion-body">
+          <div class="wa-status-detail">開啟後桌寵可使用剪貼簿、管理沙盒工作區檔案及開網址；高風險指令（PowerShell／刪除／工作區外寫入）強制彈出原生視窗由你批准。</div>
+          <label class="vision-checkbox-row" for="actionsEnabledChk">
+            <input id="actionsEnabledChk" type="checkbox" />
+            <span>允許桌寵操控此電腦（預設關閉）</span>
+          </label>
+          <label class="vision-checkbox-row" for="actionsGuiEnabledChk">
+            <input id="actionsGuiEnabledChk" type="checkbox" />
+            <span>允許 GUI 鍵鼠操控（點擊、輸入與快捷鍵，預設關閉）</span>
+          </label>
+          <div style="margin-top:8px;">
+            <label for="actionsWorkspaceInput">安全工作區資料夾（Tier 1 自由讀寫範圍）</label>
+            <input id="actionsWorkspaceInput" type="text" placeholder="Documents\GeminiPetWorkspace" />
+          </div>
         </div>
-        <div class="wa-status-detail">開啟後桌寵可使用剪貼簿、管理沙盒工作區檔案及開網址；高風險指令（PowerShell／刪除／工作區外寫入）強制彈出原生視窗由你批准。</div>
-        <label class="vision-checkbox-row" for="actionsEnabledChk">
-          <input id="actionsEnabledChk" type="checkbox" />
-          <span>允許桌寵操控此電腦（預設關閉）</span>
-        </label>
-        <label class="vision-checkbox-row" for="actionsGuiEnabledChk">
-          <input id="actionsGuiEnabledChk" type="checkbox" />
-          <span>允許 GUI 鍵鼠操控（點擊、輸入與快捷鍵，預設關閉）</span>
-        </label>
-        <div style="margin-top:8px;">
-          <label for="actionsWorkspaceInput">安全工作區資料夾（Tier 1 自由讀寫範圍）</label>
-          <input id="actionsWorkspaceInput" type="text" placeholder="Documents\GeminiPetWorkspace" />
-        </div>
+      </details>
       </div>
       <div class="modal-actions">
         <button class="btn-icon" id="clearUiBtn">清空畫面</button>
-        <button class="btn-icon" id="closeModalBtn">取消</button>
         <button class="btn-primary" id="saveSettingsBtn">儲存</button>
       </div>
     </div>

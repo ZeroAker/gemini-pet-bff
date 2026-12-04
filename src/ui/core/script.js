@@ -580,6 +580,31 @@
     document.getElementById('closeModalBtn').onclick = function () {
       modalEl.classList.remove('open');
     };
+
+    // Unified Modal UX: click backdrop or press Esc to close any open modal cleanly
+    document.addEventListener('click', function (e) {
+      var target = e.target;
+      if (target && target.classList && target.classList.contains('modal') && target.classList.contains('open')) {
+        var closeBtn = target.querySelector('.modal-close-min-btn');
+        if (closeBtn) {
+          closeBtn.click();
+        } else {
+          target.classList.remove('open');
+        }
+      }
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      var openModals = document.querySelectorAll('.modal.open');
+      if (!openModals || openModals.length === 0) return;
+      var topModal = openModals[openModals.length - 1];
+      var closeBtn = topModal.querySelector('.modal-close-min-btn');
+      if (closeBtn) {
+        closeBtn.click();
+      } else {
+        topModal.classList.remove('open');
+      }
+    });
     document.getElementById('clearUiBtn').onclick = function () {
       localStorage.removeItem('pet_ui_log');
       chatEl.innerHTML = '';

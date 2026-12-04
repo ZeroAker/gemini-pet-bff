@@ -639,6 +639,8 @@
       syncRuleTypeInputVisibility();
       if (addRuleBtnEl) addRuleBtnEl.textContent = '💾 儲存修改';
       if (cancelEditRuleBtnEl) cancelEditRuleBtnEl.style.display = 'inline-block';
+      var formCollapseEl = document.getElementById('proactiveFormCollapse');
+      if (formCollapseEl) formCollapseEl.open = true;
       renderProactivePanel();
       ruleTitleInputEl.focus();
     }

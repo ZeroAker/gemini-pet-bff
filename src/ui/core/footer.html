@@ -1,8 +1,8 @@
 <div class="quick-actions-bar" id="quickActionsBar">
-    <button class="quick-action-btn" id="quickPatBtn" type="button">👋 摸頭</button>
-    <button class="quick-action-btn" id="quickFeedBtn" type="button">🐟 餵零食</button>
-    <button class="quick-action-btn" id="quickSleepBtn" type="button">💤 哄瞓覺</button>
-    <button class="quick-action-btn refresh" id="quickRefreshBtn" type="button">🔄 刷新狀態</button>
+    <button class="quick-action-btn" id="quickPatBtn" type="button" title="摸頭"><span aria-hidden="true">👋</span><span class="qa-text-full"> 摸頭</span><span class="qa-text-compact"> 摸頭</span></button>
+    <button class="quick-action-btn" id="quickFeedBtn" type="button" title="餵零食"><span aria-hidden="true">🐟</span><span class="qa-text-full"> 餵零食</span><span class="qa-text-compact"> 餵食</span></button>
+    <button class="quick-action-btn" id="quickSleepBtn" type="button" title="哄瞓覺"><span aria-hidden="true">💤</span><span class="qa-text-full"> 哄瞓覺</span><span class="qa-text-compact"> 瞓覺</span></button>
+    <button class="quick-action-btn refresh" id="quickRefreshBtn" type="button" title="刷新狀態"><span aria-hidden="true">🔄</span><span class="qa-text-full"> 刷新狀態</span></button>
   </div>
 
   <div class="sticker-attach-bar" id="stickerAttachBar" style="display:none;">
@@ -14,7 +14,7 @@
   <div class="sticker-drawer" id="stickerDrawer" style="display:none;">
     <div class="sticker-drawer-header">
       <div class="sticker-tabs" id="stickerTabs"></div>
-      <button class="btn-sm" id="closeStickerDrawerBtn" type="button">✕ 收起</button>
+      <button class="btn-icon modal-close-min-btn" id="closeStickerDrawerBtn" type="button" title="收起貼圖" aria-label="收起貼圖"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
     </div>
     <div class="sticker-recent-row" id="stickerRecentRow" style="display:none;"></div>
     <div class="sticker-grid" id="stickerGrid"></div>

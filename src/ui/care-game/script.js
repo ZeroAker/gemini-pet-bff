@@ -68,9 +68,9 @@
     window.refreshCareModalBars = function (st, boredomVal, activityStr) {
       if (!careEnergyTextEl) return;
       careEnergyTextEl.textContent = st.energy + '%';
-      careEnergyBarEl.style.width = st.energy + '%';
-      careAffectionTextEl.textContent = st.affection + '%';
-      careAffectionBarEl.style.width = st.affection + '%';
+      if (careEnergyBarEl) careEnergyBarEl.style.width = st.energy + '%';
+      if (careAffectionTextEl) careAffectionTextEl.textContent = st.affection + '%';
+      if (careAffectionBarEl) careAffectionBarEl.style.width = st.affection + '%';
       var derivedMood = getMoodFromStats(st.energy, st.affection, st.mood);
       if (careStageAvatarEl) {
         renderMoodStickerInto(careStageAvatarEl, derivedMood, 'care-stage-sticker-img');

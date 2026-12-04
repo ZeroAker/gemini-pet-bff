@@ -1,6 +1,10 @@
 <div class="modal" id="careGameModal">
     <div class="modal-card wide">
-      <h3>🎮 桌寵餵食與互動小遊戲</h3>
+      <div class="modal-header">
+        <h3>🎮 桌寵餵食與互動小遊戲</h3>
+        <button class="btn-icon modal-close-min-btn" id="closeCareModalBtn" type="button" title="關閉" aria-label="關閉"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      </div>
+      <div class="modal-body">
       <div class="care-hero">
         <div class="care-bars">
           <div class="care-bar-row">
@@ -10,15 +14,6 @@
             </div>
             <div class="care-bar-track">
               <div class="care-bar-fill energy" id="careEnergyBar" style="width:75%;"></div>
-            </div>
-          </div>
-          <div class="care-bar-row">
-            <div class="care-bar-label">
-              <span>💖 好感</span>
-              <strong id="careAffectionText">60%</strong>
-            </div>
-            <div class="care-bar-track">
-              <div class="care-bar-fill affection" id="careAffectionBar" style="width:60%;"></div>
             </div>
           </div>
         </div>
@@ -73,10 +68,10 @@
           </div>
         </div>
       </div>
+      </div>
 
       <div class="modal-actions">
         <button class="btn-icon" id="shareCareChatBtn">💬 讓桌寵回應這次互動</button>
-        <button class="btn-icon" id="closeCareModalBtn">關閉</button>
       </div>
     </div>
   </div>

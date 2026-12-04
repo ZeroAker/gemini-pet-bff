@@ -14,15 +14,45 @@
       gap: 8px;
       margin-bottom: 6px;
     }
+    .upgrade-body {
+      max-height: 220px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-right: 2px;
+    }
+    body.mode-desktop .desktop-chat-bubble .upgrade-body {
+      max-height: 185px;
+    }
     .upgrade-verdict-detail {
       display: none;
-      margin-bottom: 6px;
       padding: 7px 10px;
       border-radius: 8px;
       font-size: 12px;
       line-height: 1.45;
       white-space: pre-wrap;
       word-break: break-word;
+      max-height: 64px;
+      overflow-y: auto;
+      flex-shrink: 0;
+    }
+    .upgrade-logs-box {
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      color: #9aa3bd;
+      background: rgba(11, 13, 20, 0.55);
+      border: 1px solid #23283c;
+      border-radius: 8px;
+      padding: 7px 9px;
+      max-height: 120px;
+      overflow-y: auto;
+      line-height: 1.4;
+      flex-shrink: 0;
+    }
+    .upgrade-logs-box:empty {
+      display: none;
     }
     .upgrade-verdict-detail.error {
       display: block;

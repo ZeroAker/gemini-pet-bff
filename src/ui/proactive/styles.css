@@ -26,9 +26,48 @@
       background: #121521; border: 1px solid #282f47; border-radius: 10px; padding: 10px 12px;
     }
     .proactive-top-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .proactive-form-collapse {
+      background: #121521;
+      border: 1px solid #282f47;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .proactive-form-toggle {
+      list-style: none;
+      cursor: pointer;
+      padding: 9px 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #a29bfe;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+      transition: background 0.18s ease, color 0.18s ease;
+    }
+    .proactive-form-toggle::-webkit-details-marker {
+      display: none;
+    }
+    .proactive-form-toggle:hover {
+      background: rgba(124, 111, 247, 0.12);
+      color: #ffffff;
+    }
+    .proactive-form-toggle::after {
+      content: "▸";
+      font-size: 11px;
+      color: #8c96b2;
+      transition: transform 0.18s ease;
+    }
+    .proactive-form-collapse[open] > .proactive-form-toggle::after {
+      transform: rotate(90deg);
+    }
     .proactive-form {
-      background: #121521; border: 1px solid #282f47; border-radius: 10px;
-      padding: 12px; display: flex; flex-direction: column; gap: 8px;
+      background: #121521;
+      border-top: 1px solid #242a40;
+      padding: 10px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
     .proactive-form-row { display: flex; gap: 8px; }
     .proactive-form-row > div { flex: 1; }
