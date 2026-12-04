@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,26 @@ class VisionServiceContext:
         self.settings: VisionSettings = load_vision_settings(root)
         self.capturer = GpuScreenCapturer(self.settings.capture)
         self.vlm = LocalVlmClient(self.settings.vlm)
+        self._logs_lock = threading.Lock()
+        self._logs: deque[dict[str, Any]] = deque(maxlen=40)
+
+    def record_log(self, entry: dict[str, Any]) -> None:
+        with self._logs_lock:
+            self._logs.appendleft(
+                {
+                    "ts": time.strftime("%H:%M:%S"),
+                    "ts_ms": int(time.time() * 1000),
+                    **entry,
+                }
+            )
+
+    def get_logs(self) -> list[dict[str, Any]]:
+        with self._logs_lock:
+            return list(self._logs)
+
+    def clear_logs(self) -> None:
+        with self._logs_lock:
+            self._logs.clear()
 
     def close(self) -> None:
         self.capturer.close()
@@ -44,13 +65,15 @@ class VisionServiceContext:
 
         decision = evaluate_privacy(self.settings.privacy, extra_keywords=extra_kw)
         if decision.blocked:
-            return {
+            res = {
                 "ok": False,
                 "blocked": True,
                 "reason": decision.reason,
                 "app_title": decision.foreground_title,
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
+            self.record_log({"kind": "capture", "status": "blocked", "app_title": decision.foreground_title, "reason": decision.reason, "elapsed_ms": res["elapsed_ms"]})
+            return res
 
         img = self.capturer.capture(
             decision,
@@ -90,7 +113,7 @@ class VisionServiceContext:
             img.crop_applied,
             decision.foreground_title[:40],
         )
-        return {
+        result = {
             "ok": True,
             "source": "local_vlm",
             "app_title": decision.foreground_title,
@@ -100,6 +123,20 @@ class VisionServiceContext:
             "crop_applied": img.crop_applied,
             "elapsed_ms": round(total_ms, 1),
         }
+        self.record_log(
+            {
+                "kind": "capture",
+                "status": "ok",
+                "app_title": decision.foreground_title,
+                "summary": result["summary"],
+                "mood_hint": result["mood_hint"],
+                "keywords": parsed.get("keywords", []),
+                "resolution": result["resolution"],
+                "crop_applied": img.crop_applied,
+                "elapsed_ms": result["elapsed_ms"],
+            }
+        )
+        return result
 
     def handle_proactive_check(self, body: dict[str, Any]) -> dict[str, Any]:
         t0 = time.perf_counter()
@@ -110,7 +147,7 @@ class VisionServiceContext:
 
         decision = evaluate_privacy(self.settings.privacy, extra_keywords=extra_kw)
         if decision.blocked:
-            return {
+            res = {
                 "ok": True,
                 "blocked": True,
                 "should_react": False,
@@ -118,6 +155,8 @@ class VisionServiceContext:
                 "app_title": decision.foreground_title,
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
+            self.record_log({"kind": "proactive", "status": "blocked", "app_title": decision.foreground_title, "reason": decision.reason, "elapsed_ms": res["elapsed_ms"]})
+            return res
 
         img = self.capturer.capture(
             decision,
@@ -128,7 +167,7 @@ class VisionServiceContext:
 
         # Skip Ollama completely if the screen has not meaningfully changed (0 GPU waste)
         if not force and img.frame_diff < self.settings.capture.frame_diff_threshold:
-            return {
+            res = {
                 "ok": True,
                 "skipped_static": True,
                 "should_react": False,
@@ -136,6 +175,8 @@ class VisionServiceContext:
                 "frame_diff": round(img.frame_diff, 2),
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
+            self.record_log({"kind": "proactive", "status": "skipped_static", "app_title": decision.foreground_title, "frame_diff": res["frame_diff"], "elapsed_ms": res["elapsed_ms"]})
+            return res
 
         parsed, vlm_ms = self.vlm.analyze_proactive(
             img.jpeg_b64,
@@ -156,7 +197,7 @@ class VisionServiceContext:
             parsed.get("should_react"),
             decision.foreground_title[:40],
         )
-        return {
+        result = {
             "ok": True,
             "should_react": bool(parsed.get("should_react", False)),
             "app_title": decision.foreground_title,
@@ -167,6 +208,21 @@ class VisionServiceContext:
             "crop_applied": img.crop_applied,
             "elapsed_ms": round(total_ms, 1),
         }
+        self.record_log(
+            {
+                "kind": "proactive",
+                "status": "react" if result["should_react"] else "quiet",
+                "app_title": decision.foreground_title,
+                "summary": result["summary"],
+                "keywords": result["keywords"],
+                "mood_hint": result["mood_hint"],
+                "resolution": result["resolution"],
+                "crop_applied": img.crop_applied,
+                "frame_diff": round(img.frame_diff, 2),
+                "elapsed_ms": result["elapsed_ms"],
+            }
+        )
+        return result
 
 
 def _is_pid_alive(pid: int) -> bool:
@@ -205,8 +261,105 @@ def _start_parent_watchdog(parent_pid: int, server: ThreadingHTTPServer) -> None
     threading.Thread(target=_watch, name="parent-watchdog", daemon=True).start()
 
 
+DEBUG_HTML = """<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Local GPU Vision Debug</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0f121d; color: #e8eeff; padding: 18px; }
+    .top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.1); }
+    .title { font-size: 18px; font-weight: 700; }
+    .meta { font-size: 12px; color: #9aa7c7; font-family: ui-monospace, Consolas, monospace; }
+    .actions { display: flex; gap: 8px; align-items: center; }
+    button { background: rgba(116,185,255,0.16); color: #dfeaff; border: 1px solid rgba(116,185,255,0.35); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
+    button:hover { background: rgba(116,185,255,0.28); }
+    .list { display: flex; flex-direction: column; gap: 10px; max-width: 980px; }
+    .card { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09); border-radius: 12px; padding: 12px 14px; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; font-size: 12px; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }
+    .b-react, .b-ok { background: rgba(46,204,113,0.2); color: #55efc4; }
+    .b-quiet { background: rgba(116,185,255,0.18); color: #74b9ff; }
+    .b-skipped_static { background: rgba(255,255,255,0.08); color: #9aa7c7; }
+    .b-blocked { background: rgba(231,76,60,0.22); color: #ff7675; }
+    .app { color: #b8c7e8; font-weight: 600; }
+    .summary { font-size: 14px; line-height: 1.5; color: #f4f7ff; margin: 4px 0 8px; }
+    .kws { display: flex; gap: 6px; flex-wrap: wrap; }
+    .kw { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(162,155,254,0.18); color: #c7c2ff; font-family: ui-monospace, Consolas, monospace; }
+    .empty { color: #8c98b8; padding: 24px 0; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <div class="title">👁️ Local GPU Vision — 即時觀察日誌（零截圖存檔）</div>
+      <div class="meta" id="statusLine">載入狀態中...</div>
+    </div>
+    <div class="actions">
+      <label class="meta"><input type="checkbox" id="autoChk" checked /> 每 2 秒自動刷新</label>
+      <button id="refreshBtn">立即刷新</button>
+      <button id="clearBtn">清空紀錄</button>
+    </div>
+  </div>
+  <div class="list" id="logList"><div class="empty">尚無觀察紀錄，等桌寵主動掃描一次或點擊「測試主動視覺」就會出現。</div></div>
+  <script>
+    const statusLine = document.getElementById('statusLine');
+    const logList = document.getElementById('logList');
+    const autoChk = document.getElementById('autoChk');
+    function esc(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+    async function load() {
+      try {
+        const [stRes, lgRes] = await Promise.all([fetch('/v1/vision/status'), fetch('/v1/vision/logs')]);
+        const st = await stRes.json();
+        const lg = await lgRes.json();
+        statusLine.textContent = `Model: ${st.model} | Backend: ${st.captureBackend} | Crop: ${st.cropMode} | Ollama: ${st.online ? 'ONLINE' : 'OFFLINE'}`;
+        const items = lg.logs || [];
+        if (!items.length) {
+          logList.innerHTML = '<div class="empty">尚無觀察紀錄，等桌寵主動掃描一次或點擊「測試主動視覺」就會出現。</div>';
+          return;
+        }
+        logList.innerHTML = items.map(it => {
+          const kws = (it.keywords || []).map(k => `<span class="kw">#${esc(k)}</span>`).join('');
+          const body = it.summary ? `<div class="summary">${esc(it.summary)}</div>` : (it.reason ? `<div class="summary">🛡️ 已略過：${esc(it.reason)}</div>` : `<div class="summary">畫面靜止未變化（diff=${esc(it.frame_diff)}），跳過 VLM。</div>`);
+          return `<div class="card">
+            <div class="row">
+              <span class="meta">${esc(it.ts)}</span>
+              <span class="badge b-${esc(it.status)}">${esc((it.kind || '').toUpperCase())} · ${esc((it.status || '').toUpperCase())}</span>
+              ${it.resolution ? `<span class="meta">${esc(it.resolution)}</span>` : ''}
+              ${it.elapsed_ms ? `<span class="meta">${esc(it.elapsed_ms)} ms</span>` : ''}
+              ${it.mood_hint ? `<span class="meta">mood: ${esc(it.mood_hint)}</span>` : ''}
+            </div>
+            <div class="app">${esc(it.app_title || '(無視窗標題)')}</div>
+            ${body}
+            ${kws ? `<div class="kws">${kws}</div>` : ''}
+          </div>`;
+        }).join('');
+      } catch (e) {
+        statusLine.textContent = '無法連線至 Sidecar：' + e.message;
+      }
+    }
+    document.getElementById('refreshBtn').onclick = load;
+    document.getElementById('clearBtn').onclick = async () => { await fetch('/v1/vision/logs/clear', { method: 'POST' }); load(); };
+    load();
+    setInterval(() => { if (autoChk.checked) load(); }, 2000);
+  </script>
+</body>
+</html>
+"""
+
+
 def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer]):
     class VisionHttpHandler(BaseHTTPRequestHandler):
+        def _send_html(self, code: int, html: str) -> None:
+            raw = html.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
         def _send_json(self, code: int, payload: dict[str, Any]) -> None:
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
@@ -222,6 +375,12 @@ def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer
             self._send_json(200, {"ok": True})
 
         def do_GET(self) -> None:
+            if self.path in ("/debug", "/"):
+                self._send_html(200, DEBUG_HTML)
+                return
+            if self.path == "/v1/vision/logs":
+                self._send_json(200, {"ok": True, "logs": ctx.get_logs()})
+                return
             if self.path in ("/health", "/v1/vision/status"):
                 status = ctx.vlm.check_status()
                 status["captureBackend"] = ctx.capturer.backend_name
@@ -232,6 +391,10 @@ def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer
             self._send_json(404, {"ok": False, "error": "Not found"})
 
         def do_POST(self) -> None:
+            if self.path == "/v1/vision/logs/clear":
+                ctx.clear_logs()
+                self._send_json(200, {"ok": True})
+                return
             if self.path == "/v1/vision/shutdown":
                 self._send_json(200, {"ok": True, "shutting_down": True})
                 if server_ref:
