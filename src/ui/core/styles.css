@@ -804,6 +804,9 @@
       padding: 12px 16px; display: flex; flex-direction: column; gap: 12px;
       overflow-y: auto; flex: 1; min-height: 0;
     }
+    .modal-body > * {
+      flex-shrink: 0;
+    }
     .modal-card h3 { font-size: 16px; }
     .modal-card label { font-size: 12px; color: #9aa3bd; display: block; margin-bottom: 4px; }
     .modal-card input:not([type="checkbox"]), .modal-card select {
@@ -840,12 +843,13 @@
     }
     .settings-accordion {
       padding: 0 !important;
-      overflow: hidden;
+      flex-shrink: 0;
     }
     .settings-accordion-summary {
       list-style: none;
       cursor: pointer;
       padding: 9px 11px;
+      border-radius: 10px;
       user-select: none;
       transition: background 0.18s ease;
     }
