@@ -8,11 +8,11 @@ capture:
   backend: "auto"                # auto (bettercam DXGI -> mss) | bettercam | mss
   monitor_index: 0
   crop_mode: "active_window"     # active_window (recommended for privacy & sharpness) | full_monitor
-  proactive_max_width: 1280
-  proactive_max_height: 720
-  detail_max_width: 1600
-  detail_max_height: 900
-  jpeg_quality: 82
+  proactive_max_width: 2560
+  proactive_max_height: 1440
+  detail_max_width: 2560
+  detail_max_height: 1440
+  jpeg_quality: 88
   frame_diff_threshold: 1.8      # Skip proactive VLM if screen diff is below this value
 
 privacy:
@@ -56,5 +56,41 @@ vlm:
   model: "qwen3-vl:8b"
   think: false                   # Uses assistant prefill to suppress Qwen3 thinking tokens
   keep_alive: "30m"
-  timeout_sec: 12.0
-  num_predict: 160
+  timeout_sec: 18.0
+  num_predict: 220
+
+# Per-app / per-game custom identity, tags, and VLM focus rules (auto hot-reloads on save!)
+app_hints:
+  - match_process: ["antigravity.exe"]
+    display_name: "Antigravity AI IDE"
+    tags: ["antigravity", "ai-coding"]
+    focus_prompt: >
+      This is Antigravity (an AI coding IDE, NOT VS Code — NEVER call it VS Code).
+      Do NOT describe generic editor layout or sidebar file trees.
+      Focus on the actual task, conversation topic, code changes, or terminal/error output visible on screen.
+
+  - match_process: ["wow.exe", "wowclassic.exe"]
+    display_name: "魔獸世界 (World of Warcraft)"
+    tags: ["wow", "mmorpg"]
+    focus_prompt: >
+      This is World of Warcraft. NEVER describe generic HUD layout (e.g. 'action bars at bottom' or 'chat box has Chinese text').
+      Focus ONLY on meaningful gameplay state: top-right minimap zone name, whether in combat/dungeon/raid/boss fight/city/auction house,
+      quest tracker objectives on the right, loot/achievement popups, or low HP/death.
+
+  - match_process: ["htgame.exe"]
+    display_name: "異環 (Neverness to Everness / NTE)"
+    tags: ["nte", "異環", "action-rpg"]
+    focus_prompt: >
+      This is the urban open-world anime action RPG 異環 (Neverness to Everness / NTE).
+      NEVER describe generic HUD layout (like skill icons on bottom-right or character icons on the right).
+      Focus on meaningful gameplay moments: city exploration or driving a car, fighting anomalies/bosses or unleashing ultimates,
+      story dialogue/cutscenes (mention character name or plot point if visible), gacha/character/gear upgrade menus,
+      shop/property management, or quest objective text.
+
+  - match_process: ["chrome.exe", "msedge.exe", "firefox.exe"]
+    match_title: ["youtube"]
+    display_name: "YouTube"
+    tags: ["youtube", "video"]
+    focus_prompt: >
+      Focus on the exact video title, creator/channel, and what is happening in the video player.
+      Ignore browser tabs, address bar, or sidebar layout.

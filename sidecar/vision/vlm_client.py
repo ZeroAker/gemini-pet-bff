@@ -167,9 +167,14 @@ class LocalVlmClient:
         *,
         app_identity: str = "",
         process_name: str = "",
+        focus_prompt: str = "",
+        extra_tags: list[str] | None = None,
         ollama_url: str | None = None,
         model: str | None = None,
     ) -> tuple[dict[str, Any], float]:
+        system_prompt = CAPTURE_SYSTEM_PROMPT
+        if focus_prompt.strip():
+            system_prompt = f"{system_prompt}\nAPP-SPECIFIC FOCUS RULE: {focus_prompt.strip()}"
         prompt_line = f"Identified App/Game: {app_identity or app_title or 'Unknown'}."
         if process_name:
             prompt_line += f" Process: {process_name}."
@@ -178,7 +183,7 @@ class LocalVlmClient:
         if user_prompt.strip():
             prompt_line += f" User question: {user_prompt.strip()[:240]}"
         parsed, ms = self._call_ollama(
-            system_prompt=CAPTURE_SYSTEM_PROMPT,
+            system_prompt=system_prompt,
             user_text=prompt_line,
             img_b64=img_b64,
             schema=CAPTURE_SCHEMA,
@@ -214,11 +219,15 @@ class LocalVlmClient:
         *,
         app_identity: str = "",
         process_name: str = "",
+        focus_prompt: str = "",
+        extra_tags: list[str] | None = None,
         ollama_url: str | None = None,
         model: str | None = None,
     ) -> tuple[dict[str, Any], float]:
         sens_key = sensitivity if sensitivity in SENSITIVITY_RULES else "balanced"
         system_prompt = f"{PROACTIVE_SYSTEM_PROMPT_BASE}\n{SENSITIVITY_RULES[sens_key]}"
+        if focus_prompt.strip():
+            system_prompt = f"{system_prompt}\nAPP-SPECIFIC FOCUS RULE: {focus_prompt.strip()}"
         user_text = (
             f"Identified App/Game: {app_identity or app_title or 'Unknown'}. "
             + (f"Process: {process_name}. " if process_name else "")
@@ -243,14 +252,21 @@ class LocalVlmClient:
         else:
             parsed["visible_evidence"] = []
         raw_kw = parsed.get("keywords")
-        if isinstance(raw_kw, list):
-            parsed["keywords"] = [
-                redact_sensitive_text(str(k)).strip().lower()[:32]
-                for k in raw_kw
-                if isinstance(k, str) and str(k).strip()
-            ][:5]
-        else:
-            parsed["keywords"] = []
+        merged_kw: list[str] = []
+        seen_kw: set[str] = set()
+        for src in (extra_tags or [], raw_kw if isinstance(raw_kw, list) else []):
+            for k in src:
+                if not isinstance(k, str):
+                    continue
+                clean_k = redact_sensitive_text(k).strip().lower()[:32]
+                if clean_k and clean_k not in seen_kw:
+                    seen_kw.add(clean_k)
+                    merged_kw.append(clean_k)
+                    if len(merged_kw) >= 5:
+                        break
+            if len(merged_kw) >= 5:
+                break
+        parsed["keywords"] = merged_kw
         # In chatty mode, if the VLM found concrete visible_evidence & summary, default to reacting
         if sens_key == "chatty" and parsed["visible_evidence"] and parsed["summary"]:
             parsed["should_react"] = True

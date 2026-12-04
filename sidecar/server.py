@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from vision.capture import GpuScreenCapturer
-from vision.config import VisionSettings, load_vision_settings
+from vision.config import VisionSettings, load_vision_settings, match_app_hint
 from vision.privacy import evaluate_privacy
 from vision.vlm_client import LocalVlmClient
 
@@ -28,12 +28,32 @@ logger = logging.getLogger("vision.server")
 
 class VisionServiceContext:
     def __init__(self, root: Path) -> None:
+        self.root = root
+        self._settings_path = root / "config" / "vision_settings.yaml"
+        self._settings_mtime: float = self._get_settings_mtime()
         self.settings: VisionSettings = load_vision_settings(root)
         self.capturer = GpuScreenCapturer(self.settings.capture)
         self.vlm = LocalVlmClient(self.settings.vlm)
         self._logs_lock = threading.Lock()
         self._logs: deque[dict[str, Any]] = deque(maxlen=40)
         self._latest_frame_jpeg: bytes | None = None
+
+    def _get_settings_mtime(self) -> float:
+        try:
+            return self._settings_path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    def reload_settings_if_changed(self) -> None:
+        mtime = self._get_settings_mtime()
+        if mtime > self._settings_mtime:
+            try:
+                self.settings = load_vision_settings(self.root)
+                self.capturer.config = self.settings.capture
+                self._settings_mtime = mtime
+                logger.info("Hot-reloaded vision_settings.yaml (%d app_hints)", len(self.settings.app_hints))
+            except Exception as exc:
+                logger.warning("Failed to hot-reload vision_settings.yaml: %s", exc)
 
     def set_latest_frame_b64(self, jpeg_b64: str) -> None:
         try:
@@ -71,6 +91,7 @@ class VisionServiceContext:
         self.vlm.close()
 
     def handle_capture(self, body: dict[str, Any]) -> dict[str, Any]:
+        self.reload_settings_if_changed()
         t0 = time.perf_counter()
         mode = str(body.get("mode") or "local_vlm").strip()
         user_prompt = str(body.get("userPrompt") or body.get("user_prompt") or "")
@@ -110,13 +131,22 @@ class VisionServiceContext:
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
 
+        app_hint = match_app_hint(self.settings.app_hints, decision.foreground_process, decision.foreground_title)
+        effective_identity = (
+            f"{app_hint.display_name} ({decision.foreground_process})"
+            if app_hint and app_hint.display_name and decision.foreground_process
+            else (app_hint.display_name if app_hint and app_hint.display_name else decision.foreground_app_identity)
+        )
+
         self.set_latest_frame_b64(img.jpeg_b64)
         parsed, vlm_ms = self.vlm.analyze_capture(
             img.jpeg_b64,
             decision.foreground_title,
             user_prompt,
-            app_identity=decision.foreground_app_identity,
+            app_identity=effective_identity,
             process_name=decision.foreground_process,
+            focus_prompt=app_hint.focus_prompt if app_hint else "",
+            extra_tags=app_hint.tags if app_hint else None,
             ollama_url=str(body.get("ollama_url") or "") or None,
             model=str(body.get("model") or "") or None,
         )
@@ -129,13 +159,13 @@ class VisionServiceContext:
             img.width,
             img.height,
             img.crop_applied,
-            decision.foreground_app_identity[:40],
+            effective_identity[:40],
         )
         result = {
             "ok": True,
             "source": "local_vlm",
             "app_title": decision.foreground_title,
-            "app_identity": decision.foreground_app_identity,
+            "app_identity": effective_identity,
             "process_name": decision.foreground_process,
             "summary": parsed.get("summary", ""),
             "mood_hint": parsed.get("mood_hint", "thinking"),
@@ -147,7 +177,8 @@ class VisionServiceContext:
             {
                 "kind": "capture",
                 "status": "ok",
-                "app_title": decision.foreground_app_identity or decision.foreground_title,
+                "app_title": effective_identity or decision.foreground_title,
+                "hint_matched": app_hint.display_name if app_hint else "",
                 "visible_evidence": parsed.get("visible_evidence", []),
                 "summary": result["summary"],
                 "mood_hint": result["mood_hint"],
@@ -160,6 +191,7 @@ class VisionServiceContext:
         return result
 
     def handle_proactive_check(self, body: dict[str, Any]) -> dict[str, Any]:
+        self.reload_settings_if_changed()
         t0 = time.perf_counter()
         sensitivity = str(body.get("sensitivity") or "balanced").strip()
         force = bool(body.get("force", False))
@@ -199,13 +231,22 @@ class VisionServiceContext:
             self.record_log({"kind": "proactive", "status": "skipped_static", "app_title": decision.foreground_title, "frame_diff": res["frame_diff"], "elapsed_ms": res["elapsed_ms"]})
             return res
 
+        app_hint = match_app_hint(self.settings.app_hints, decision.foreground_process, decision.foreground_title)
+        effective_identity = (
+            f"{app_hint.display_name} ({decision.foreground_process})"
+            if app_hint and app_hint.display_name and decision.foreground_process
+            else (app_hint.display_name if app_hint and app_hint.display_name else decision.foreground_app_identity)
+        )
+
         self.set_latest_frame_b64(img.jpeg_b64)
         parsed, vlm_ms = self.vlm.analyze_proactive(
             img.jpeg_b64,
             decision.foreground_title,
             sensitivity,
-            app_identity=decision.foreground_app_identity,
+            app_identity=effective_identity,
             process_name=decision.foreground_process,
+            focus_prompt=app_hint.focus_prompt if app_hint else "",
+            extra_tags=app_hint.tags if app_hint else None,
             ollama_url=str(body.get("ollama_url") or "") or None,
             model=str(body.get("model") or "") or None,
         )
@@ -219,13 +260,13 @@ class VisionServiceContext:
             img.height,
             img.frame_diff,
             parsed.get("should_react"),
-            decision.foreground_app_identity[:40],
+            effective_identity[:40],
         )
         result = {
             "ok": True,
             "should_react": bool(parsed.get("should_react", False)),
             "app_title": decision.foreground_title,
-            "app_identity": decision.foreground_app_identity,
+            "app_identity": effective_identity,
             "process_name": decision.foreground_process,
             "summary": parsed.get("summary", ""),
             "keywords": parsed.get("keywords", []),
@@ -239,7 +280,8 @@ class VisionServiceContext:
                 "kind": "proactive",
                 "status": "react" if result["should_react"] else "quiet",
                 "sensitivity": sensitivity,
-                "app_title": decision.foreground_app_identity or decision.foreground_title,
+                "app_title": effective_identity or decision.foreground_title,
+                "hint_matched": app_hint.display_name if app_hint else "",
                 "visible_evidence": parsed.get("visible_evidence", []),
                 "summary": result["summary"],
                 "keywords": result["keywords"],
@@ -369,6 +411,7 @@ DEBUG_HTML = """<!DOCTYPE html>
             <div class="row">
               <span class="meta">${esc(it.ts)}</span>
               <span class="badge b-${esc(it.status)}">${esc((it.kind || '').toUpperCase())} · ${esc((it.status || '').toUpperCase())}</span>
+              ${it.hint_matched ? `<span class="badge b-quiet">🏷️ ${esc(it.hint_matched)}</span>` : ''}
               ${it.sensitivity ? `<span class="meta">mode: ${esc(it.sensitivity)}</span>` : ''}
               ${it.resolution ? `<span class="meta">${esc(it.resolution)}</span>` : ''}
               ${it.elapsed_ms ? `<span class="meta">${esc(it.elapsed_ms)} ms</span>` : ''}
