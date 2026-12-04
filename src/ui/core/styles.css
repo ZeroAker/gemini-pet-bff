@@ -853,6 +853,10 @@
       user-select: none;
       transition: background 0.18s ease;
     }
+    .settings-accordion-summary > .wa-status-badge {
+      margin-left: auto;
+      flex-shrink: 0;
+    }
     .settings-accordion-summary::-webkit-details-marker {
       display: none;
     }
@@ -863,7 +867,8 @@
       content: "▸";
       font-size: 11px;
       color: #8c96b2;
-      margin-left: 6px;
+      margin-left: 0;
+      flex-shrink: 0;
       transition: transform 0.18s ease;
     }
     .settings-accordion[open] > .settings-accordion-summary::after {
