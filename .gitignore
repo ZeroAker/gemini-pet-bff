@@ -11,3 +11,10 @@ coverage/
 
 *.log
 .DS_Store
+
+# Python sidecar cache & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+sidecar/.venv/
