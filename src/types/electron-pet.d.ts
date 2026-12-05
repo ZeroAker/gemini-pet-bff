@@ -30,7 +30,7 @@ export interface VisionAppHintRule {
   match_title?: string[];
   display_name: string;
   tags: string[];
-  focus_prompt: string;
+  focus_prompt: string | string[];
 }
 
 export interface ScreenVisionConfig {
@@ -43,6 +43,8 @@ export interface ScreenVisionConfig {
   proactiveCooldownSec?: number;
   proactiveSensitivity?: ProactiveVisionSensitivity;
   privacyKeywords: string[];
+  appHintsFilePath?: string;
+  appHintsError?: string;
   appHints?: VisionAppHintRule[];
 }
 
@@ -146,6 +148,8 @@ export interface ElectronPetBridge {
   checkVisionStatus: () => Promise<ScreenVisionStatus>;
   getVisionConfig: () => Promise<ScreenVisionConfig | null>;
   saveVisionConfig: (cfg: Partial<ScreenVisionConfig>) => Promise<ScreenVisionConfig | null>;
+  openVisionHintsFile?: () => Promise<{ ok: boolean; filePath?: string; created?: boolean; error?: string }>;
+  reloadVisionHintsFile?: () => Promise<ScreenVisionConfig | null>;
   testProactiveVision: () => Promise<ProactiveVisionCandidate & { error?: string; reason?: string }>;
   onProactiveVisionCandidate: (cb: (candidate: ProactiveVisionCandidate) => void) => () => void;
   onVisionConfigUpdated: (cb: (cfg: ScreenVisionConfig) => void) => () => void;

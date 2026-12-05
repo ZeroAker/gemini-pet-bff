@@ -57,7 +57,7 @@ vlm:
   think: false                   # Uses assistant prefill to suppress Qwen3 thinking tokens
   keep_alive: "30m"
   timeout_sec: 18.0
-  num_predict: 220
+  num_predict: 280
 
 # Per-app / per-game custom identity, tags, and VLM focus rules (auto hot-reloads on save!)
 app_hints:
@@ -69,13 +69,27 @@ app_hints:
       Do NOT describe generic editor layout or sidebar file trees.
       Focus on the actual task, conversation topic, code changes, or terminal/error output visible on screen.
 
-  - match_process: ["wow.exe", "wowclassic.exe"]
+  - match_process: ["wowclassic.exe"]
+    display_name: "魔獸世界：經典版 (WoW Classic)"
+    tags: ["wow", "wow-classic"]
+    focus_prompt: >
+      This is World of Warcraft Classic (often with modded UI/addons). NEVER describe generic HUD layout (e.g. action bars at bottom, icon count, dark visuals, or "chat box has Chinese text").
+      Pick the top 2-3 most meaningful gameplay facts by priority (never guess unreadable tiny text):
+      1) Target & Combat (center nameplate and bottom-center target frame): exact boss/mob name, golden elite or silver rare dragon, remaining HP%, and whether casting/channeling or idle.
+      2) Zone & Activity (top-right minimap zone name and optional top-left dungeon map): dungeon, raid, open world, city, or auction house.
+      3) Party & Survival (left party/raid frames, bottom-center player HP/mana, and low-supply alerts like 0 food/water/potions): solo vs 5-man/raid, low HP/mana, or death/wipe.
+      4) High-signal Highlights: bottom-right Details! DPS/healing rank, quest objectives on right, loot rolls, or rare-mob/threat alerts and brief dungeon party calls in bottom-left chat (NEVER transcribe private whispers).
+
+  - match_process: ["wow.exe"]
     display_name: "魔獸世界 (World of Warcraft)"
     tags: ["wow", "mmorpg"]
     focus_prompt: >
-      This is World of Warcraft. NEVER describe generic HUD layout (e.g. 'action bars at bottom' or 'chat box has Chinese text').
-      Focus ONLY on meaningful gameplay state: top-right minimap zone name, whether in combat/dungeon/raid/boss fight/city/auction house,
-      quest tracker objectives on the right, loot/achievement popups, or low HP/death.
+      This is World of Warcraft (often with modded UI/addons). NEVER describe generic HUD layout (e.g. action bars at bottom, icon count, or "chat box has Chinese text").
+      Pick the top 2-3 most meaningful gameplay facts by priority (never guess unreadable tiny text):
+      1) Target & Combat (center nameplate and bottom-center target frame): exact boss/mob name, elite/rare status, remaining HP%, and combat/casting state.
+      2) Mode & Location (top-right minimap zone name, right-side Mythic+ keystone timer/level/enemy forces, or raid boss timers): Mythic+ dungeon, raid, Delve, PvP, open world, city, or auction house.
+      3) Party & Vitals (left party/raid frames, player HP/resource): solo vs group, low HP, death, or wipe.
+      4) Highlights: bottom-right DPS/healing meter rank, loot/achievement/vault popups, quest tracker objectives, or notable party/raid alerts in bottom-left chat (NEVER transcribe private whispers).
 
   - match_process: ["htgame.exe"]
     display_name: "異環 (Neverness to Everness / NTE)"

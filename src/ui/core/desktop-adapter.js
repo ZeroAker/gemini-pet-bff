@@ -31,7 +31,10 @@
       var visionResolutionSelectEl = document.getElementById('visionResolutionSelect');
       var visionCropModeSelectEl = document.getElementById('visionCropModeSelect');
       var visionAppHintsInputEl = document.getElementById('visionAppHintsInput');
+      var visionHintsPathEl = document.getElementById('visionHintsPath');
       var visionHintsStatusEl = document.getElementById('visionHintsStatus');
+      var visionOpenHintsBtnEl = document.getElementById('visionOpenHintsBtn');
+      var visionReloadHintsBtnEl = document.getElementById('visionReloadHintsBtn');
       var visionSaveHintsBtnEl = document.getElementById('visionSaveHintsBtn');
       var visionDebugBtnEl = document.getElementById('visionDebugBtn');
       var visionRefreshBtnEl = document.getElementById('visionRefreshBtn');
@@ -874,11 +877,18 @@
         if (visionCropModeSelectEl) {
           visionCropModeSelectEl.value = cfg.cropMode || 'active_window';
         }
+        if (visionHintsPathEl && cfg.appHintsFilePath) {
+          visionHintsPathEl.textContent = '📄 ' + cfg.appHintsFilePath;
+        }
         if (visionAppHintsInputEl && Array.isArray(cfg.appHints)) {
           try {
             visionAppHintsInputEl.value = JSON.stringify(cfg.appHints, null, 2);
             if (visionHintsStatusEl) {
-              visionHintsStatusEl.textContent = '目前共 ' + cfg.appHints.length + ' 條自訂程式／遊戲規則';
+              if (cfg.appHintsError) {
+                visionHintsStatusEl.textContent = '⚠️ ' + cfg.appHintsError;
+              } else {
+                visionHintsStatusEl.textContent = '目前共 ' + cfg.appHints.length + ' 條規則（修改本機檔自動熱重載）';
+              }
             }
           } catch (_e) {}
         }
@@ -902,23 +912,28 @@
           .catch(function () {});
       }
 
-      function saveVisionConfigFromUi() {
+      function saveVisionConfigFromUi(opts) {
         if (!hasElectronVision() || typeof window.electronPet.saveVisionConfig !== 'function') return;
+        var includeHints = Boolean(opts && opts.includeHints);
         var cooldownNum = visionCooldownInputEl ? Number(visionCooldownInputEl.value) : 120;
-        var parsedAppHints = Array.isArray(cachedVisionConfig.appHints) ? cachedVisionConfig.appHints : undefined;
-        if (visionAppHintsInputEl && visionAppHintsInputEl.value.trim()) {
+        var parsedAppHints = undefined;
+        if (includeHints && visionAppHintsInputEl && visionAppHintsInputEl.value.trim()) {
           try {
             var candidateHints = JSON.parse(visionAppHintsInputEl.value);
             if (Array.isArray(candidateHints)) {
               parsedAppHints = candidateHints;
               if (visionHintsStatusEl) {
-                visionHintsStatusEl.textContent = '✅ 已儲存 ' + candidateHints.length + ' 條規則';
+                visionHintsStatusEl.textContent = '✅ 已寫入本機檔（共 ' + candidateHints.length + ' 條規則）';
               }
+            } else if (visionHintsStatusEl) {
+              visionHintsStatusEl.textContent = '⚠️ 規則最外層必須是 JSON 陣列 [...]，未覆寫檔案';
+              return;
             }
           } catch (parseErr) {
             if (visionHintsStatusEl) {
-              visionHintsStatusEl.textContent = '⚠️ JSON 格式錯誤，未覆寫規則：' + (parseErr && parseErr.message ? parseErr.message : String(parseErr));
+              visionHintsStatusEl.textContent = '⚠️ JSON 格式錯誤，未覆寫本機檔：' + (parseErr && parseErr.message ? parseErr.message : String(parseErr));
             }
+            return;
           }
         }
         var nextCfg = {
@@ -929,9 +944,11 @@
           allowCloudFallback: visionCloudFallbackChkEl ? Boolean(visionCloudFallbackChkEl.checked) : false,
           proactiveEnabled: visionProactiveChkEl ? Boolean(visionProactiveChkEl.checked) : false,
           proactiveCooldownSec: Number.isFinite(cooldownNum) ? cooldownNum : 120,
-          proactiveSensitivity: visionSensitivitySelectEl ? visionSensitivitySelectEl.value : 'balanced',
-          appHints: parsedAppHints
+          proactiveSensitivity: visionSensitivitySelectEl ? visionSensitivitySelectEl.value : 'balanced'
         };
+        if (includeHints && Array.isArray(parsedAppHints)) {
+          nextCfg.appHints = parsedAppHints;
+        }
         Promise.resolve(window.electronPet.saveVisionConfig(nextCfg))
           .then(function (saved) {
             if (saved) applyVisionConfigToFields(saved);
@@ -1088,9 +1105,43 @@
             saveVisionConfigFromUi();
           };
         }
+        if (visionOpenHintsBtnEl) {
+          visionOpenHintsBtnEl.onclick = function () {
+            if (!window.electronPet || typeof window.electronPet.openVisionHintsFile !== 'function') return;
+            Promise.resolve(window.electronPet.openVisionHintsFile())
+              .then(function (res) {
+                if (!visionHintsStatusEl) return;
+                if (res && res.ok) {
+                  visionHintsStatusEl.textContent = (res.created ? '✅ 已自動建立並開啟本機規則檔' : '📂 已開啟本機規則檔（改完儲存即自動熱重載）');
+                } else {
+                  visionHintsStatusEl.textContent = '⚠️ 開啟失敗：' + ((res && res.error) || '未知錯誤');
+                }
+              })
+              .catch(function (err) {
+                if (visionHintsStatusEl) {
+                  visionHintsStatusEl.textContent = '⚠️ 開啟失敗：' + (err && err.message ? err.message : String(err));
+                }
+              });
+          };
+        }
+        if (visionReloadHintsBtnEl) {
+          visionReloadHintsBtnEl.onclick = function () {
+            if (!window.electronPet || typeof window.electronPet.reloadVisionHintsFile !== 'function') return;
+            Promise.resolve(window.electronPet.reloadVisionHintsFile())
+              .then(function (cfg) {
+                if (cfg) {
+                  applyVisionConfigToFields(cfg);
+                  if (visionHintsStatusEl && !cfg.appHintsError) {
+                    visionHintsStatusEl.textContent = '🔄 已從本機檔重新載入 ' + ((cfg.appHints && cfg.appHints.length) || 0) + ' 條規則';
+                  }
+                }
+              })
+              .catch(function () {});
+          };
+        }
         if (visionSaveHintsBtnEl) {
           visionSaveHintsBtnEl.onclick = function () {
-            saveVisionConfigFromUi();
+            saveVisionConfigFromUi({ includeHints: true });
           };
         }
         if (visionDebugBtnEl) {

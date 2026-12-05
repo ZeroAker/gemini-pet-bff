@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -81,21 +83,71 @@ def match_app_hint(
     return None
 
 
+def normalize_focus_prompt(raw: Any) -> str:
+    if isinstance(raw, list):
+        parts = [str(line).strip() for line in raw if isinstance(line, str) and line.strip()]
+        return " ".join(parts)[:1500]
+    return str(raw or "").strip()[:1500]
+
+
+def parse_app_hints_list(hints_raw: Any) -> list[AppHintRule]:
+    if not isinstance(hints_raw, list):
+        return []
+    result: list[AppHintRule] = []
+    for item in hints_raw[:50]:
+        if not isinstance(item, dict):
+            continue
+        match_process = [str(p).strip().lower() for p in (item.get("match_process") or []) if str(p).strip()]
+        match_title = [str(t).strip().lower() for t in (item.get("match_title") or []) if str(t).strip()]
+        if not match_process and not match_title:
+            continue
+        result.append(
+            AppHintRule(
+                match_process=match_process[:10],
+                match_title=match_title[:10],
+                display_name=str(item.get("display_name") or "").strip()[:80],
+                tags=[str(t).strip().lower() for t in (item.get("tags") or []) if str(t).strip()][:6],
+                focus_prompt=normalize_focus_prompt(item.get("focus_prompt")),
+            )
+        )
+    return result
+
+
+def app_hints_to_dicts(hints: list[AppHintRule]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for h in hints:
+        entry: dict[str, Any] = {
+            "match_process": list(h.match_process),
+            "display_name": h.display_name,
+            "tags": list(h.tags),
+            "focus_prompt": h.focus_prompt,
+        }
+        if h.match_title:
+            entry["match_title"] = list(h.match_title)
+        out.append(entry)
+    return out
+
+
+def ensure_and_load_app_hints_json(path: Path, defaults: list[AppHintRule]) -> list[AppHintRule]:
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(app_hints_to_dicts(defaults), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return list(defaults)
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(raw, dict) and isinstance(raw.get("app_hints"), list):
+        return parse_app_hints_list(raw["app_hints"])
+    if isinstance(raw, list):
+        return parse_app_hints_list(raw)
+    raise ValueError("app_hints JSON must be an array or an object containing an app_hints array")
+
+
 def load_vision_settings(sidecar_root: Path) -> VisionSettings:
     path = sidecar_root / "config" / "vision_settings.yaml"
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    hints_raw = raw.get("app_hints") or []
-    app_hints = [
-        AppHintRule(
-            match_process=list(item.get("match_process") or []),
-            match_title=list(item.get("match_title") or []),
-            display_name=str(item.get("display_name") or "").strip(),
-            tags=[str(t).strip().lower() for t in (item.get("tags") or []) if str(t).strip()],
-            focus_prompt=str(item.get("focus_prompt") or "").strip(),
-        )
-        for item in hints_raw
-        if isinstance(item, dict)
-    ]
+    app_hints = parse_app_hints_list(raw.get("app_hints") or [])
     return VisionSettings(
         server=ServerConfig(**(raw.get("server") or {})),
         capture=CaptureConfig(**(raw.get("capture") or {})),

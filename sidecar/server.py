@@ -15,7 +15,14 @@ from pathlib import Path
 from typing import Any
 
 from vision.capture import GpuScreenCapturer
-from vision.config import AppHintRule, VisionSettings, load_vision_settings, match_app_hint
+from vision.config import (
+    AppHintRule,
+    VisionSettings,
+    ensure_and_load_app_hints_json,
+    load_vision_settings,
+    match_app_hint,
+    parse_app_hints_list,
+)
 from vision.privacy import evaluate_privacy
 from vision.vlm_client import LocalVlmClient
 
@@ -27,11 +34,16 @@ logger = logging.getLogger("vision.server")
 
 
 class VisionServiceContext:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, app_hints_file: Path | None = None) -> None:
         self.root = root
         self._settings_path = root / "config" / "vision_settings.yaml"
         self._settings_mtime: float = self._get_settings_mtime()
         self.settings: VisionSettings = load_vision_settings(root)
+        self._external_hints_path: Path | None = app_hints_file
+        self._external_hints_mtime: float = 0.0
+        self._external_hints: list[AppHintRule] | None = None
+        if self._external_hints_path is not None:
+            self._load_external_hints_if_needed(force=True)
         self.capturer = GpuScreenCapturer(self.settings.capture)
         self.vlm = LocalVlmClient(self.settings.vlm)
         self._logs_lock = threading.Lock()
@@ -44,6 +56,26 @@ class VisionServiceContext:
         except OSError:
             return 0.0
 
+    def _load_external_hints_if_needed(self, force: bool = False) -> None:
+        path = self._external_hints_path
+        if path is None:
+            return
+        try:
+            exists = path.exists()
+            mtime = path.stat().st_mtime if exists else -1.0
+            if not force and exists and mtime == self._external_hints_mtime:
+                return
+            self._external_hints = ensure_and_load_app_hints_json(path, self.settings.app_hints)
+            self._external_hints_mtime = path.stat().st_mtime
+            logger.info("Loaded local app_hints file %s (%d rules)", path, len(self._external_hints))
+        except Exception as exc:
+            logger.warning("Failed to load local app_hints file %s (keeping previous): %s", path, exc)
+
+    def get_default_hints(self) -> list[AppHintRule]:
+        if self._external_hints is not None:
+            return self._external_hints
+        return self.settings.app_hints
+
     def reload_settings_if_changed(self) -> None:
         mtime = self._get_settings_mtime()
         if mtime > self._settings_mtime:
@@ -54,6 +86,7 @@ class VisionServiceContext:
                 logger.info("Hot-reloaded vision_settings.yaml (%d app_hints)", len(self.settings.app_hints))
             except Exception as exc:
                 logger.warning("Failed to hot-reload vision_settings.yaml: %s", exc)
+        self._load_external_hints_if_needed()
 
     def set_latest_frame_b64(self, jpeg_b64: str) -> None:
         try:
@@ -94,20 +127,7 @@ class VisionServiceContext:
     def _parse_override_hints(raw_hints: Any, fallback: list[AppHintRule]) -> list[AppHintRule]:
         if not isinstance(raw_hints, list):
             return fallback
-        parsed: list[AppHintRule] = []
-        for item in raw_hints[:30]:
-            if not isinstance(item, dict):
-                continue
-            parsed.append(
-                AppHintRule(
-                    match_process=[str(p).strip().lower() for p in (item.get("match_process") or []) if str(p).strip()],
-                    match_title=[str(t).strip().lower() for t in (item.get("match_title") or []) if str(t).strip()],
-                    display_name=str(item.get("display_name") or "").strip(),
-                    tags=[str(t).strip().lower() for t in (item.get("tags") or []) if str(t).strip()],
-                    focus_prompt=str(item.get("focus_prompt") or "").strip(),
-                )
-            )
-        return parsed
+        return parse_app_hints_list(raw_hints)
 
     def handle_capture(self, body: dict[str, Any]) -> dict[str, Any]:
         self.reload_settings_if_changed()
@@ -119,7 +139,7 @@ class VisionServiceContext:
         max_w = body.get("max_width")
         max_h = body.get("max_height")
         extra_kw = body.get("privacy_keywords") if isinstance(body.get("privacy_keywords"), list) else None
-        active_hints = self._parse_override_hints(body.get("app_hints"), self.settings.app_hints)
+        active_hints = self._parse_override_hints(body.get("app_hints"), self.get_default_hints())
 
         decision = evaluate_privacy(self.settings.privacy, extra_keywords=extra_kw)
         if decision.blocked:
@@ -223,7 +243,7 @@ class VisionServiceContext:
         max_w = body.get("max_width")
         max_h = body.get("max_height")
         extra_kw = body.get("privacy_keywords") if isinstance(body.get("privacy_keywords"), list) else None
-        active_hints = self._parse_override_hints(body.get("app_hints"), self.settings.app_hints)
+        active_hints = self._parse_override_hints(body.get("app_hints"), self.get_default_hints())
 
         decision = evaluate_privacy(self.settings.privacy, extra_keywords=extra_kw)
         if decision.blocked:
@@ -561,10 +581,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Local GPU Screen Vision Sidecar")
     parser.add_argument("--parent-pid", type=int, default=0, help="Auto-exit when this parent PID terminates")
     parser.add_argument("--port", type=int, default=0, help="Override HTTP port")
+    parser.add_argument(
+        "--app-hints-file",
+        type=str,
+        default="",
+        help="Optional path to local JSON file storing app_hints rules (auto-created if missing)",
+    )
     args = parser.parse_args()
 
+    hints_path_raw = (args.app_hints_file or os.environ.get("VISION_APP_HINTS_FILE") or "").strip()
+    app_hints_file = Path(hints_path_raw).expanduser() if hints_path_raw else None
+
     root = Path(__file__).resolve().parent
-    ctx = VisionServiceContext(root)
+    ctx = VisionServiceContext(root, app_hints_file=app_hints_file)
     host = ctx.settings.server.host
     port = args.port or ctx.settings.server.port
     server_ref: list[ThreadingHTTPServer] = []

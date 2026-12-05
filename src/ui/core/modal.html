@@ -92,11 +92,18 @@
             </select>
           </div>
           <details style="margin-top:6px;">
-            <summary style="cursor:pointer;font-size:12px;color:#b8c4e0;user-select:none;">🏷️ 自訂程式／遊戲辨識標籤（JSON）</summary>
+            <summary style="cursor:pointer;font-size:12px;color:#b8c4e0;user-select:none;">🏷️ 自訂程式／遊戲辨識標籤（本機 JSON 檔）</summary>
             <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
+              <div style="display:flex;gap:6px;align-items:center;justify-content:space-between;flex-wrap:wrap;">
+                <span id="visionHintsPath" style="font-size:10px;color:#8fa1c7;font-family:ui-monospace,Consolas,monospace;word-break:break-all;">本機規則檔：啟動桌面端後自動生成</span>
+                <div style="display:flex;gap:4px;">
+                  <button type="button" class="btn-icon" id="visionOpenHintsBtn" style="padding:3px 8px;font-size:11px;">📂 開啟檔案</button>
+                  <button type="button" class="btn-icon" id="visionReloadHintsBtn" style="padding:3px 8px;font-size:11px;">🔄 重新載入</button>
+                </div>
+              </div>
               <textarea id="visionAppHintsInput" rows="6" style="width:100%;font-family:ui-monospace,Consolas,monospace;font-size:11px;padding:8px;border-radius:8px;background:rgba(15,18,30,0.75);color:#e6ecff;border:1px solid rgba(255,255,255,0.14);resize:vertical;" placeholder="[]"></textarea>
               <div style="display:flex;gap:6px;align-items:center;justify-content:space-between;">
-                <span id="visionHintsStatus" style="font-size:11px;color:#9aa5be;">已載入桌面端預設規則（WoW / 異環 / Antigravity / YouTube）</span>
+                <span id="visionHintsStatus" style="font-size:11px;color:#9aa5be;">已載入本機規則檔（支援外部編輯免重啟熱重載）</span>
                 <button type="button" class="btn-icon" id="visionSaveHintsBtn" style="padding:4px 10px;font-size:11px;">💾 儲存規則</button>
               </div>
             </div>
