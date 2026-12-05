@@ -27,6 +27,7 @@ export type VisionCropMode = 'active_window' | 'full_monitor';
 
 export interface VisionAppHintRule {
   match_process: string[];
+  match_path?: string[];
   match_title?: string[];
   display_name: string;
   tags: string[];

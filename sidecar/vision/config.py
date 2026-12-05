@@ -49,6 +49,7 @@ class VlmConfig:
 @dataclass
 class AppHintRule:
     match_process: list[str] = field(default_factory=list)
+    match_path: list[str] = field(default_factory=list)
     match_title: list[str] = field(default_factory=list)
     display_name: str = ""
     tags: list[str] = field(default_factory=list)
@@ -68,17 +69,24 @@ def match_app_hint(
     hints: list[AppHintRule],
     process_name: str,
     window_title: str,
+    exe_path: str = "",
 ) -> AppHintRule | None:
     proc_low = (process_name or "").strip().lower()
     title_low = (window_title or "").strip().lower()
+    path_low = (exe_path or "").strip().lower().replace("/", "\\")
     for rule in hints:
+        if not (rule.match_process or rule.match_path or rule.match_title):
+            continue
         proc_ok = not rule.match_process or any(
             p.strip().lower() == proc_low for p in rule.match_process if p.strip()
+        )
+        path_ok = not rule.match_path or any(
+            p.strip().lower().replace("/", "\\") in path_low for p in rule.match_path if p.strip()
         )
         title_ok = not rule.match_title or any(
             t.strip().lower() in title_low for t in rule.match_title if t.strip()
         )
-        if (rule.match_process or rule.match_title) and proc_ok and title_ok:
+        if proc_ok and path_ok and title_ok:
             return rule
     return None
 
@@ -98,12 +106,14 @@ def parse_app_hints_list(hints_raw: Any) -> list[AppHintRule]:
         if not isinstance(item, dict):
             continue
         match_process = [str(p).strip().lower() for p in (item.get("match_process") or []) if str(p).strip()]
+        match_path = [str(p).strip().lower() for p in (item.get("match_path") or []) if str(p).strip()]
         match_title = [str(t).strip().lower() for t in (item.get("match_title") or []) if str(t).strip()]
-        if not match_process and not match_title:
+        if not match_process and not match_path and not match_title:
             continue
         result.append(
             AppHintRule(
                 match_process=match_process[:10],
+                match_path=match_path[:10],
                 match_title=match_title[:10],
                 display_name=str(item.get("display_name") or "").strip()[:80],
                 tags=[str(t).strip().lower() for t in (item.get("tags") or []) if str(t).strip()][:6],
@@ -122,6 +132,8 @@ def app_hints_to_dicts(hints: list[AppHintRule]) -> list[dict[str, Any]]:
             "tags": list(h.tags),
             "focus_prompt": h.focus_prompt,
         }
+        if h.match_path:
+            entry["match_path"] = list(h.match_path)
         if h.match_title:
             entry["match_title"] = list(h.match_title)
         out.append(entry)

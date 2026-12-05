@@ -175,7 +175,12 @@ class VisionServiceContext:
                 "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
 
-        app_hint = match_app_hint(active_hints, decision.foreground_process, decision.foreground_title)
+        app_hint = match_app_hint(
+            active_hints,
+            decision.foreground_process,
+            decision.foreground_title,
+            decision.foreground_exe_path,
+        )
         effective_identity = (
             f"{app_hint.display_name} ({decision.foreground_process})"
             if app_hint and app_hint.display_name and decision.foreground_process
@@ -222,6 +227,7 @@ class VisionServiceContext:
                 "kind": "capture",
                 "status": "ok",
                 "app_title": effective_identity or decision.foreground_title,
+                "exe_path": decision.foreground_exe_path,
                 "hint_matched": app_hint.display_name if app_hint else "",
                 "visible_evidence": parsed.get("visible_evidence", []),
                 "summary": result["summary"],
@@ -280,7 +286,12 @@ class VisionServiceContext:
             self.record_log({"kind": "proactive", "status": "skipped_static", "app_title": decision.foreground_title, "frame_diff": res["frame_diff"], "elapsed_ms": res["elapsed_ms"]})
             return res
 
-        app_hint = match_app_hint(active_hints, decision.foreground_process, decision.foreground_title)
+        app_hint = match_app_hint(
+            active_hints,
+            decision.foreground_process,
+            decision.foreground_title,
+            decision.foreground_exe_path,
+        )
         effective_identity = (
             f"{app_hint.display_name} ({decision.foreground_process})"
             if app_hint and app_hint.display_name and decision.foreground_process
@@ -330,6 +341,7 @@ class VisionServiceContext:
                 "status": "react" if result["should_react"] else "quiet",
                 "sensitivity": sensitivity,
                 "app_title": effective_identity or decision.foreground_title,
+                "exe_path": decision.foreground_exe_path,
                 "hint_matched": app_hint.display_name if app_hint else "",
                 "visible_evidence": parsed.get("visible_evidence", []),
                 "summary": result["summary"],
@@ -467,6 +479,7 @@ DEBUG_HTML = """<!DOCTYPE html>
               ${it.mood_hint ? `<span class="meta">mood: ${esc(it.mood_hint)}</span>` : ''}
             </div>
             <div class="app">${esc(it.app_title || '(無視窗標題)')}</div>
+            ${it.exe_path ? `<div class="meta" style="margin:2px 0 6px;word-break:break-all;">📁 ${esc(it.exe_path)}</div>` : ''}
             ${evs}
             ${body}
             ${kws ? `<div class="kws">${kws}</div>` : ''}

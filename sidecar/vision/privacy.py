@@ -43,6 +43,7 @@ class PrivacyDecision:
     reason: str = ""
     foreground_title: str = ""
     foreground_process: str = ""
+    foreground_exe_path: str = ""
     foreground_app_identity: str = ""
     foreground_rect: tuple[int, int, int, int] | None = None
     mask_rects: list[tuple[int, int, int, int]] = field(default_factory=list)
@@ -218,7 +219,8 @@ def evaluate_privacy(
     fg_win: WindowInfo | None = next((w for w in windows if w.is_foreground), None)
     fg_title = fg_win.title if fg_win else ""
     fg_proc = fg_win.process_name if fg_win else ""
-    fg_identity = infer_app_identity(fg_title, fg_proc, fg_win.exe_path if fg_win else "")
+    fg_exe_path = fg_win.exe_path if fg_win else ""
+    fg_identity = infer_app_identity(fg_title, fg_proc, fg_exe_path)
     fg_rect = fg_win.rect if fg_win else None
 
     # 1. Check foreground window first (always enforced)
@@ -229,6 +231,7 @@ def evaluate_privacy(
                 reason=f"privacy_process:{fg_win.process_name}",
                 foreground_title=fg_title,
                 foreground_process=fg_proc,
+                foreground_exe_path=fg_exe_path,
                 foreground_app_identity=fg_identity,
                 foreground_rect=fg_rect,
             )
@@ -239,6 +242,7 @@ def evaluate_privacy(
                 reason=f"privacy_keyword:{hit}",
                 foreground_title=fg_title,
                 foreground_process=fg_proc,
+                foreground_exe_path=fg_exe_path,
                 foreground_app_identity=fg_identity,
                 foreground_rect=fg_rect,
             )
@@ -253,6 +257,7 @@ def evaluate_privacy(
                     reason=f"visible_privacy_process:{win.process_name}",
                     foreground_title=fg_title,
                     foreground_process=fg_proc,
+                    foreground_exe_path=fg_exe_path,
                     foreground_app_identity=fg_identity,
                     foreground_rect=fg_rect,
                 )
@@ -263,6 +268,7 @@ def evaluate_privacy(
                     reason=f"visible_privacy_keyword:{hit}",
                     foreground_title=fg_title,
                     foreground_process=fg_proc,
+                    foreground_exe_path=fg_exe_path,
                     foreground_app_identity=fg_identity,
                     foreground_rect=fg_rect,
                 )
@@ -275,6 +281,7 @@ def evaluate_privacy(
         blocked=False,
         foreground_title=fg_title,
         foreground_process=fg_proc,
+        foreground_exe_path=fg_exe_path,
         foreground_app_identity=fg_identity,
         foreground_rect=fg_rect,
         mask_rects=mask_rects,
