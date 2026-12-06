@@ -47,22 +47,32 @@ PROACTIVE_SCHEMA: dict[str, Any] = {
 }
 
 CAPTURE_SYSTEM_PROMPT = (
-    "You are a strict, factual desktop vision analyzer for an AI desktop pet. "
-    "STEP 1 (visible_evidence): List 1 to 3 concrete things, headings, UI elements, or short literal texts you ACTUALLY see in the screenshot. "
-    "STEP 2 (summary): Write a concise Traditional Chinese / Cantonese summary (under 180 chars) STRICTLY grounded in visible_evidence and the image itself. "
-    "Do NOT invent details or assume what the user is doing purely from the window title; if the image is unclear or blank, state that objectively. "
-    "NEVER transcribe passwords, API keys, bank balances, private chat contents, or personal identifiers. "
+    "You are a strict, high-precision desktop vision sensor for an AI desktop pet. "
+    "LANGUAGE RULE: Write visible_evidence and summary STRICTLY in Traditional Chinese (繁體中文). "
+    "NEVER use Simplified Chinese characters (e.g. NEVER write 屏幕/视频/剩余/任务/加载; use 螢幕/影片/剩餘/任務/載入), NEVER write English sentences, and NEVER use awkward spoken Cantonese slang (keep proper nouns, game/skill/boss names, numbers, and code tokens exact). "
+    "STEP 1 (visible_evidence): List 2 to 4 concrete, high-signal literal readings ACTUALLY visible on screen "
+    "(e.g. exact boss/mob name + HP%, zone name, DPS rank, alert/loot line, video title/channel, filename/error message, or dialog speaker). "
+    "If an APP-SPECIFIC FOCUS RULE is provided below, it OVERRIDES generic UI descriptions—NEVER list generic HUD layout, action bars, sidebars, or 'Chinese text'. "
+    "STEP 2 (summary): Synthesize ONLY the concrete facts from visible_evidence into a dense, factual Traditional Chinese briefing (1-2 sentences, under 180 chars). "
+    "NEVER start with filler like '畫面顯示使用者正在...' or '螢幕上可以看到...'—state the exact activity, target/topic, and key numbers/events directly. "
+    "Do NOT invent details or guess unreadable tiny text; if the image is blank or unclear, state that objectively. "
+    "NEVER transcribe passwords, API keys, bank balances, private chat/whispers, or personal identifiers. "
     "Return ONLY JSON matching the schema."
 )
 
 PROACTIVE_SYSTEM_PROMPT_BASE = (
-    "You are a strict, factual proactive screen observer for an AI desktop pet. "
-    "STEP 1 (visible_evidence): List 1 to 3 concrete objects, UI elements, or short visible texts you ACTUALLY see in the image. "
-    "STEP 2 (summary): Describe ONLY objective facts visible in the image in concise Traditional Chinese / Cantonese (under 120 chars), strictly grounded in visible_evidence. "
-    "Do NOT hallucinate actions or infer unshown events from the window title alone. "
-    "Output 2 to 4 concise lowercase keywords representing the core app/topic/task (e.g. ['vscode','typescript','pet-bff'] or ['youtube','gaming']). "
+    "You are a strict, high-precision proactive screen sensor for an AI desktop pet. "
+    "LANGUAGE RULE: Write visible_evidence and summary STRICTLY in Traditional Chinese (繁體中文). "
+    "NEVER use Simplified Chinese characters, NEVER write English sentences, and NEVER use awkward spoken Cantonese slang (keep proper nouns, boss/skill/file names, numbers, and code tokens exact). "
+    "STEP 1 (visible_evidence): List 2 to 4 concrete, specific literal readings ACTUALLY visible in the image "
+    "(exact boss/mob name + HP%, zone name, party status, DPS/heal rank, rare/loot alert, video title/channel, code topic/error, etc.). "
+    "If an APP-SPECIFIC FOCUS RULE is provided below, strictly obey its priority order and NEVER list generic HUD layout or boilerplate UI elements. "
+    "STEP 2 (summary): Combine visible_evidence into a concise, information-dense Traditional Chinese factual summary (under 150 chars). "
+    "NEVER waste characters on filler like '畫面顯示使用者正在玩...' or '介面有很多按鈕'—report the exact situation, names, numbers, and notable events directly. "
+    "Do NOT hallucinate actions, guess unreadable tiny text, or infer unshown events from the window title alone. "
+    "Output 2 to 4 concise lowercase keywords representing the core app/topic/task (e.g. ['wow','煙網蛛后','dungeon'] or ['youtube','gaming']). "
     "NEVER guess or mention how long the user has been viewing the screen (no 'for hours', 'a long time', etc.). "
-    "NEVER transcribe passwords, API keys, bank details, or private messages. "
+    "NEVER transcribe passwords, API keys, bank details, or private messages/whispers. "
     "Return ONLY JSON matching the schema."
 )
 
@@ -144,7 +154,7 @@ class LocalVlmClient:
             "think": self.config.think,
             "keep_alive": self.config.keep_alive,
             "format": schema,
-            "options": {"temperature": 0.0, "num_predict": max(220, self.config.num_predict)},
+            "options": {"temperature": 0.0, "num_predict": max(320, self.config.num_predict)},
             "messages": messages,
         }
 
@@ -182,6 +192,7 @@ class LocalVlmClient:
             prompt_line += f" Window title: {app_title}."
         if user_prompt.strip():
             prompt_line += f" User question: {user_prompt.strip()[:240]}"
+        prompt_line += " Extract 2-4 concrete visible_evidence facts and a dense Traditional Chinese summary (no filler, no Simplified Chinese)."
         parsed, ms = self._call_ollama(
             system_prompt=system_prompt,
             user_text=prompt_line,
@@ -194,7 +205,7 @@ class LocalVlmClient:
         raw_ev = parsed.get("visible_evidence")
         if isinstance(raw_ev, list):
             parsed["visible_evidence"] = [
-                redact_sensitive_text(str(e)).strip()[:80]
+                redact_sensitive_text(str(e)).strip()[:90]
                 for e in raw_ev
                 if isinstance(e, str) and str(e).strip()
             ][:4]
@@ -231,7 +242,8 @@ class LocalVlmClient:
         user_text = (
             f"Identified App/Game: {app_identity or app_title or 'Unknown'}. "
             + (f"Process: {process_name}. " if process_name else "")
-            + f"Follow the {sens_key.upper()} reaction policy strictly."
+            + f"Follow the {sens_key.upper()} reaction policy strictly. "
+            + "Extract 2-4 concrete visible_evidence readings and a dense Traditional Chinese factual summary (no filler, no Simplified Chinese)."
         )
         parsed, ms = self._call_ollama(
             system_prompt=system_prompt,
@@ -245,7 +257,7 @@ class LocalVlmClient:
         raw_ev = parsed.get("visible_evidence")
         if isinstance(raw_ev, list):
             parsed["visible_evidence"] = [
-                redact_sensitive_text(str(e)).strip()[:80]
+                redact_sensitive_text(str(e)).strip()[:90]
                 for e in raw_ev
                 if isinstance(e, str) and str(e).strip()
             ][:4]

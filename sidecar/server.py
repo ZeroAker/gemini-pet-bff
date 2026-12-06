@@ -82,6 +82,7 @@ class VisionServiceContext:
             try:
                 self.settings = load_vision_settings(self.root)
                 self.capturer.config = self.settings.capture
+                self.vlm.config = self.settings.vlm
                 self._settings_mtime = mtime
                 logger.info("Hot-reloaded vision_settings.yaml (%d app_hints)", len(self.settings.app_hints))
             except Exception as exc:
@@ -216,6 +217,7 @@ class VisionServiceContext:
             "app_title": decision.foreground_title,
             "app_identity": effective_identity,
             "process_name": decision.foreground_process,
+            "visible_evidence": parsed.get("visible_evidence", []),
             "summary": parsed.get("summary", ""),
             "mood_hint": parsed.get("mood_hint", "thinking"),
             "resolution": f"{img.width}x{img.height}",
@@ -328,6 +330,7 @@ class VisionServiceContext:
             "app_title": decision.foreground_title,
             "app_identity": effective_identity,
             "process_name": decision.foreground_process,
+            "visible_evidence": parsed.get("visible_evidence", []),
             "summary": parsed.get("summary", ""),
             "keywords": parsed.get("keywords", []),
             "mood_hint": parsed.get("mood_hint", "caring"),

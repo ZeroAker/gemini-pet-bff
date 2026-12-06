@@ -65,6 +65,7 @@ export interface ProactiveVisionCandidate {
   app_title?: string;
   app_identity?: string;
   process_name?: string;
+  visible_evidence?: string[];
   summary?: string;
   keywords?: string[];
   continuity?: ScreenTaskContinuity;
@@ -117,6 +118,7 @@ export interface ScreenContextResult {
   error?: string;
   source?: 'local_vlm' | 'cloud_vision';
   app_title?: string;
+  visible_evidence?: string[];
   summary?: string;
   image_base64?: string;
   image_mime?: 'image/jpeg' | 'image/png' | 'image/webp';

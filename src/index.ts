@@ -171,6 +171,12 @@ app.post('/v1/pet/screen-react', async (c) => {
     c.req.query('uid') ||
     'zero_main';
   const summary = typeof body.summary === 'string' ? body.summary.trim().slice(0, 800) : '';
+  const visibleEvidence = Array.isArray(body.visible_evidence)
+    ? body.visible_evidence
+        .filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
+        .map((e) => e.trim().slice(0, 90))
+        .slice(0, 4)
+    : undefined;
   const appTitle = typeof body.app_title === 'string' ? body.app_title.trim().slice(0, 120) : undefined;
   const appIdentity = typeof body.app_identity === 'string' ? body.app_identity.trim().slice(0, 140) : undefined;
   const processName = typeof body.process_name === 'string' ? body.process_name.trim().slice(0, 64) : undefined;
@@ -229,6 +235,7 @@ app.post('/v1/pet/screen-react', async (c) => {
     appTitle,
     appIdentity,
     processName,
+    visibleEvidence,
     summary,
     keywords,
     continuity,

@@ -1013,6 +1013,7 @@
               app_title: candidate.app_title || '',
               app_identity: candidate.app_identity || '',
               process_name: candidate.process_name || '',
+              visible_evidence: Array.isArray(candidate.visible_evidence) ? candidate.visible_evidence.slice(0, 4) : undefined,
               summary: candidate.summary,
               keywords: Array.isArray(candidate.keywords) ? candidate.keywords.slice(0, 5) : undefined,
               continuity: typeof candidate.continuity === 'string' ? candidate.continuity : undefined,

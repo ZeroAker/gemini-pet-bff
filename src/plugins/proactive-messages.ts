@@ -805,7 +805,7 @@ async function generateAiCareSentence(
   ctx: { userId: string },
   args: Record<string, unknown>
 ): Promise<{ message: string; aiGeneratedSuccess: boolean }> {
-  const fallbackMessage = rule.message || rule.title || '主人～記得休息一下喔！🐾';
+  const fallbackMessage = rule.message || rule.title || '主人～記得抖一抖飲啖水啦！🐾';
   const apiKey = extractGeminiApiKey(ctx, args);
   if (!apiKey) {
     return { message: fallbackMessage, aiGeneratedSuccess: false };
@@ -819,13 +819,14 @@ async function generateAiCareSentence(
         : `閒置滿 ${rule.intervalMinutes} 分鐘關懷`;
 
   const prompt = [
-    '你是一隻溫暖、貼心、有活力的 AI 桌寵，正在主動關心主人。',
+    '你係一隻溫暖、貼心、有活力嘅 AI 桌寵，而家要主動關心主人。',
     `目前時間：${localTimeInfo.dateStr} ${localTimeInfo.timeStr}`,
     `關懷類型：${scheduleLabel}`,
     `主題標題：${rule.title}`,
     `參考提示或備用句子：${fallbackMessage}`,
-    '請根據上述主題與參考提示，即時創作一句自然可愛、符合桌寵性格且不重複的繁體中文主動關懷句子（約 20～60 字，可搭配 1～2 個貼切 Emoji）。',
-    '請直接輸出那句給主人的話，不要加上引號或任何額外說明。',
+    '語言鐵律：全程必須使用「香港繁體中文」＋自然地道香港廣東話口語（嚴禁簡體字、嚴禁國語詞彙如「的/在/嗎/吧/哦/喔」、嚴禁生硬疊字語尾如「架啦/啦嗎/喎咩」；每句最多只用 1 個自然語氣助詞如「喎/啦/呀/㗎」，「㗎」切勿寫錯成「架」）。',
+    '請根據上述主題與參考提示，即時創作一句自然可愛、唔重複嘅廣東話主動關懷句子（約 20～55 字，可配 1～2 個貼切 Emoji）。',
+    '直接輸出嗰句俾主人嘅話，唔好加引號或任何額外說明。',
   ].join('\n');
 
   const controller = new AbortController();

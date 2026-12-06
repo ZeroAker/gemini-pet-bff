@@ -57,7 +57,7 @@ vlm:
   think: false                   # Uses assistant prefill to suppress Qwen3 thinking tokens
   keep_alive: "30m"
   timeout_sec: 18.0
-  num_predict: 280
+  num_predict: 320
 
 # Per-app / per-game custom identity, tags, and VLM focus rules (auto hot-reloads on save!)
 app_hints:
