@@ -46,6 +46,10 @@ export interface ScreenVisionConfig {
   privacyKeywords: string[];
   appHintsFilePath?: string;
   appHintsError?: string;
+  vlmPromptsFilePath?: string;
+  vlmPromptsError?: string;
+  petStyleFilePath?: string;
+  petStyleError?: string;
   appHints?: VisionAppHintRule[];
 }
 
@@ -153,6 +157,18 @@ export interface ElectronPetBridge {
   saveVisionConfig: (cfg: Partial<ScreenVisionConfig>) => Promise<ScreenVisionConfig | null>;
   openVisionHintsFile?: () => Promise<{ ok: boolean; filePath?: string; created?: boolean; error?: string }>;
   reloadVisionHintsFile?: () => Promise<ScreenVisionConfig | null>;
+  openVlmPromptsFile?: () => Promise<{ ok: boolean; filePath?: string; created?: boolean; error?: string }>;
+  openPetStyleFile?: () => Promise<{ ok: boolean; filePath?: string; created?: boolean; error?: string }>;
+  getPetStylePrompt?: () => Promise<{
+    ok: boolean;
+    filePath?: string;
+    error?: string;
+    style?: {
+      cantonese_style_rule?: string;
+      screen_reaction_extra_rule?: string;
+      chat_extra_rule?: string;
+    };
+  } | null>;
   testProactiveVision: () => Promise<ProactiveVisionCandidate & { error?: string; reason?: string }>;
   onProactiveVisionCandidate: (cb: (candidate: ProactiveVisionCandidate) => void) => () => void;
   onVisionConfigUpdated: (cb: (cfg: ScreenVisionConfig) => void) => () => void;

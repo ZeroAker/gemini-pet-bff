@@ -44,6 +44,12 @@ export interface ScreenContextPayload {
   image_mime?: 'image/jpeg' | 'image/png' | 'image/webp';
 }
 
+export interface PetStyleOverride {
+  cantonese_style_rule?: string;
+  screen_reaction_extra_rule?: string;
+  chat_extra_rule?: string;
+}
+
 export interface InteractRequest {
   user_id: string;
   device: {
@@ -56,6 +62,7 @@ export interface InteractRequest {
     sticker_id?: string;
   };
   screen_context?: ScreenContextPayload;
+  style_override?: PetStyleOverride;
   capabilities?: {
     desktop_actions?: boolean;
     desktop_gui?: boolean;

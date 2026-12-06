@@ -934,6 +934,14 @@
       if (screenContext) {
         requestPayload.screen_context = screenContext;
       }
+      if (window.DesktopAdapter && typeof window.DesktopAdapter.getPetStyleOverride === 'function') {
+        try {
+          var desktopStyleOverride = await window.DesktopAdapter.getPetStyleOverride();
+          if (desktopStyleOverride) {
+            requestPayload.style_override = desktopStyleOverride;
+          }
+        } catch (_styleErr) {}
+      }
       var res = await fetch('/v1/pet/interact', {
         method: 'POST',
         headers: {

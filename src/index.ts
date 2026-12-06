@@ -177,6 +177,21 @@ app.post('/v1/pet/screen-react', async (c) => {
         .map((e) => e.trim().slice(0, 90))
         .slice(0, 4)
     : undefined;
+  const rawStyle = body.style_override && typeof body.style_override === 'object'
+    ? (body.style_override as Record<string, unknown>)
+    : undefined;
+  const styleOverride = rawStyle
+    ? {
+        cantonese_style_rule:
+          typeof rawStyle.cantonese_style_rule === 'string'
+            ? rawStyle.cantonese_style_rule.trim().slice(0, 2400) || undefined
+            : undefined,
+        screen_reaction_extra_rule:
+          typeof rawStyle.screen_reaction_extra_rule === 'string'
+            ? rawStyle.screen_reaction_extra_rule.trim().slice(0, 900) || undefined
+            : undefined,
+      }
+    : undefined;
   const appTitle = typeof body.app_title === 'string' ? body.app_title.trim().slice(0, 120) : undefined;
   const appIdentity = typeof body.app_identity === 'string' ? body.app_identity.trim().slice(0, 140) : undefined;
   const processName = typeof body.process_name === 'string' ? body.process_name.trim().slice(0, 64) : undefined;
@@ -246,6 +261,7 @@ app.post('/v1/pet/screen-react', async (c) => {
     recentMemory,
     sensitivity,
     force,
+    styleOverride,
   });
 
   const stickerItem = getBotStickerById(reaction.sticker);

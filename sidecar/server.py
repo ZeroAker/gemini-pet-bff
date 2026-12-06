@@ -24,7 +24,7 @@ from vision.config import (
     parse_app_hints_list,
 )
 from vision.privacy import evaluate_privacy
-from vision.vlm_client import LocalVlmClient
+from vision.vlm_client import LocalVlmClient, get_default_vlm_prompts_dict, normalize_vlm_prompts
 
 logging.basicConfig(
     level=logging.INFO,
@@ -34,7 +34,12 @@ logger = logging.getLogger("vision.server")
 
 
 class VisionServiceContext:
-    def __init__(self, root: Path, app_hints_file: Path | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        app_hints_file: Path | None = None,
+        vlm_prompts_file: Path | None = None,
+    ) -> None:
         self.root = root
         self._settings_path = root / "config" / "vision_settings.yaml"
         self._settings_mtime: float = self._get_settings_mtime()
@@ -44,6 +49,11 @@ class VisionServiceContext:
         self._external_hints: list[AppHintRule] | None = None
         if self._external_hints_path is not None:
             self._load_external_hints_if_needed(force=True)
+        self._external_vlm_prompts_path: Path | None = vlm_prompts_file
+        self._external_vlm_prompts_mtime: float = 0.0
+        self._external_vlm_prompts: dict[str, Any] | None = None
+        if self._external_vlm_prompts_path is not None:
+            self._load_external_vlm_prompts_if_needed(force=True)
         self.capturer = GpuScreenCapturer(self.settings.capture)
         self.vlm = LocalVlmClient(self.settings.vlm)
         self._logs_lock = threading.Lock()
@@ -71,10 +81,39 @@ class VisionServiceContext:
         except Exception as exc:
             logger.warning("Failed to load local app_hints file %s (keeping previous): %s", path, exc)
 
+    def _load_external_vlm_prompts_if_needed(self, force: bool = False) -> None:
+        path = self._external_vlm_prompts_path
+        if path is None:
+            return
+        try:
+            exists = path.exists()
+            mtime = path.stat().st_mtime if exists else -1.0
+            if not force and exists and mtime == self._external_vlm_prompts_mtime:
+                return
+            if not exists:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(
+                    json.dumps(get_default_vlm_prompts_dict(), ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("vlm_prompts JSON must be an object")
+            self._external_vlm_prompts = normalize_vlm_prompts(raw)
+            self._external_vlm_prompts_mtime = path.stat().st_mtime
+            logger.info("Loaded local vlm_prompts file %s", path)
+        except Exception as exc:
+            logger.warning("Failed to load local vlm_prompts file %s (keeping previous): %s", path, exc)
+
     def get_default_hints(self) -> list[AppHintRule]:
         if self._external_hints is not None:
             return self._external_hints
         return self.settings.app_hints
+
+    def get_active_vlm_prompts(self, body_override: Any) -> dict[str, Any] | None:
+        if isinstance(body_override, dict):
+            return normalize_vlm_prompts(body_override)
+        return self._external_vlm_prompts
 
     def reload_settings_if_changed(self) -> None:
         mtime = self._get_settings_mtime()
@@ -88,6 +127,7 @@ class VisionServiceContext:
             except Exception as exc:
                 logger.warning("Failed to hot-reload vision_settings.yaml: %s", exc)
         self._load_external_hints_if_needed()
+        self._load_external_vlm_prompts_if_needed()
 
     def set_latest_frame_b64(self, jpeg_b64: str) -> None:
         try:
@@ -197,6 +237,7 @@ class VisionServiceContext:
             process_name=decision.foreground_process,
             focus_prompt=app_hint.focus_prompt if app_hint else "",
             extra_tags=app_hint.tags if app_hint else None,
+            vlm_prompts=self.get_active_vlm_prompts(body.get("vlm_prompts")),
             ollama_url=str(body.get("ollama_url") or "") or None,
             model=str(body.get("model") or "") or None,
         )
@@ -309,6 +350,7 @@ class VisionServiceContext:
             process_name=decision.foreground_process,
             focus_prompt=app_hint.focus_prompt if app_hint else "",
             extra_tags=app_hint.tags if app_hint else None,
+            vlm_prompts=self.get_active_vlm_prompts(body.get("vlm_prompts")),
             ollama_url=str(body.get("ollama_url") or "") or None,
             model=str(body.get("model") or "") or None,
         )
@@ -603,13 +645,21 @@ def main() -> None:
         default="",
         help="Optional path to local JSON file storing app_hints rules (auto-created if missing)",
     )
+    parser.add_argument(
+        "--vlm-prompts-file",
+        type=str,
+        default="",
+        help="Optional path to local JSON file storing VLM base prompts (auto-created if missing)",
+    )
     args = parser.parse_args()
 
     hints_path_raw = (args.app_hints_file or os.environ.get("VISION_APP_HINTS_FILE") or "").strip()
     app_hints_file = Path(hints_path_raw).expanduser() if hints_path_raw else None
+    vlm_prompts_raw = (args.vlm_prompts_file or os.environ.get("VISION_VLM_PROMPTS_FILE") or "").strip()
+    vlm_prompts_file = Path(vlm_prompts_raw).expanduser() if vlm_prompts_raw else None
 
     root = Path(__file__).resolve().parent
-    ctx = VisionServiceContext(root, app_hints_file=app_hints_file)
+    ctx = VisionServiceContext(root, app_hints_file=app_hints_file, vlm_prompts_file=vlm_prompts_file)
     host = ctx.settings.server.host
     port = args.port or ctx.settings.server.port
     server_ref: list[ThreadingHTTPServer] = []

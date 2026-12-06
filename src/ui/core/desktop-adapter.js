@@ -34,6 +34,8 @@
       var visionHintsPathEl = document.getElementById('visionHintsPath');
       var visionHintsStatusEl = document.getElementById('visionHintsStatus');
       var visionOpenHintsBtnEl = document.getElementById('visionOpenHintsBtn');
+      var visionOpenVlmPromptsBtnEl = document.getElementById('visionOpenVlmPromptsBtn');
+      var visionOpenPetStyleBtnEl = document.getElementById('visionOpenPetStyleBtn');
       var visionReloadHintsBtnEl = document.getElementById('visionReloadHintsBtn');
       var visionSaveHintsBtnEl = document.getElementById('visionSaveHintsBtn');
       var visionDebugBtnEl = document.getElementById('visionDebugBtn');
@@ -992,6 +994,19 @@
         return merged.slice(-6);
       }
 
+      async function getPetStyleOverride() {
+        if (!desktopModeActive || !window.electronPet || typeof window.electronPet.getPetStylePrompt !== 'function') {
+          return undefined;
+        }
+        try {
+          var res = await window.electronPet.getPetStylePrompt();
+          if (res && res.ok && res.style && typeof res.style === 'object') {
+            return res.style;
+          }
+        } catch (_e) {}
+        return undefined;
+      }
+
       async function handleProactiveVisionCandidate(candidate, options) {
         var opts = options || {};
         var forceShow = Boolean(opts.force);
@@ -1002,6 +1017,7 @@
 
         isReactingToScreen = true;
         try {
+          var styleOverride = await getPetStyleOverride();
           var res = await fetch('/v1/pet/screen-react', {
             method: 'POST',
             headers: {
@@ -1023,7 +1039,8 @@
               stay_sec: typeof candidate.stay_sec === 'number' ? Math.max(0, Math.round(candidate.stay_sec)) : undefined,
               recent_memory: buildScreenMemoryPayload(candidate),
               sensitivity: candidate.sensitivity || (cachedVisionConfig && cachedVisionConfig.proactiveSensitivity) || 'balanced',
-              force: forceShow
+              force: forceShow,
+              style_override: styleOverride
             })
           });
           var data = await res.json();
@@ -1114,6 +1131,44 @@
                 if (!visionHintsStatusEl) return;
                 if (res && res.ok) {
                   visionHintsStatusEl.textContent = (res.created ? '✅ 已自動建立並開啟本機規則檔' : '📂 已開啟本機規則檔（改完儲存即自動熱重載）');
+                } else {
+                  visionHintsStatusEl.textContent = '⚠️ 開啟失敗：' + ((res && res.error) || '未知錯誤');
+                }
+              })
+              .catch(function (err) {
+                if (visionHintsStatusEl) {
+                  visionHintsStatusEl.textContent = '⚠️ 開啟失敗：' + (err && err.message ? err.message : String(err));
+                }
+              });
+          };
+        }
+        if (visionOpenVlmPromptsBtnEl) {
+          visionOpenVlmPromptsBtnEl.onclick = function () {
+            if (!window.electronPet || typeof window.electronPet.openVlmPromptsFile !== 'function') return;
+            Promise.resolve(window.electronPet.openVlmPromptsFile())
+              .then(function (res) {
+                if (!visionHintsStatusEl) return;
+                if (res && res.ok) {
+                  visionHintsStatusEl.textContent = (res.created ? '✅ 已自動建立並開啟 VLM 摘要提示詞檔' : '📂 已開啟 VLM 摘要提示詞檔（改完儲存即熱重載）');
+                } else {
+                  visionHintsStatusEl.textContent = '⚠️ 開啟失敗：' + ((res && res.error) || '未知錯誤');
+                }
+              })
+              .catch(function (err) {
+                if (visionHintsStatusEl) {
+                  visionHintsStatusEl.textContent = '⚠️ 開啟失敗：' + (err && err.message ? err.message : String(err));
+                }
+              });
+          };
+        }
+        if (visionOpenPetStyleBtnEl) {
+          visionOpenPetStyleBtnEl.onclick = function () {
+            if (!window.electronPet || typeof window.electronPet.openPetStyleFile !== 'function') return;
+            Promise.resolve(window.electronPet.openPetStyleFile())
+              .then(function (res) {
+                if (!visionHintsStatusEl) return;
+                if (res && res.ok) {
+                  visionHintsStatusEl.textContent = (res.created ? '✅ 已自動建立並開啟桌寵廣東話風格檔' : '📂 已開啟桌寵廣東話風格檔（免部署即刻生效）');
                 } else {
                   visionHintsStatusEl.textContent = '⚠️ 開啟失敗：' + ((res && res.error) || '未知錯誤');
                 }
@@ -1533,6 +1588,7 @@
         onSettingsOpened: onSettingsOpened,
         onSettingsSaved: onSettingsSaved,
         prepareScreenContext: prepareScreenContext,
+        getPetStyleOverride: getPetStyleOverride,
         canExecuteDesktopActions: canExecuteDesktopActions,
         canExecuteDesktopGui: canExecuteDesktopGui,
         executePendingActions: executePendingActions

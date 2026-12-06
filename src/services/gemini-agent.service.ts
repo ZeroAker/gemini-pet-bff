@@ -17,6 +17,7 @@ import type {
   PendingLocalAction,
   PetSkill,
   PetState,
+  PetStyleOverride,
   PetEmotion,
   PetStructuredReply,
   RouteDecision,
@@ -335,6 +336,7 @@ export class GeminiService {
     skills?: Record<string, PetSkill>;
     userStickerId?: string;
     screenContext?: ScreenContextPayload;
+    styleOverride?: PetStyleOverride;
     hasDesktopCapabilities?: boolean;
     hasGuiCapabilities?: boolean;
     waitUntil?: (p: Promise<unknown>) => void;
@@ -412,10 +414,16 @@ export class GeminiService {
         ? `你已習得的技能目錄（僅列摘要，執行相關任務前請先呼叫 skill_view 讀取完整步驟）：\n${skillList.map((s) => `- ${s.name}: ${s.description}`).join('\n')}`
         : '';
 
+    const activeCantoneseRule = params.styleOverride?.cantonese_style_rule?.trim() || HK_CANTONESE_STYLE_RULE;
+    const chatExtraStyleLine = params.styleOverride?.chat_extra_rule?.trim()
+      ? `【本機額外對話風格提示】\n${params.styleOverride.chat_extra_rule.trim()}`
+      : '';
+
     // 靜態不變前綴置頂以最大化 Implicit Cache 命中率；每次請求變動的動態上下文統一置於後半段
     const systemPrompt = [
       '你係一隻具備自我升級能力嘅專屬 AI Agent 桌寵，性格聰明、貼心帶少少俏皮，一直用自然香港廣東話陪喺主人身邊。',
-      HK_CANTONESE_STYLE_RULE,
+      activeCantoneseRule,
+      chatExtraStyleLine,
       lengthGuideline,
       '行為規則、SOP、多工具組合流程或固定格式調整，優先使用 skill_manage 儲存為技能（即時生效）；若需要修改專案程式碼、擴充後端服務／插件或修改 PWA 前端 UI 時才呼叫 request_self_upgrade；詢問升級進度或已安裝插件時，請呼叫 check_upgrade_status。',
       '遇到與已存技能相關的任務時，先呼叫 skill_view 讀取完整步驟再執行；完成複雜任務或被主人糾正流程後，可主動提議或透過 skill_manage 建立/修補技能。',
@@ -783,6 +791,7 @@ export class GeminiService {
     }>;
     sensitivity?: 'quiet' | 'balanced' | 'chatty';
     force?: boolean;
+    styleOverride?: PetStyleOverride;
   }): Promise<{
     should_react: boolean;
     reply: string;
@@ -843,9 +852,15 @@ export class GeminiService {
       })
       .filter(Boolean);
 
+    const activeCantoneseRule = params.styleOverride?.cantonese_style_rule?.trim() || HK_CANTONESE_STYLE_RULE;
+    const screenExtraStyleLine = params.styleOverride?.screen_reaction_extra_rule?.trim()
+      ? `【本機額外畫面反應口吻提示】\n${params.styleOverride.screen_reaction_extra_rule.trim()}`
+      : '';
+
     const systemPrompt = [
       '你係主人電腦桌面上嘅 AI 桌寵。你啱啱望咗一眼主人電腦畫面嘅觀測摘要，要決定係咪喺頭頂彈出一句短小親切或輕輕吐槽嘅香港廣東話漫畫氣泡反應。',
-      HK_CANTONESE_STYLE_RULE,
+      activeCantoneseRule,
+      screenExtraStyleLine,
       personaNote,
       `目前桌寵心情：${params.state.mood}，好感度 ${params.state.affection}/100，活力 ${params.state.energy}/100。`,
       stickerCatalog ? `可用貼圖 id：\n${stickerCatalog}` : '',

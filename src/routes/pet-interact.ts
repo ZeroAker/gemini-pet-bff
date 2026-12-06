@@ -13,8 +13,26 @@ import type {
   InteractResumeRequest,
   LocalActionResult,
   PetState,
+  PetStyleOverride,
   ScreenContextPayload,
 } from '../types';
+
+function sanitizeStyleOverride(raw: unknown): PetStyleOverride | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const src = raw as Record<string, unknown>;
+  const cantonese =
+    typeof src.cantonese_style_rule === 'string' ? src.cantonese_style_rule.trim().slice(0, 2400) : '';
+  const screenExtra =
+    typeof src.screen_reaction_extra_rule === 'string' ? src.screen_reaction_extra_rule.trim().slice(0, 900) : '';
+  const chatExtra =
+    typeof src.chat_extra_rule === 'string' ? src.chat_extra_rule.trim().slice(0, 900) : '';
+  if (!cantonese && !screenExtra && !chatExtra) return undefined;
+  return {
+    ...(cantonese ? { cantonese_style_rule: cantonese } : {}),
+    ...(screenExtra ? { screen_reaction_extra_rule: screenExtra } : {}),
+    ...(chatExtra ? { chat_extra_rule: chatExtra } : {}),
+  };
+}
 
 function sanitizeScreenContext(raw: unknown): ScreenContextPayload | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -179,6 +197,7 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
     ]);
 
     const screenContext = isDesktopClient ? sanitizeScreenContext(body.screen_context) : undefined;
+    const styleOverride = isDesktopClient ? sanitizeStyleOverride(body.style_override) : undefined;
     const hasDesktopCapabilities = Boolean(isDesktopClient && body.capabilities?.desktop_actions);
     const hasGuiCapabilities = Boolean(hasDesktopCapabilities && body.capabilities?.desktop_gui);
 
@@ -194,6 +213,7 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
       dreamProfile,
       skills,
       screenContext,
+      styleOverride,
       hasDesktopCapabilities,
       hasGuiCapabilities,
       stateSvc,

@@ -94,6 +94,49 @@ SENSITIVITY_RULES: dict[str, str] = {
 }
 
 
+DEFAULT_CAPTURE_USER_SUFFIX = (
+    "Extract 2-4 concrete visible_evidence facts and a dense Traditional Chinese summary (no filler, no Simplified Chinese)."
+)
+DEFAULT_PROACTIVE_USER_SUFFIX = (
+    "Extract 2-4 concrete visible_evidence readings and a dense Traditional Chinese factual summary (no filler, no Simplified Chinese)."
+)
+
+
+def _join_prompt_text(raw: Any, fallback: str, max_len: int = 3000) -> str:
+    if isinstance(raw, list):
+        joined = " ".join(str(line).strip() for line in raw if isinstance(line, str) and line.strip())
+        return joined[:max_len] if joined else fallback
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()[:max_len]
+    return fallback
+
+
+def get_default_vlm_prompts_dict() -> dict[str, Any]:
+    return {
+        "capture_system_prompt": [CAPTURE_SYSTEM_PROMPT],
+        "proactive_system_prompt": [PROACTIVE_SYSTEM_PROMPT_BASE],
+        "sensitivity_rules": dict(SENSITIVITY_RULES),
+        "capture_user_suffix": DEFAULT_CAPTURE_USER_SUFFIX,
+        "proactive_user_suffix": DEFAULT_PROACTIVE_USER_SUFFIX,
+    }
+
+
+def normalize_vlm_prompts(raw: Any) -> dict[str, Any]:
+    src = raw if isinstance(raw, dict) else {}
+    src_sens = src.get("sensitivity_rules") if isinstance(src.get("sensitivity_rules"), dict) else {}
+    return {
+        "capture_system_prompt": _join_prompt_text(src.get("capture_system_prompt"), CAPTURE_SYSTEM_PROMPT, 3000),
+        "proactive_system_prompt": _join_prompt_text(src.get("proactive_system_prompt"), PROACTIVE_SYSTEM_PROMPT_BASE, 3000),
+        "sensitivity_rules": {
+            "chatty": _join_prompt_text(src_sens.get("chatty"), SENSITIVITY_RULES["chatty"], 600),
+            "balanced": _join_prompt_text(src_sens.get("balanced"), SENSITIVITY_RULES["balanced"], 600),
+            "quiet": _join_prompt_text(src_sens.get("quiet"), SENSITIVITY_RULES["quiet"], 600),
+        },
+        "capture_user_suffix": _join_prompt_text(src.get("capture_user_suffix"), DEFAULT_CAPTURE_USER_SUFFIX, 400),
+        "proactive_user_suffix": _join_prompt_text(src.get("proactive_user_suffix"), DEFAULT_PROACTIVE_USER_SUFFIX, 400),
+    }
+
+
 class LocalVlmClient:
     """Fast Ollama qwen3-vl client using assistant prefill to suppress thinking tokens."""
 
@@ -179,10 +222,12 @@ class LocalVlmClient:
         process_name: str = "",
         focus_prompt: str = "",
         extra_tags: list[str] | None = None,
+        vlm_prompts: dict[str, Any] | None = None,
         ollama_url: str | None = None,
         model: str | None = None,
     ) -> tuple[dict[str, Any], float]:
-        system_prompt = CAPTURE_SYSTEM_PROMPT
+        prompts = normalize_vlm_prompts(vlm_prompts)
+        system_prompt = prompts["capture_system_prompt"]
         if focus_prompt.strip():
             system_prompt = f"{system_prompt}\nAPP-SPECIFIC FOCUS RULE: {focus_prompt.strip()}"
         prompt_line = f"Identified App/Game: {app_identity or app_title or 'Unknown'}."
@@ -192,7 +237,8 @@ class LocalVlmClient:
             prompt_line += f" Window title: {app_title}."
         if user_prompt.strip():
             prompt_line += f" User question: {user_prompt.strip()[:240]}"
-        prompt_line += " Extract 2-4 concrete visible_evidence facts and a dense Traditional Chinese summary (no filler, no Simplified Chinese)."
+        if prompts["capture_user_suffix"]:
+            prompt_line += f" {prompts['capture_user_suffix']}"
         parsed, ms = self._call_ollama(
             system_prompt=system_prompt,
             user_text=prompt_line,
@@ -232,18 +278,21 @@ class LocalVlmClient:
         process_name: str = "",
         focus_prompt: str = "",
         extra_tags: list[str] | None = None,
+        vlm_prompts: dict[str, Any] | None = None,
         ollama_url: str | None = None,
         model: str | None = None,
     ) -> tuple[dict[str, Any], float]:
-        sens_key = sensitivity if sensitivity in SENSITIVITY_RULES else "balanced"
-        system_prompt = f"{PROACTIVE_SYSTEM_PROMPT_BASE}\n{SENSITIVITY_RULES[sens_key]}"
+        prompts = normalize_vlm_prompts(vlm_prompts)
+        sens_rules = prompts["sensitivity_rules"]
+        sens_key = sensitivity if sensitivity in sens_rules else "balanced"
+        system_prompt = f"{prompts['proactive_system_prompt']}\n{sens_rules[sens_key]}"
         if focus_prompt.strip():
             system_prompt = f"{system_prompt}\nAPP-SPECIFIC FOCUS RULE: {focus_prompt.strip()}"
         user_text = (
             f"Identified App/Game: {app_identity or app_title or 'Unknown'}. "
             + (f"Process: {process_name}. " if process_name else "")
-            + f"Follow the {sens_key.upper()} reaction policy strictly. "
-            + "Extract 2-4 concrete visible_evidence readings and a dense Traditional Chinese factual summary (no filler, no Simplified Chinese)."
+            + f"Follow the {sens_key.upper()} reaction policy strictly."
+            + (f" {prompts['proactive_user_suffix']}" if prompts["proactive_user_suffix"] else "")
         )
         parsed, ms = self._call_ollama(
             system_prompt=system_prompt,
