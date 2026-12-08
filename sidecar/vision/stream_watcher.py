@@ -502,6 +502,28 @@ class StreamWatcher:
                 }
 
             triggered = bool(scout_res.get("trigger")) or force_stage2
+            ctx.record_stream_log(
+                {
+                    "kind": "stream",
+                    "status": "trigger" if triggered else "pass",
+                    "wow_version": wow_version,
+                    "scout_event": scout_res.get("event_type", "none"),
+                    "scout_reason": scout_res.get("reason", ""),
+                    "scout_mode": used_mode,
+                    "scout_ms": round(scout_ms, 1),
+                    "sensitivity": sensitivity,
+                    "app_title": effective_identity or decision.foreground_title,
+                    "hint_matched": app_hint.display_name if app_hint else "",
+                    "resolution": f"{sw}x{sh}",
+                    "frame_diff": round(max(global_diff, roi_diff), 2),
+                    "elapsed_ms": round(scout_ms, 1),
+                    "summary": (
+                        f"⚡ 命中事件 [{scout_res.get('event_type')}]：{scout_res.get('reason') or '交由 Stage 2 4K 精讀'}"
+                        if triggered
+                        else f"略過（{scout_res.get('reason') or '一般畫面無明顯亮點'}）"
+                    ),
+                }
+            )
             if not triggered:
                 return {
                     "ok": True,
@@ -645,7 +667,8 @@ class StreamWatcher:
 
             ctx.record_log(
                 {
-                    "kind": "stream",
+                    "kind": "proactive",
+                    "source": "stream_2stage",
                     "status": "react" if event_payload["should_react"] else "quiet",
                     "frame_id": frame_id,
                     "wow_version": wow_version if use_wow else None,

@@ -78,6 +78,7 @@ class VisionServiceContext:
         self.vlm = LocalVlmClient(self.settings.vlm)
         self._logs_lock = threading.Lock()
         self._logs: deque[dict[str, Any]] = deque(maxlen=40)
+        self._stream_logs: deque[dict[str, Any]] = deque(maxlen=60)
         self._latest_frame_jpeg: bytes | None = None
         self._frame_order: deque[str] = deque()
         self._frame_cache: dict[str, dict[str, Any]] = {}
@@ -168,6 +169,7 @@ class VisionServiceContext:
     def clear_logs(self) -> None:
         with self._logs_lock:
             self._logs.clear()
+            self._stream_logs.clear()
             self._latest_frame_jpeg = None
             self._frame_order.clear()
             self._frame_cache.clear()
@@ -281,9 +283,33 @@ class VisionServiceContext:
                 }
             )
 
+    def record_stream_log(self, entry: dict[str, Any]) -> None:
+        with self._logs_lock:
+            self._stream_logs.appendleft(
+                {
+                    "ts": time.strftime("%H:%M:%S"),
+                    "ts_ms": int(time.time() * 1000),
+                    **entry,
+                }
+            )
+
     def get_logs(self) -> list[dict[str, Any]]:
         with self._logs_lock:
-            return list(self._logs)
+            merged = list(self._logs) + list(self._stream_logs)
+        merged.sort(key=lambda x: int(x.get("ts_ms") or 0), reverse=True)
+        return merged
+
+    def get_log_counts(self) -> dict[str, int]:
+        with self._logs_lock:
+            proactive_cnt = sum(1 for x in self._logs if x.get("kind") == "proactive")
+            capture_cnt = sum(1 for x in self._logs if x.get("kind") == "capture")
+            stream_cnt = len(self._stream_logs)
+        return {
+            "all": proactive_cnt + capture_cnt + stream_cnt,
+            "proactive": proactive_cnt,
+            "stream": stream_cnt,
+            "capture": capture_cnt,
+        }
 
     def close(self) -> None:
         self.stream_watcher.stop()
@@ -787,7 +813,7 @@ def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer
                 self._send_jpeg(raw)
                 return
             if path_only == "/v1/vision/logs":
-                self._send_json(200, {"ok": True, "logs": ctx.get_logs()})
+                self._send_json(200, {"ok": True, "logs": ctx.get_logs(), "counts": ctx.get_log_counts()})
                 return
             if path_only == "/v1/vision/stream/status":
                 self._send_json(200, ctx.stream_watcher.get_status())

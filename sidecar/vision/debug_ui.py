@@ -34,8 +34,13 @@ DEBUG_HTML = """<!DOCTYPE html>
     .badge { padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }
     .b-react, .b-ok { background: rgba(46,204,113,0.2); color: #55efc4; }
     .b-quiet { background: rgba(116,185,255,0.18); color: #74b9ff; }
+    .b-trigger { background: rgba(245,190,65,0.24); color: #ffd76a; }
+    .b-pass { background: rgba(130,150,190,0.16); color: #a7b7d9; }
     .b-skipped_static { background: rgba(255,255,255,0.08); color: #9aa7c7; }
     .b-blocked { background: rgba(231,76,60,0.22); color: #ff7675; }
+    .filter-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+    .filter-btn { background: rgba(255,255,255,0.05); color: #b5c3e3; border: 1px solid rgba(255,255,255,0.12); border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
+    .filter-btn.active { background: rgba(116,185,255,0.24); color: #fff; border-color: rgba(116,185,255,0.65); font-weight: 600; }
     .b-wow { background: rgba(245,190,65,0.22); color: #ffd76a; border: 1px solid rgba(245,190,65,0.4); }
     .app { color: #b8c7e8; font-weight: 600; }
     .summary { font-size: 14px; line-height: 1.5; color: #f4f7ff; margin: 4px 0 8px; }
@@ -108,6 +113,12 @@ DEBUG_HTML = """<!DOCTYPE html>
 
   <!-- TAB 1: LOGS -->
   <div class="tab-pane active" id="tab-logs">
+    <div class="filter-bar" id="logFilterBar">
+      <button type="button" class="filter-btn active" data-filter="all">全部 <span id="cntAll"></span></button>
+      <button type="button" class="filter-btn" data-filter="proactive">💬 PROACTIVE（4K 精讀／主動反應） <span id="cntProactive"></span></button>
+      <button type="button" class="filter-btn" data-filter="stream">📡 STREAM（Stage 1 低清快篩） <span id="cntStream"></span></button>
+      <button type="button" class="filter-btn" data-filter="capture">📸 CAPTURE（手動睇畫面） <span id="cntCapture"></span></button>
+    </div>
     <div class="preview-box" id="previewBox"><img id="previewImg" alt="Latest RAM frame" /></div>
     <div class="list" id="logList"><div class="empty">尚無觀察紀錄，等桌寵主動掃描一次或點擊「測試睇畫面」就會出現。</div></div>
   </div>
@@ -420,6 +431,7 @@ DEBUG_HTML = """<!DOCTYPE html>
     const previewImg = document.getElementById('previewImg');
 
     let latestLogs = [];
+    let activeLogFilter = 'all';
     let wowProfile = { enabled: true, use_hud_strip: true, use_few_shot: true, max_few_shot: 2, characters: [], rois: { forever: {}, retail: {} } };
     let streamState = null;
     let selectedStage1Mode = 'strip_3frame';
@@ -451,6 +463,69 @@ DEBUG_HTML = """<!DOCTYPE html>
       if (previewChk.checked) previewImg.src = '/v1/vision/latest-frame?t=' + Date.now();
     };
 
+    document.querySelectorAll('#logFilterBar .filter-btn').forEach(btn => {
+      btn.onclick = () => {
+        activeLogFilter = btn.dataset.filter || 'all';
+        document.querySelectorAll('#logFilterBar .filter-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderFilteredLogs();
+      };
+    });
+
+    function renderFilteredLogs() {
+      const filtered = latestLogs
+        .map((it, origIdx) => ({ it, origIdx }))
+        .filter(({ it }) => activeLogFilter === 'all' || (it.kind || '') === activeLogFilter);
+      if (!filtered.length) {
+        logList.innerHTML = '<div class="empty">此分類暫無觀察紀錄。</div>';
+        return;
+      }
+      logList.innerHTML = filtered.map(({ it, origIdx }) => {
+        const kws = (it.keywords || []).map(k => `<span class="kw">#${esc(k)}</span>`).join('');
+        const evs = (it.visible_evidence || []).length ? `<div class="ev">🔎 畫面證據：${(it.visible_evidence || []).map(esc).join(' ｜ ')}</div>` : '';
+        const body = it.summary ? `<div class="summary">${esc(it.summary)}</div>` : (it.reason ? `<div class="summary">🛡️ 已略過：${esc(it.reason)}</div>` : `<div class="summary">畫面靜止未變化（diff=${esc(it.frame_diff)}），跳過 VLM。</div>`);
+        let wowChips = '';
+        if (it.wow_state) {
+          const ws = it.wow_state;
+          const p = ws.player_self || {};
+          const t = ws.target_entity || {};
+          wowChips = `<div class="wow-chips">
+            <span class="wchip">🎬 ${esc(ws.scene_mode)}</span>
+            ${ws.zone_name ? `<span class="wchip zone">🗺️ ${esc(ws.zone_name)}</span>` : ''}
+            <span class="wchip player">🧙‍♂️ 主人: ${esc(p.name || '(未讀到)')}${p.hp_pct >= 0 ? ' ' + p.hp_pct + '%' : ''} [${esc(p.status || 'unknown')}]</span>
+            ${t.name ? `<span class="wchip target">🎯 目標(${esc(t.kind)}): ${esc(t.name)}${t.hp_pct >= 0 ? ' ' + t.hp_pct + '%' : ''}</span>` : '<span class="wchip">🎯 無目標</span>'}
+            ${(it.wow_roi_slots || []).length ? `<span class="wchip">📐 ROI: ${esc(it.wow_roi_slots.join(','))}</span>` : ''}
+            ${it.wow_few_shot_count ? `<span class="wchip">📚 Few-Shot: ${it.wow_few_shot_count}</span>` : ''}
+          </div>`;
+        }
+        const correctBtn = it.frame_id
+          ? `<button type="button" onclick="openCorrectModal(${origIdx})" style="margin-left:auto;">✏️ 修正 / 存為 WoW 範例</button>`
+          : '';
+        const scoutBadge = it.kind === 'proactive' && it.scout_event
+          ? `<span class="badge b-trigger">⚡ 由 STREAM 觸發: ${esc(it.scout_event)} (${esc(it.scout_ms || 0)}ms · ${esc(it.scout_mode || '')})</span>`
+          : (it.kind === 'stream' && it.scout_mode ? `<span class="badge b-quiet">${esc(it.scout_mode)}</span>` : '');
+        return `<div class="card">
+          <div class="row">
+            <span class="meta">${esc(it.ts)}</span>
+            <span class="badge b-${esc(it.status)}">${esc((it.kind || '').toUpperCase())} · ${esc((it.status || '').toUpperCase())}</span>
+            ${it.wow_version ? `<span class="badge b-wow">⚔️ WoW ${esc(it.wow_version.toUpperCase())}</span>` : ''}
+            ${scoutBadge}
+            ${it.hint_matched ? `<span class="badge b-quiet">🏷️ ${esc(it.hint_matched)}</span>` : ''}
+            ${it.sensitivity ? `<span class="meta">mode: ${esc(it.sensitivity)}</span>` : ''}
+            ${it.resolution ? `<span class="meta">${esc(it.resolution)}</span>` : ''}
+            ${it.elapsed_ms ? `<span class="meta">${esc(it.elapsed_ms)} ms</span>` : ''}
+            ${it.mood_hint ? `<span class="meta">mood: ${esc(it.mood_hint)}</span>` : ''}
+            ${correctBtn}
+          </div>
+          <div class="app">${esc(it.app_title || '(無視窗標題)')}</div>
+          ${wowChips}
+          ${evs}
+          ${body}
+          ${kws ? `<div class="kws">${kws}</div>` : ''}
+        </div>`;
+      }).join('');
+    }
+
     async function loadLogs() {
       try {
         const [stRes, lgRes] = await Promise.all([fetch('/v1/vision/status'), fetch('/v1/vision/logs')]);
@@ -462,54 +537,12 @@ DEBUG_HTML = """<!DOCTYPE html>
           loadStreamStatus(false);
         }
         latestLogs = lg.logs || [];
-        if (!latestLogs.length) {
-          logList.innerHTML = '<div class="empty">尚無觀察紀錄，等桌寵主動掃描一次或點擊「測試睇畫面」就會出現。</div>';
-          return;
-        }
-        logList.innerHTML = latestLogs.map((it, idx) => {
-          const kws = (it.keywords || []).map(k => `<span class="kw">#${esc(k)}</span>`).join('');
-          const evs = (it.visible_evidence || []).length ? `<div class="ev">🔎 畫面證據：${(it.visible_evidence || []).map(esc).join(' ｜ ')}</div>` : '';
-          const body = it.summary ? `<div class="summary">${esc(it.summary)}</div>` : (it.reason ? `<div class="summary">🛡️ 已略過：${esc(it.reason)}</div>` : `<div class="summary">畫面靜止未變化（diff=${esc(it.frame_diff)}），跳過 VLM。</div>`);
-          let wowChips = '';
-          if (it.wow_state) {
-            const ws = it.wow_state;
-            const p = ws.player_self || {};
-            const t = ws.target_entity || {};
-            wowChips = `<div class="wow-chips">
-              <span class="wchip">🎬 ${esc(ws.scene_mode)}</span>
-              ${ws.zone_name ? `<span class="wchip zone">🗺️ ${esc(ws.zone_name)}</span>` : ''}
-              <span class="wchip player">🧙‍♂️ 主人: ${esc(p.name || '(未讀到)')}${p.hp_pct >= 0 ? ' ' + p.hp_pct + '%' : ''} [${esc(p.status || 'unknown')}]</span>
-              ${t.name ? `<span class="wchip target">🎯 目標(${esc(t.kind)}): ${esc(t.name)}${t.hp_pct >= 0 ? ' ' + t.hp_pct + '%' : ''}</span>` : '<span class="wchip">🎯 無目標</span>'}
-              ${(it.wow_roi_slots || []).length ? `<span class="wchip">📐 ROI: ${esc(it.wow_roi_slots.join(','))}</span>` : ''}
-              ${it.wow_few_shot_count ? `<span class="wchip">📚 Few-Shot: ${it.wow_few_shot_count}</span>` : ''}
-            </div>`;
-          }
-          const correctBtn = it.frame_id
-            ? `<button type="button" onclick="openCorrectModal(${idx})" style="margin-left:auto;">✏️ 修正 / 存為 WoW 範例</button>`
-            : '';
-          const scoutBadge = it.scout_event
-            ? `<span class="badge b-ok">⚡ Stage1:${esc(it.scout_event)} (${esc(it.scout_ms || 0)}ms · ${esc(it.scout_mode || '')})</span>`
-            : '';
-          return `<div class="card">
-            <div class="row">
-              <span class="meta">${esc(it.ts)}</span>
-              <span class="badge b-${esc(it.status)}">${esc((it.kind || '').toUpperCase())} · ${esc((it.status || '').toUpperCase())}</span>
-              ${it.wow_version ? `<span class="badge b-wow">⚔️ WoW ${esc(it.wow_version.toUpperCase())}</span>` : ''}
-              ${scoutBadge}
-              ${it.hint_matched ? `<span class="badge b-quiet">🏷️ ${esc(it.hint_matched)}</span>` : ''}
-              ${it.sensitivity ? `<span class="meta">mode: ${esc(it.sensitivity)}</span>` : ''}
-              ${it.resolution ? `<span class="meta">${esc(it.resolution)}</span>` : ''}
-              ${it.elapsed_ms ? `<span class="meta">${esc(it.elapsed_ms)} ms</span>` : ''}
-              ${it.mood_hint ? `<span class="meta">mood: ${esc(it.mood_hint)}</span>` : ''}
-              ${correctBtn}
-            </div>
-            <div class="app">${esc(it.app_title || '(無視窗標題)')}</div>
-            ${wowChips}
-            ${evs}
-            ${body}
-            ${kws ? `<div class="kws">${kws}</div>` : ''}
-          </div>`;
-        }).join('');
+        const c = lg.counts || {};
+        document.getElementById('cntAll').textContent = `(${c.all ?? latestLogs.length})`;
+        document.getElementById('cntProactive').textContent = `(${c.proactive ?? 0})`;
+        document.getElementById('cntStream').textContent = `(${c.stream ?? 0})`;
+        document.getElementById('cntCapture').textContent = `(${c.capture ?? 0})`;
+        renderFilteredLogs();
       } catch (e) {
         statusLine.textContent = '無法連線至 Sidecar：' + e.message;
       }
