@@ -25,6 +25,7 @@ class CapturedImage:
     encode_ms: float
     frame_diff: float
     crop_applied: bool
+    raw_bgr: np.ndarray | None = None
 
 
 class GpuScreenCapturer:
@@ -140,6 +141,7 @@ class GpuScreenCapturer:
         max_height_override: int | None = None,
         crop_mode_override: str | None = None,
         check_diff: bool = False,
+        include_raw_bgr: bool = False,
     ) -> CapturedImage:
         with self._lock:
             t0 = time.perf_counter()
@@ -177,4 +179,5 @@ class GpuScreenCapturer:
                 encode_ms=encode_ms,
                 frame_diff=diff,
                 crop_applied=cropped,
+                raw_bgr=processed if include_raw_bgr else None,
             )

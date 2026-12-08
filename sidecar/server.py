@@ -9,6 +9,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,8 +24,16 @@ from vision.config import (
     match_app_hint,
     parse_app_hints_list,
 )
+from vision.debug_ui import DEBUG_HTML
 from vision.privacy import evaluate_privacy
 from vision.vlm_client import LocalVlmClient, get_default_vlm_prompts_dict, normalize_vlm_prompts
+from vision.wow_vision import (
+    WowGoldenSampleStore,
+    WowProfileStore,
+    build_wow_composite_image,
+    detect_wow_version,
+    sanitize_wow_profile,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -39,8 +48,15 @@ class VisionServiceContext:
         root: Path,
         app_hints_file: Path | None = None,
         vlm_prompts_file: Path | None = None,
+        workspace_dir: Path | None = None,
     ) -> None:
         self.root = root
+        if workspace_dir is not None:
+            self.workspace_dir = workspace_dir
+        elif app_hints_file is not None:
+            self.workspace_dir = app_hints_file.parent
+        else:
+            self.workspace_dir = Path.home() / "Documents" / "GeminiPetWorkspace"
         self._settings_path = root / "config" / "vision_settings.yaml"
         self._settings_mtime: float = self._get_settings_mtime()
         self.settings: VisionSettings = load_vision_settings(root)
@@ -54,11 +70,16 @@ class VisionServiceContext:
         self._external_vlm_prompts: dict[str, Any] | None = None
         if self._external_vlm_prompts_path is not None:
             self._load_external_vlm_prompts_if_needed(force=True)
+        self.wow_profile = WowProfileStore(self.workspace_dir)
+        self.wow_samples = WowGoldenSampleStore(self.workspace_dir)
         self.capturer = GpuScreenCapturer(self.settings.capture)
         self.vlm = LocalVlmClient(self.settings.vlm)
         self._logs_lock = threading.Lock()
         self._logs: deque[dict[str, Any]] = deque(maxlen=40)
         self._latest_frame_jpeg: bytes | None = None
+        self._frame_order: deque[str] = deque()
+        self._frame_cache: dict[str, dict[str, Any]] = {}
+        self._max_cached_frames = 20
 
     def _get_settings_mtime(self) -> float:
         try:
@@ -145,6 +166,107 @@ class VisionServiceContext:
         with self._logs_lock:
             self._logs.clear()
             self._latest_frame_jpeg = None
+            self._frame_order.clear()
+            self._frame_cache.clear()
+
+    def store_cached_frame(
+        self,
+        *,
+        composite_b64: str,
+        raw_b64: str | None = None,
+        raw_bgr: Any = None,
+        wow_version: str | None = None,
+        app_title: str = "",
+        width: int = 0,
+        height: int = 0,
+    ) -> str:
+        frame_id = f"f_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
+        comp_bytes = base64.b64decode(composite_b64)
+        raw_bytes = base64.b64decode(raw_b64) if raw_b64 else comp_bytes
+        with self._logs_lock:
+            self._latest_frame_jpeg = comp_bytes
+            self._frame_cache[frame_id] = {
+                "composite_jpeg": comp_bytes,
+                "raw_jpeg": raw_bytes,
+                "raw_bgr": raw_bgr,
+                "wow_version": wow_version,
+                "app_title": app_title,
+                "width": width,
+                "height": height,
+            }
+            self._frame_order.append(frame_id)
+            while len(self._frame_order) > self._max_cached_frames:
+                old_id = self._frame_order.popleft()
+                self._frame_cache.pop(old_id, None)
+        return frame_id
+
+    def get_cached_frame(self, frame_id: str) -> dict[str, Any] | None:
+        with self._logs_lock:
+            return self._frame_cache.get(frame_id)
+
+    def handle_wow_capture_cal(self, body: dict[str, Any]) -> dict[str, Any]:
+        self.reload_settings_if_changed()
+        extra_kw = body.get("privacy_keywords") if isinstance(body.get("privacy_keywords"), list) else None
+        decision = evaluate_privacy(self.settings.privacy, extra_keywords=extra_kw)
+        if decision.blocked:
+            return {"ok": False, "blocked": True, "reason": decision.reason, "app_title": decision.foreground_title}
+
+        img = self.capturer.capture(
+            decision,
+            detail=True,
+            max_width_override=1920,
+            max_height_override=1080,
+            crop_mode_override=self.settings.capture.crop_mode,
+            check_diff=False,
+            include_raw_bgr=True,
+        )
+        wow_ver = detect_wow_version(decision.foreground_process, decision.foreground_exe_path, decision.foreground_title)
+        frame_id = self.store_cached_frame(
+            composite_b64=img.jpeg_b64,
+            raw_b64=img.jpeg_b64,
+            raw_bgr=img.raw_bgr,
+            wow_version=wow_ver,
+            app_title=decision.foreground_title,
+            width=img.width,
+            height=img.height,
+        )
+        return {
+            "ok": True,
+            "frame_id": frame_id,
+            "wow_version": wow_ver,
+            "app_title": decision.foreground_title,
+            "process_name": decision.foreground_process,
+            "width": img.width,
+            "height": img.height,
+        }
+
+    def handle_wow_preview_composite(self, body: dict[str, Any]) -> dict[str, Any]:
+        frame_id = str(body.get("frame_id") or "").strip()
+        cached = self.get_cached_frame(frame_id)
+        if not cached:
+            return {"ok": False, "error": "找不到快取畫面（可能已被清除）"}
+        raw_bgr = cached.get("raw_bgr")
+        if raw_bgr is None:
+            import cv2
+            import numpy as np
+
+            arr = np.frombuffer(cached["raw_jpeg"], dtype=np.uint8)
+            raw_bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if raw_bgr is None:
+            return {"ok": False, "error": "無法解碼快取畫面"}
+
+        tmp_profile = sanitize_wow_profile({"rois": {"forever": body.get("rois") or {}}})
+        rois = tmp_profile["rois"]["forever"]
+        use_strip = bool(body.get("use_hud_strip", True))
+        b64, w, h, slots = build_wow_composite_image(
+            raw_bgr,
+            rois,
+            overview_max_width=1440,
+            overview_max_height=810,
+            jpeg_quality=84,
+            use_hud_strip=use_strip,
+        )
+        return {"ok": True, "image_base64": b64, "width": w, "height": h, "active_slots": slots}
 
     def record_log(self, entry: dict[str, Any]) -> None:
         with self._logs_lock:
@@ -194,6 +316,14 @@ class VisionServiceContext:
             self.record_log({"kind": "capture", "status": "blocked", "app_title": decision.foreground_title, "reason": decision.reason, "elapsed_ms": res["elapsed_ms"]})
             return res
 
+        wow_version = detect_wow_version(
+            decision.foreground_process,
+            decision.foreground_exe_path,
+            decision.foreground_title,
+        )
+        wow_profile = self.wow_profile.load() if wow_version else None
+        use_wow = bool(wow_version and wow_profile and wow_profile.get("enabled", True))
+
         img = self.capturer.capture(
             decision,
             detail=detail,
@@ -201,6 +331,7 @@ class VisionServiceContext:
             max_height_override=int(max_h) if isinstance(max_h, (int, float)) and max_h > 0 else None,
             crop_mode_override=str(crop_mode) if crop_mode else None,
             check_diff=False,
+            include_raw_bgr=use_wow,
         )
 
         # If caller explicitly requests cloud_vision, return the privacy-cropped JPEG without running local VLM
@@ -228,31 +359,84 @@ class VisionServiceContext:
             else (app_hint.display_name if app_hint and app_hint.display_name else decision.foreground_app_identity)
         )
 
-        self.set_latest_frame_b64(img.jpeg_b64)
-        parsed, vlm_ms = self.vlm.analyze_capture(
-            img.jpeg_b64,
-            decision.foreground_title,
-            user_prompt,
-            app_identity=effective_identity,
-            process_name=decision.foreground_process,
-            focus_prompt=app_hint.focus_prompt if app_hint else "",
-            extra_tags=app_hint.tags if app_hint else None,
-            vlm_prompts=self.get_active_vlm_prompts(body.get("vlm_prompts")),
-            ollama_url=str(body.get("ollama_url") or "") or None,
-            model=str(body.get("model") or "") or None,
-        )
+        vlm_img_b64 = img.jpeg_b64
+        vlm_w, vlm_h = img.width, img.height
+        wow_roi_slots: list[str] = []
+        wow_few_shot_count = 0
+
+        if use_wow and wow_version and wow_profile is not None:
+            ver_rois = (wow_profile.get("rois") or {}).get(wow_version) or {}
+            if ver_rois and img.raw_bgr is not None:
+                vlm_img_b64, vlm_w, vlm_h, wow_roi_slots = build_wow_composite_image(
+                    img.raw_bgr,
+                    ver_rois,
+                    overview_max_width=min(1600, img.width),
+                    overview_max_height=min(900, img.height),
+                    jpeg_quality=self.settings.capture.jpeg_quality,
+                    use_hud_strip=bool(wow_profile.get("use_hud_strip", True)),
+                )
+            few_shots = (
+                self.wow_samples.select_few_shot(wow_version, int(wow_profile.get("max_few_shot", 2)))
+                if wow_profile.get("use_few_shot", True)
+                else []
+            )
+            wow_few_shot_count = len(few_shots)
+            frame_id = self.store_cached_frame(
+                composite_b64=vlm_img_b64,
+                raw_b64=img.jpeg_b64,
+                raw_bgr=img.raw_bgr,
+                wow_version=wow_version,
+                app_title=effective_identity or decision.foreground_title,
+                width=vlm_w,
+                height=vlm_h,
+            )
+            parsed, vlm_ms = self.vlm.analyze_wow(
+                vlm_img_b64,
+                wow_version=wow_version,
+                profile=wow_profile,
+                active_roi_slots=wow_roi_slots,
+                few_shot_samples=few_shots,
+                proactive=False,
+                user_prompt=user_prompt,
+                vlm_prompts=self.get_active_vlm_prompts(body.get("vlm_prompts")),
+                ollama_url=str(body.get("ollama_url") or "") or None,
+                model=str(body.get("model") or "") or None,
+            )
+        else:
+            frame_id = self.store_cached_frame(
+                composite_b64=img.jpeg_b64,
+                raw_b64=img.jpeg_b64,
+                wow_version=wow_version,
+                app_title=effective_identity or decision.foreground_title,
+                width=img.width,
+                height=img.height,
+            )
+            parsed, vlm_ms = self.vlm.analyze_capture(
+                img.jpeg_b64,
+                decision.foreground_title,
+                user_prompt,
+                app_identity=effective_identity,
+                process_name=decision.foreground_process,
+                focus_prompt=app_hint.focus_prompt if app_hint else "",
+                extra_tags=app_hint.tags if app_hint else None,
+                vlm_prompts=self.get_active_vlm_prompts(body.get("vlm_prompts")),
+                ollama_url=str(body.get("ollama_url") or "") or None,
+                model=str(body.get("model") or "") or None,
+            )
+
         total_ms = (time.perf_counter() - t0) * 1000.0
         logger.info(
-            "capture [%dms | cap=%.1fms vlm=%.0fms | %dx%d crop=%s] app=%r",
+            "capture [%dms | cap=%.1fms vlm=%.0fms | %dx%d crop=%s wow=%s] app=%r",
             int(total_ms),
             img.capture_ms,
             vlm_ms,
-            img.width,
-            img.height,
+            vlm_w,
+            vlm_h,
             img.crop_applied,
+            wow_version if use_wow else "-",
             effective_identity[:40],
         )
-        result = {
+        result: dict[str, Any] = {
             "ok": True,
             "source": "local_vlm",
             "app_title": decision.foreground_title,
@@ -261,14 +445,22 @@ class VisionServiceContext:
             "visible_evidence": parsed.get("visible_evidence", []),
             "summary": parsed.get("summary", ""),
             "mood_hint": parsed.get("mood_hint", "thinking"),
-            "resolution": f"{img.width}x{img.height}",
+            "resolution": f"{vlm_w}x{vlm_h}",
             "crop_applied": img.crop_applied,
             "elapsed_ms": round(total_ms, 1),
         }
+        if use_wow and wow_version:
+            result["wow_version"] = wow_version
+            result["wow_state"] = parsed.get("wow_state")
         self.record_log(
             {
                 "kind": "capture",
                 "status": "ok",
+                "frame_id": frame_id,
+                "wow_version": wow_version if use_wow else None,
+                "wow_state": parsed.get("wow_state") if use_wow else None,
+                "wow_roi_slots": wow_roi_slots,
+                "wow_few_shot_count": wow_few_shot_count,
                 "app_title": effective_identity or decision.foreground_title,
                 "exe_path": decision.foreground_exe_path,
                 "hint_matched": app_hint.display_name if app_hint else "",
@@ -307,6 +499,14 @@ class VisionServiceContext:
             self.record_log({"kind": "proactive", "status": "blocked", "app_title": decision.foreground_title, "reason": decision.reason, "elapsed_ms": res["elapsed_ms"]})
             return res
 
+        wow_version = detect_wow_version(
+            decision.foreground_process,
+            decision.foreground_exe_path,
+            decision.foreground_title,
+        )
+        wow_profile = self.wow_profile.load() if wow_version else None
+        use_wow = bool(wow_version and wow_profile and wow_profile.get("enabled", True))
+
         img = self.capturer.capture(
             decision,
             detail=False,
@@ -314,6 +514,7 @@ class VisionServiceContext:
             max_height_override=int(max_h) if isinstance(max_h, (int, float)) and max_h > 0 else None,
             crop_mode_override=str(crop_mode) if crop_mode else None,
             check_diff=True,
+            include_raw_bgr=use_wow,
         )
 
         # Skip Ollama completely if the screen has not meaningfully changed (0 GPU waste)
@@ -341,32 +542,85 @@ class VisionServiceContext:
             else (app_hint.display_name if app_hint and app_hint.display_name else decision.foreground_app_identity)
         )
 
-        self.set_latest_frame_b64(img.jpeg_b64)
-        parsed, vlm_ms = self.vlm.analyze_proactive(
-            img.jpeg_b64,
-            decision.foreground_title,
-            sensitivity,
-            app_identity=effective_identity,
-            process_name=decision.foreground_process,
-            focus_prompt=app_hint.focus_prompt if app_hint else "",
-            extra_tags=app_hint.tags if app_hint else None,
-            vlm_prompts=self.get_active_vlm_prompts(body.get("vlm_prompts")),
-            ollama_url=str(body.get("ollama_url") or "") or None,
-            model=str(body.get("model") or "") or None,
-        )
+        vlm_img_b64 = img.jpeg_b64
+        vlm_w, vlm_h = img.width, img.height
+        wow_roi_slots: list[str] = []
+        wow_few_shot_count = 0
+
+        if use_wow and wow_version and wow_profile is not None:
+            ver_rois = (wow_profile.get("rois") or {}).get(wow_version) or {}
+            if ver_rois and img.raw_bgr is not None:
+                vlm_img_b64, vlm_w, vlm_h, wow_roi_slots = build_wow_composite_image(
+                    img.raw_bgr,
+                    ver_rois,
+                    overview_max_width=min(1440, img.width),
+                    overview_max_height=min(810, img.height),
+                    jpeg_quality=self.settings.capture.jpeg_quality,
+                    use_hud_strip=bool(wow_profile.get("use_hud_strip", True)),
+                )
+            few_shots = (
+                self.wow_samples.select_few_shot(wow_version, int(wow_profile.get("max_few_shot", 2)))
+                if wow_profile.get("use_few_shot", True)
+                else []
+            )
+            wow_few_shot_count = len(few_shots)
+            frame_id = self.store_cached_frame(
+                composite_b64=vlm_img_b64,
+                raw_b64=img.jpeg_b64,
+                raw_bgr=img.raw_bgr,
+                wow_version=wow_version,
+                app_title=effective_identity or decision.foreground_title,
+                width=vlm_w,
+                height=vlm_h,
+            )
+            parsed, vlm_ms = self.vlm.analyze_wow(
+                vlm_img_b64,
+                wow_version=wow_version,
+                profile=wow_profile,
+                active_roi_slots=wow_roi_slots,
+                few_shot_samples=few_shots,
+                proactive=True,
+                sensitivity=sensitivity,
+                vlm_prompts=self.get_active_vlm_prompts(body.get("vlm_prompts")),
+                ollama_url=str(body.get("ollama_url") or "") or None,
+                model=str(body.get("model") or "") or None,
+            )
+        else:
+            frame_id = self.store_cached_frame(
+                composite_b64=img.jpeg_b64,
+                raw_b64=img.jpeg_b64,
+                wow_version=wow_version,
+                app_title=effective_identity or decision.foreground_title,
+                width=img.width,
+                height=img.height,
+            )
+            parsed, vlm_ms = self.vlm.analyze_proactive(
+                img.jpeg_b64,
+                decision.foreground_title,
+                sensitivity,
+                app_identity=effective_identity,
+                process_name=decision.foreground_process,
+                focus_prompt=app_hint.focus_prompt if app_hint else "",
+                extra_tags=app_hint.tags if app_hint else None,
+                vlm_prompts=self.get_active_vlm_prompts(body.get("vlm_prompts")),
+                ollama_url=str(body.get("ollama_url") or "") or None,
+                model=str(body.get("model") or "") or None,
+            )
+
         total_ms = (time.perf_counter() - t0) * 1000.0
         logger.info(
-            "proactive [%dms | cap=%.1fms vlm=%.0fms | %dx%d diff=%.1f] react=%s app=%r",
+            "proactive [%dms | cap=%.1fms vlm=%.0fms | %dx%d diff=%.1f wow=%s] react=%s app=%r",
             int(total_ms),
             img.capture_ms,
             vlm_ms,
-            img.width,
-            img.height,
+            vlm_w,
+            vlm_h,
             img.frame_diff,
+            wow_version if use_wow else "-",
             parsed.get("should_react"),
             effective_identity[:40],
         )
-        result = {
+        result: dict[str, Any] = {
             "ok": True,
             "should_react": bool(parsed.get("should_react", False)),
             "app_title": decision.foreground_title,
@@ -376,14 +630,22 @@ class VisionServiceContext:
             "summary": parsed.get("summary", ""),
             "keywords": parsed.get("keywords", []),
             "mood_hint": parsed.get("mood_hint", "caring"),
-            "resolution": f"{img.width}x{img.height}",
+            "resolution": f"{vlm_w}x{vlm_h}",
             "crop_applied": img.crop_applied,
             "elapsed_ms": round(total_ms, 1),
         }
+        if use_wow and wow_version:
+            result["wow_version"] = wow_version
+            result["wow_state"] = parsed.get("wow_state")
         self.record_log(
             {
                 "kind": "proactive",
                 "status": "react" if result["should_react"] else "quiet",
+                "frame_id": frame_id,
+                "wow_version": wow_version if use_wow else None,
+                "wow_state": parsed.get("wow_state") if use_wow else None,
+                "wow_roi_slots": wow_roi_slots,
+                "wow_few_shot_count": wow_few_shot_count,
                 "sensitivity": sensitivity,
                 "app_title": effective_identity or decision.foreground_title,
                 "exe_path": decision.foreground_exe_path,
@@ -437,113 +699,6 @@ def _start_parent_watchdog(parent_pid: int, server: ThreadingHTTPServer) -> None
     threading.Thread(target=_watch, name="parent-watchdog", daemon=True).start()
 
 
-DEBUG_HTML = """<!DOCTYPE html>
-<html lang="zh-Hant">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Local GPU Vision Debug</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0f121d; color: #e8eeff; padding: 18px; }
-    .top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.1); }
-    .title { font-size: 18px; font-weight: 700; }
-    .meta { font-size: 12px; color: #9aa7c7; font-family: ui-monospace, Consolas, monospace; }
-    .actions { display: flex; gap: 8px; align-items: center; }
-    button { background: rgba(116,185,255,0.16); color: #dfeaff; border: 1px solid rgba(116,185,255,0.35); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
-    button:hover { background: rgba(116,185,255,0.28); }
-    .list { display: flex; flex-direction: column; gap: 10px; max-width: 980px; }
-    .card { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09); border-radius: 12px; padding: 12px 14px; }
-    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; font-size: 12px; }
-    .badge { padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 11px; }
-    .b-react, .b-ok { background: rgba(46,204,113,0.2); color: #55efc4; }
-    .b-quiet { background: rgba(116,185,255,0.18); color: #74b9ff; }
-    .b-skipped_static { background: rgba(255,255,255,0.08); color: #9aa7c7; }
-    .b-blocked { background: rgba(231,76,60,0.22); color: #ff7675; }
-    .app { color: #b8c7e8; font-weight: 600; }
-    .summary { font-size: 14px; line-height: 1.5; color: #f4f7ff; margin: 4px 0 8px; }
-    .kws { display: flex; gap: 6px; flex-wrap: wrap; }
-    .kw { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(162,155,254,0.18); color: #c7c2ff; font-family: ui-monospace, Consolas, monospace; }
-    .ev { font-size: 12px; color: #9ee6c2; background: rgba(46,204,113,0.08); border-left: 2px solid #2ecc71; padding: 4px 8px; margin: 4px 0 6px; border-radius: 4px; }
-    .preview-box { margin-bottom: 14px; display: none; }
-    .preview-box img { max-width: 560px; width: 100%; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); }
-    .empty { color: #8c98b8; padding: 24px 0; }
-  </style>
-</head>
-<body>
-  <div class="top">
-    <div>
-      <div class="title">👁️ Local GPU Vision — 即時觀察日誌（Visual Grounding · 零落碟）</div>
-      <div class="meta" id="statusLine">載入狀態中...</div>
-    </div>
-    <div class="actions">
-      <label class="meta"><input type="checkbox" id="previewChk" /> 顯示最新一幀（純 RAM）</label>
-      <label class="meta"><input type="checkbox" id="autoChk" checked /> 每 2 秒自動刷新</label>
-      <button id="refreshBtn">立即刷新</button>
-      <button id="clearBtn">清空紀錄</button>
-    </div>
-  </div>
-  <div class="preview-box" id="previewBox"><img id="previewImg" alt="Latest RAM frame" /></div>
-  <div class="list" id="logList"><div class="empty">尚無觀察紀錄，等桌寵主動掃描一次或點擊「測試主動視覺」就會出現。</div></div>
-  <script>
-    const statusLine = document.getElementById('statusLine');
-    const logList = document.getElementById('logList');
-    const autoChk = document.getElementById('autoChk');
-    const previewChk = document.getElementById('previewChk');
-    const previewBox = document.getElementById('previewBox');
-    const previewImg = document.getElementById('previewImg');
-    function esc(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
-    previewChk.onchange = () => {
-      previewBox.style.display = previewChk.checked ? 'block' : 'none';
-      if (previewChk.checked) previewImg.src = '/v1/vision/latest-frame?t=' + Date.now();
-    };
-    async function load() {
-      try {
-        const [stRes, lgRes] = await Promise.all([fetch('/v1/vision/status'), fetch('/v1/vision/logs')]);
-        const st = await stRes.json();
-        const lg = await lgRes.json();
-        statusLine.textContent = `Model: ${st.model} | Backend: ${st.captureBackend} | Crop: ${st.cropMode} | Ollama: ${st.online ? 'ONLINE' : 'OFFLINE'}`;
-        if (previewChk.checked) previewImg.src = '/v1/vision/latest-frame?t=' + Date.now();
-        const items = lg.logs || [];
-        if (!items.length) {
-          logList.innerHTML = '<div class="empty">尚無觀察紀錄，等桌寵主動掃描一次或點擊「測試主動視覺」就會出現。</div>';
-          return;
-        }
-        logList.innerHTML = items.map(it => {
-          const kws = (it.keywords || []).map(k => `<span class="kw">#${esc(k)}</span>`).join('');
-          const evs = (it.visible_evidence || []).length ? `<div class="ev">🔎 畫面證據：${(it.visible_evidence || []).map(esc).join(' ｜ ')}</div>` : '';
-          const body = it.summary ? `<div class="summary">${esc(it.summary)}</div>` : (it.reason ? `<div class="summary">🛡️ 已略過：${esc(it.reason)}</div>` : `<div class="summary">畫面靜止未變化（diff=${esc(it.frame_diff)}），跳過 VLM。</div>`);
-          return `<div class="card">
-            <div class="row">
-              <span class="meta">${esc(it.ts)}</span>
-              <span class="badge b-${esc(it.status)}">${esc((it.kind || '').toUpperCase())} · ${esc((it.status || '').toUpperCase())}</span>
-              ${it.hint_matched ? `<span class="badge b-quiet">🏷️ ${esc(it.hint_matched)}</span>` : ''}
-              ${it.sensitivity ? `<span class="meta">mode: ${esc(it.sensitivity)}</span>` : ''}
-              ${it.resolution ? `<span class="meta">${esc(it.resolution)}</span>` : ''}
-              ${it.elapsed_ms ? `<span class="meta">${esc(it.elapsed_ms)} ms</span>` : ''}
-              ${it.mood_hint ? `<span class="meta">mood: ${esc(it.mood_hint)}</span>` : ''}
-            </div>
-            <div class="app">${esc(it.app_title || '(無視窗標題)')}</div>
-            ${it.exe_path ? `<div class="meta" style="margin:2px 0 6px;word-break:break-all;">📁 ${esc(it.exe_path)}</div>` : ''}
-            ${evs}
-            ${body}
-            ${kws ? `<div class="kws">${kws}</div>` : ''}
-          </div>`;
-        }).join('');
-      } catch (e) {
-        statusLine.textContent = '無法連線至 Sidecar：' + e.message;
-      }
-    }
-    document.getElementById('refreshBtn').onclick = load;
-    document.getElementById('clearBtn').onclick = async () => { await fetch('/v1/vision/logs/clear', { method: 'POST' }); load(); };
-    load();
-    setInterval(() => { if (autoChk.checked) load(); }, 2000);
-  </script>
-</body>
-</html>
-"""
-
-
 def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer]):
     class VisionHttpHandler(BaseHTTPRequestHandler):
         def _send_html(self, code: int, html: str) -> None:
@@ -551,6 +706,14 @@ def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer
             self.send_response(code)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _send_jpeg(self, raw: bytes) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(raw)
 
@@ -569,7 +732,7 @@ def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer
             self._send_json(200, {"ok": True})
 
         def do_GET(self) -> None:
-            path_only = self.path.split("?", 1)[0]
+            path_only, _, query_str = self.path.partition("?")
             if path_only in ("/debug", "/"):
                 self._send_html(200, DEBUG_HTML)
                 return
@@ -578,12 +741,46 @@ def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer
                 if not raw:
                     self._send_json(404, {"ok": False, "error": "No frame in RAM yet"})
                     return
-                self.send_response(200)
-                self.send_header("Content-Type", "image/jpeg")
-                self.send_header("Content-Length", str(len(raw)))
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                self.wfile.write(raw)
+                self._send_jpeg(raw)
+                return
+            if path_only.startswith("/v1/vision/frame/"):
+                frame_id = path_only[len("/v1/vision/frame/") :].strip()
+                cached = ctx.get_cached_frame(frame_id)
+                if not cached:
+                    self._send_json(404, {"ok": False, "error": "Frame not found in RAM"})
+                    return
+                use_raw = "raw=1" in query_str
+                self._send_jpeg(cached["raw_jpeg"] if use_raw else cached["composite_jpeg"])
+                return
+            if path_only == "/v1/vision/wow/profile":
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "profile": ctx.wow_profile.load(),
+                        "profile_path": str(ctx.wow_profile.profile_path),
+                    },
+                )
+                return
+            if path_only == "/v1/vision/wow/samples":
+                samples = ctx.wow_samples.list_samples()
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "count": len(samples),
+                        "samples": samples,
+                        "dataset_path": str(ctx.wow_samples.dataset_path),
+                    },
+                )
+                return
+            if path_only.startswith("/v1/vision/wow/sample-image/"):
+                sid = path_only[len("/v1/vision/wow/sample-image/") :].strip()
+                raw = ctx.wow_samples.get_sample_image_bytes(sid)
+                if not raw:
+                    self._send_json(404, {"ok": False, "error": "Sample image not found"})
+                    return
+                self._send_jpeg(raw)
                 return
             if path_only == "/v1/vision/logs":
                 self._send_json(200, {"ok": True, "logs": ctx.get_logs()})
@@ -592,17 +789,19 @@ def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer
                 status = ctx.vlm.check_status()
                 status["captureBackend"] = ctx.capturer.backend_name
                 status["cropMode"] = ctx.settings.capture.crop_mode
+                status["wowSamplesCount"] = len(ctx.wow_samples.list_samples())
                 status["ok"] = True
                 self._send_json(200, status)
                 return
             self._send_json(404, {"ok": False, "error": "Not found"})
 
         def do_POST(self) -> None:
-            if self.path == "/v1/vision/logs/clear":
+            path_only = self.path.split("?", 1)[0]
+            if path_only == "/v1/vision/logs/clear":
                 ctx.clear_logs()
                 self._send_json(200, {"ok": True})
                 return
-            if self.path == "/v1/vision/shutdown":
+            if path_only == "/v1/vision/shutdown":
                 self._send_json(200, {"ok": True, "shutting_down": True})
                 if server_ref:
                     threading.Thread(target=server_ref[0].shutdown, daemon=True).start()
@@ -619,14 +818,63 @@ def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer
                 return
 
             try:
-                if self.path == "/v1/vision/capture":
+                if path_only == "/v1/vision/capture":
                     self._send_json(200, ctx.handle_capture(body))
-                elif self.path == "/v1/vision/proactive-check":
+                elif path_only == "/v1/vision/proactive-check":
                     self._send_json(200, ctx.handle_proactive_check(body))
+                elif path_only == "/v1/vision/wow/profile":
+                    saved = ctx.wow_profile.save(body)
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "profile": saved,
+                            "profile_path": str(ctx.wow_profile.profile_path),
+                        },
+                    )
+                elif path_only == "/v1/vision/wow/capture-cal":
+                    self._send_json(200, ctx.handle_wow_capture_cal(body))
+                elif path_only == "/v1/vision/wow/preview-composite":
+                    self._send_json(200, ctx.handle_wow_preview_composite(body))
+                elif path_only == "/v1/vision/wow/samples":
+                    frame_id = str(body.get("frame_id") or "").strip()
+                    cached = ctx.get_cached_frame(frame_id)
+                    if not cached:
+                        self._send_json(404, {"ok": False, "error": "找不到該快取截圖，請重新截圖"})
+                        return
+                    wow_ver = str(body.get("wow_version") or cached.get("wow_version") or "forever")
+                    gt = body.get("ground_truth") if isinstance(body.get("ground_truth"), dict) else {}
+                    pinned = bool(body.get("pinned", True))
+                    saved_sample = ctx.wow_samples.save_sample(
+                        jpeg_bytes=cached["composite_jpeg"],
+                        wow_version=wow_ver,
+                        ground_truth=gt,
+                        pinned=pinned,
+                        note=str(body.get("note") or ""),
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "sample": saved_sample,
+                            "dataset_path": str(ctx.wow_samples.dataset_path),
+                        },
+                    )
+                elif path_only == "/v1/vision/wow/samples/pin":
+                    sid = str(body.get("id") or "").strip()
+                    updated = ctx.wow_samples.toggle_pin(sid, bool(body.get("pinned", False)))
+                    if not updated:
+                        self._send_json(404, {"ok": False, "error": "Sample not found"})
+                        return
+                    self._send_json(200, {"ok": True, "sample": updated})
+                elif path_only == "/v1/vision/wow/samples/delete":
+                    sid = str(body.get("id") or "").strip()
+                    deleted = ctx.wow_samples.delete_sample(sid)
+                    self._send_json(200, {"ok": deleted})
                 else:
                     self._send_json(404, {"ok": False, "error": "Not found"})
             except Exception as exc:
-                logger.exception("Error handling %s", self.path)
+                logger.exception("Error handling %s", path_only)
                 self._send_json(500, {"ok": False, "error": str(exc)})
 
         def log_message(self, format: str, *args) -> None:
@@ -651,15 +899,28 @@ def main() -> None:
         default="",
         help="Optional path to local JSON file storing VLM base prompts (auto-created if missing)",
     )
+    parser.add_argument(
+        "--workspace-dir",
+        type=str,
+        default="",
+        help="Optional local workspace directory storing wow_vision_profile.json and wow_golden_samples/",
+    )
     args = parser.parse_args()
 
     hints_path_raw = (args.app_hints_file or os.environ.get("VISION_APP_HINTS_FILE") or "").strip()
     app_hints_file = Path(hints_path_raw).expanduser() if hints_path_raw else None
     vlm_prompts_raw = (args.vlm_prompts_file or os.environ.get("VISION_VLM_PROMPTS_FILE") or "").strip()
     vlm_prompts_file = Path(vlm_prompts_raw).expanduser() if vlm_prompts_raw else None
+    workspace_raw = (args.workspace_dir or os.environ.get("VISION_WORKSPACE_DIR") or "").strip()
+    workspace_dir = Path(workspace_raw).expanduser() if workspace_raw else None
 
     root = Path(__file__).resolve().parent
-    ctx = VisionServiceContext(root, app_hints_file=app_hints_file, vlm_prompts_file=vlm_prompts_file)
+    ctx = VisionServiceContext(
+        root,
+        app_hints_file=app_hints_file,
+        vlm_prompts_file=vlm_prompts_file,
+        workspace_dir=workspace_dir,
+    )
     host = ctx.settings.server.host
     port = args.port or ctx.settings.server.port
     server_ref: list[ThreadingHTTPServer] = []

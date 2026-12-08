@@ -9,6 +9,14 @@ import httpx
 
 from vision.config import VlmConfig
 from vision.privacy import redact_sensitive_text
+from vision.wow_vision import (
+    WOW_GROUP_MODES,
+    WOW_MOOD_HINTS,
+    WOW_PLAYER_STATUSES,
+    WOW_SCENE_MODES,
+    WOW_TARGET_KINDS,
+    reconcile_wow_output,
+)
 
 CAPTURE_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -46,6 +54,86 @@ PROACTIVE_SCHEMA: dict[str, Any] = {
     },
     "required": ["visible_evidence", "should_react", "summary", "keywords", "mood_hint"],
 }
+
+_WOW_BASE_PROPERTIES: dict[str, Any] = {
+    "scene_mode": {"type": "string", "enum": WOW_SCENE_MODES},
+    "zone_name": {"type": "string"},
+    "player_self": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "hp_pct": {"type": "integer"},
+            "resource_pct": {"type": "integer"},
+            "status": {"type": "string", "enum": WOW_PLAYER_STATUSES},
+        },
+        "required": ["name", "hp_pct", "resource_pct", "status"],
+    },
+    "target_entity": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "kind": {"type": "string", "enum": WOW_TARGET_KINDS},
+            "hp_pct": {"type": "integer"},
+        },
+        "required": ["name", "kind", "hp_pct"],
+    },
+    "group_mode": {"type": "string", "enum": WOW_GROUP_MODES},
+    "highlight_event": {"type": "string"},
+    "summary": {"type": "string"},
+    "mood_hint": {"type": "string", "enum": WOW_MOOD_HINTS},
+}
+
+WOW_CAPTURE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": dict(_WOW_BASE_PROPERTIES),
+    "required": [
+        "scene_mode",
+        "zone_name",
+        "player_self",
+        "target_entity",
+        "group_mode",
+        "highlight_event",
+        "summary",
+        "mood_hint",
+    ],
+}
+
+WOW_PROACTIVE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        **_WOW_BASE_PROPERTIES,
+        "should_react": {"type": "boolean"},
+        "keywords": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": [
+        "scene_mode",
+        "zone_name",
+        "player_self",
+        "target_entity",
+        "group_mode",
+        "highlight_event",
+        "summary",
+        "should_react",
+        "keywords",
+        "mood_hint",
+    ],
+}
+
+WOW_SYSTEM_PROMPT_BASE = (
+    "You are a precision World of Warcraft (魔獸世界) structured screen telemetry sensor for an AI desktop pet. "
+    "LANGUAGE RULE: Write zone_name, highlight_event, and summary STRICTLY in Traditional Chinese (繁體中文). "
+    "NEVER use Simplified Chinese characters; keep exact in-game boss/mob/zone/character names and numbers literal. "
+    "CRITICAL ANTI-CONFUSION RULES:\n"
+    "1) If the image contains a top '4K ZOOM' HUD strip and colored labeled boxes ([PLAYER], [TARGET], [ZONE], [DPS], [PARTY], [ALERT]), "
+    "read EACH JSON field STRICTLY from its designated labeled box:\n"
+    "   - player_self: ONLY read from [PLAYER]. NEVER copy a boss/enemy/NPC/party-member name into player_self.name! If unreadable, set name='' and hp_pct=-1.\n"
+    "   - target_entity: ONLY read from [TARGET]. If no target is selected or unreadable, set name='', kind='none', hp_pct=-1.\n"
+    "   - zone_name: ONLY read from [ZONE] (top-right minimap header or world map title). If unreadable, set ''.\n"
+    "   - group_mode: Check [PARTY] / raid frames (solo vs party_5 vs raid).\n"
+    "   - highlight_event: Pick the single most interesting concrete gameplay detail from [DPS], [ALERT], [TARGET], or [PLAYER] (e.g. DPS rank, rare/boss HP%, purple loot, Need/Greed roll, low HP/OOM, dead/ghost, AH browsing). Leave '' if nothing notable.\n"
+    "2) Use the bottom annotated overview to determine scene_mode accurately (combat, dungeon_raid, city_idle, open_world_travel, auction_house, dead_ghost, loot_roll, menu_bag, loading_or_charselect).\n"
+    "3) NEVER invent unreadable text or guess durations. Return ONLY valid JSON matching the schema."
+)
 
 CAPTURE_SYSTEM_PROMPT = (
     "You are a strict, high-precision desktop vision sensor for an AI desktop pet. "
@@ -215,6 +303,8 @@ class LocalVlmClient:
         user_text: str,
         img_b64: str,
         schema: dict[str, Any],
+        few_shot_messages: list[dict[str, Any]] | None = None,
+        num_predict_override: int | None = None,
         ollama_url_override: str | None = None,
         model_override: str | None = None,
     ) -> tuple[dict[str, Any], float]:
@@ -222,13 +312,14 @@ class LocalVlmClient:
         model_name = (model_override or self.config.model).strip()
         url = f"{base_url}/api/chat"
         use_legacy_prefill = (not self.config.think) and self._is_legacy_qwen3_model(model_name)
+        num_predict = max(320, num_predict_override or self.config.num_predict)
 
         def build_payload(include_think_flag: bool) -> dict[str, Any]:
             sys_text = ("/no_think\n" + system_prompt) if use_legacy_prefill else system_prompt
-            messages: list[dict[str, Any]] = [
-                {"role": "system", "content": sys_text},
-                {"role": "user", "content": user_text, "images": [img_b64]},
-            ]
+            messages: list[dict[str, Any]] = [{"role": "system", "content": sys_text}]
+            if few_shot_messages:
+                messages.extend(few_shot_messages)
+            messages.append({"role": "user", "content": user_text, "images": [img_b64]})
             if use_legacy_prefill and include_think_flag:
                 messages.append({"role": "assistant", "content": "<think>\n\n</think>\n"})
 
@@ -237,7 +328,7 @@ class LocalVlmClient:
                 "stream": False,
                 "keep_alive": self.config.keep_alive,
                 "format": schema,
-                "options": {"temperature": 0.0, "num_predict": max(320, self.config.num_predict)},
+                "options": {"temperature": 0.0, "num_predict": num_predict},
                 "messages": messages,
             }
             if include_think_flag:
@@ -381,3 +472,114 @@ class LocalVlmClient:
         if sens_key == "chatty" and parsed["visible_evidence"] and parsed["summary"]:
             parsed["should_react"] = True
         return parsed, ms
+
+    def analyze_wow(
+        self,
+        img_b64: str,
+        *,
+        wow_version: str,
+        profile: dict[str, Any],
+        active_roi_slots: list[str],
+        few_shot_samples: list[dict[str, Any]] | None = None,
+        proactive: bool = False,
+        sensitivity: str = "balanced",
+        user_prompt: str = "",
+        vlm_prompts: dict[str, Any] | None = None,
+        ollama_url: str | None = None,
+        model: str | None = None,
+    ) -> tuple[dict[str, Any], float]:
+        ver_label = "WoW Forever (魔獸世界：永恆版)" if wow_version == "forever" else "WoW Retail (魔獸世界：正式服)"
+        roster = [
+            c
+            for c in (profile.get("characters") or [])
+            if isinstance(c, dict) and c.get("version") in ("all", wow_version)
+        ]
+
+        sys_parts = [WOW_SYSTEM_PROMPT_BASE]
+        if roster:
+            roster_lines = [
+                f"- {c.get('name')} ({c.get('class') or '未知職業'}{('/' + c['role']) if c.get('role') else ''})"
+                for c in roster[:12]
+            ]
+            sys_parts.append(
+                "USER'S OWN CHARACTER ROSTER (ONLY these names belong to player_self; any other character name is a teammate, NPC, or enemy):\n"
+                + "\n".join(roster_lines)
+            )
+        if active_roi_slots:
+            sys_parts.append(
+                "CALIBRATED HUD ROI LABELS PRESENT IN IMAGE: "
+                + ", ".join(f"[{s}]" for s in active_roi_slots)
+                + ". Prioritize reading these 4K ZOOM panels at the top of the image."
+            )
+
+        prompts = normalize_vlm_prompts(vlm_prompts)
+        sens_rules = prompts["sensitivity_rules"]
+        sens_key = sensitivity if sensitivity in sens_rules else "balanced"
+        if proactive:
+            sys_parts.append(sens_rules[sens_key])
+
+        system_prompt = "\n".join(sys_parts)
+
+        # Build optional few-shot turns from user's locally corrected golden samples
+        few_shot_msgs: list[dict[str, Any]] = []
+        for sample in (few_shot_samples or [])[:3]:
+            s_b64 = sample.get("image_b64")
+            s_gt = sample.get("ground_truth")
+            if not s_b64 or not isinstance(s_gt, dict):
+                continue
+            gt_obj = dict(s_gt)
+            if proactive:
+                gt_obj.setdefault("should_react", gt_obj.get("scene_mode") not in ("loading_or_charselect",))
+                gt_obj.setdefault("keywords", ["wow", f"wow-{wow_version}"])
+            else:
+                gt_obj.pop("should_react", None)
+                gt_obj.pop("keywords", None)
+            few_shot_msgs.append(
+                {
+                    "role": "user",
+                    "content": f"Reference example ({ver_label}). Output strict JSON for this frame.",
+                    "images": [s_b64],
+                }
+            )
+            few_shot_msgs.append(
+                {
+                    "role": "assistant",
+                    "content": json.dumps(gt_obj, ensure_ascii=False),
+                }
+            )
+
+        user_text = f"Analyze this current {ver_label} screen."
+        if user_prompt.strip():
+            user_text += f" User question: {user_prompt.strip()[:220]}"
+        if proactive:
+            user_text += f" Follow {sens_key.upper()} reaction policy. Return ONLY valid JSON."
+        else:
+            user_text += " Return ONLY valid JSON."
+
+        raw_parsed, ms = self._call_ollama(
+            system_prompt=system_prompt,
+            user_text=user_text,
+            img_b64=img_b64,
+            schema=WOW_PROACTIVE_SCHEMA if proactive else WOW_CAPTURE_SCHEMA,
+            few_shot_messages=few_shot_msgs if few_shot_msgs else None,
+            num_predict_override=480,
+            ollama_url_override=ollama_url,
+            model_override=model,
+        )
+
+        wow_state, evidence, summary, keywords = reconcile_wow_output(raw_parsed, wow_version, profile)
+        should_react = bool(raw_parsed.get("should_react", True)) if proactive else True
+        if proactive and sens_key == "chatty" and wow_state["scene_mode"] != "loading_or_charselect":
+            should_react = True
+
+        result: dict[str, Any] = {
+            "wow_version": wow_version,
+            "wow_state": wow_state,
+            "visible_evidence": evidence,
+            "summary": summary,
+            "keywords": keywords,
+            "mood_hint": wow_state["mood_hint"],
+        }
+        if proactive:
+            result["should_react"] = should_react
+        return result, ms

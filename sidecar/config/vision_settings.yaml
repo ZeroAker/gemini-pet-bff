@@ -56,8 +56,8 @@ vlm:
   model: "qwen3.5:9b"
   think: false                   # Native Ollama think=false for Qwen3.5/Qwen4 (legacy prefill only for qwen3-vl)
   keep_alive: "30m"
-  timeout_sec: 18.0
-  num_predict: 320
+  timeout_sec: 24.0
+  num_predict: 420
 
 # Per-app / per-game custom identity, tags, and VLM focus rules (auto hot-reloads on save!)
 app_hints:
