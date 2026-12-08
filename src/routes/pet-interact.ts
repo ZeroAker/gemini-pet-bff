@@ -17,6 +17,9 @@ import type {
   ScreenContextPayload,
 } from '../types';
 
+// 暫時停用電腦操控權限（含工具與 resume 入口）；待功能完善後改回 true 即可重新啟用
+const DESKTOP_CONTROL_ENABLED = false;
+
 function sanitizeStyleOverride(raw: unknown): PetStyleOverride | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const src = raw as Record<string, unknown>;
@@ -198,7 +201,7 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
 
     const screenContext = isDesktopClient ? sanitizeScreenContext(body.screen_context) : undefined;
     const styleOverride = isDesktopClient ? sanitizeStyleOverride(body.style_override) : undefined;
-    const hasDesktopCapabilities = Boolean(isDesktopClient && body.capabilities?.desktop_actions);
+    const hasDesktopCapabilities = Boolean(DESKTOP_CONTROL_ENABLED && isDesktopClient && body.capabilities?.desktop_actions);
     const hasGuiCapabilities = Boolean(hasDesktopCapabilities && body.capabilities?.desktop_gui);
 
     const outcome = await geminiSvc.generateReply({
@@ -246,6 +249,10 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
 }
 
 export async function handlePetInteractResume(c: Context<{ Bindings: Env }>) {
+  if (!DESKTOP_CONTROL_ENABLED) {
+    return c.json({ ok: false, disabled: true, reply: '⛔ 電腦操控功能暫時停用中' }, 403);
+  }
+
   let body: InteractResumeRequest;
   try {
     body = await c.req.json<InteractResumeRequest>();

@@ -49,6 +49,7 @@
       var actionsWorkspaceInputEl = document.getElementById('actionsWorkspaceInput');
       var screenAttachActive = false;
       var isReactingToScreen = false;
+      var DESKTOP_CONTROL_FEATURE_ENABLED = false;
       var activeActionProgressHandler = null;
       var cachedActionsConfig = {
         enabled: false,
@@ -1307,6 +1308,7 @@
       }
 
       function hasElectronActions() {
+        if (!DESKTOP_CONTROL_FEATURE_ENABLED) return false;
         return Boolean(
           isGenuineElectronClient() &&
           typeof window.electronPet.executeDesktopActions === 'function'
@@ -1368,7 +1370,10 @@
       }
 
       function initElectronActionsUi() {
-        if (!desktopModeActive || !hasElectronActions()) return;
+        if (actionsSettingsSectionEl) {
+          actionsSettingsSectionEl.style.display = 'none';
+        }
+        if (!DESKTOP_CONTROL_FEATURE_ENABLED || !desktopModeActive || !hasElectronActions()) return;
         if (actionsSettingsSectionEl) {
           actionsSettingsSectionEl.style.display = 'block';
           loadActionsConfigIntoUi();
