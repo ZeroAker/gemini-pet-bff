@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any
 
@@ -138,7 +139,7 @@ def normalize_vlm_prompts(raw: Any) -> dict[str, Any]:
 
 
 class LocalVlmClient:
-    """Fast Ollama qwen3-vl client using assistant prefill to suppress thinking tokens."""
+    """Fast Ollama vision client (Qwen3.5 / Qwen4 native think=false; legacy Qwen3-VL fallback)."""
 
     def __init__(self, config: VlmConfig) -> None:
         self.config = config
@@ -147,13 +148,50 @@ class LocalVlmClient:
     def close(self) -> None:
         self._client.close()
 
+    @staticmethod
+    def _is_legacy_qwen3_model(model_name: str) -> bool:
+        low = (model_name or "").strip().lower()
+        return low.startswith("qwen3-vl") or low.startswith("qwen3:") or low == "qwen3"
+
+    @staticmethod
+    def _matches_model_name(installed: str, target: str) -> bool:
+        inst = (installed or "").strip().lower()
+        tgt = (target or "").strip().lower()
+        if not inst or not tgt:
+            return False
+        if inst == tgt:
+            return True
+        if ":" not in tgt and inst == f"{tgt}:latest":
+            return True
+        if ":" not in tgt and inst.startswith(f"{tgt}:"):
+            return True
+        return False
+
+    @staticmethod
+    def _parse_json_content(raw_text: str) -> dict[str, Any]:
+        cleaned = re.sub(r"<think>[\s\S]*?</think>", "", str(raw_text or ""), flags=re.IGNORECASE).strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE).strip()
+        try:
+            parsed = json.loads(cleaned)
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+        match = re.search(r"\{[\s\S]*\}", cleaned)
+        if match:
+            parsed = json.loads(match.group(0))
+            if isinstance(parsed, dict):
+                return parsed
+        raise RuntimeError(f"Ollama returned non-JSON content: {cleaned[:160]}")
+
     def check_status(self) -> dict[str, Any]:
         url = f"{self.config.base_url.rstrip('/')}/api/tags"
         try:
             resp = self._client.get(url, timeout=3.0)
             resp.raise_for_status()
             models = [m.get("name", "") for m in (resp.json().get("models") or []) if isinstance(m, dict)]
-            ready = any(m == self.config.model or m.startswith(self.config.model.split(":")[0]) for m in models)
+            ready = any(self._matches_model_name(m, self.config.model) for m in models)
             return {
                 "online": True,
                 "modelReady": ready,
@@ -183,34 +221,45 @@ class LocalVlmClient:
         base_url = (ollama_url_override or self.config.base_url).rstrip("/")
         model_name = (model_override or self.config.model).strip()
         url = f"{base_url}/api/chat"
-        sys_text = ("/no_think\n" + system_prompt) if not self.config.think else system_prompt
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": sys_text},
-            {"role": "user", "content": user_text, "images": [img_b64]},
-        ]
-        if not self.config.think:
-            messages.append({"role": "assistant", "content": "<think>\n\n</think>\n"})
+        use_legacy_prefill = (not self.config.think) and self._is_legacy_qwen3_model(model_name)
 
-        payload = {
-            "model": model_name,
-            "stream": False,
-            "think": self.config.think,
-            "keep_alive": self.config.keep_alive,
-            "format": schema,
-            "options": {"temperature": 0.0, "num_predict": max(320, self.config.num_predict)},
-            "messages": messages,
-        }
+        def build_payload(include_think_flag: bool) -> dict[str, Any]:
+            sys_text = ("/no_think\n" + system_prompt) if use_legacy_prefill else system_prompt
+            messages: list[dict[str, Any]] = [
+                {"role": "system", "content": sys_text},
+                {"role": "user", "content": user_text, "images": [img_b64]},
+            ]
+            if use_legacy_prefill and include_think_flag:
+                messages.append({"role": "assistant", "content": "<think>\n\n</think>\n"})
+
+            body: dict[str, Any] = {
+                "model": model_name,
+                "stream": False,
+                "keep_alive": self.config.keep_alive,
+                "format": schema,
+                "options": {"temperature": 0.0, "num_predict": max(320, self.config.num_predict)},
+                "messages": messages,
+            }
+            if include_think_flag:
+                body["think"] = self.config.think
+            return body
 
         t0 = time.perf_counter()
-        resp = self._client.post(url, json=payload)
+        resp = self._client.post(url, json=build_payload(True))
+        if resp.status_code == 400 and "think" in resp.text.lower():
+            resp = self._client.post(url, json=build_payload(False))
         resp.raise_for_status()
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
         data = resp.json()
-        content = ((data.get("message") or {}).get("content") or "").strip()
+        msg = data.get("message") or {}
+        content = str(msg.get("content") or "").strip()
         if not content:
+            thinking_fallback = str(msg.get("thinking") or "").strip()
+            if thinking_fallback:
+                return self._parse_json_content(thinking_fallback), elapsed_ms
             raise RuntimeError("Ollama returned empty content")
-        return json.loads(content), elapsed_ms
+        return self._parse_json_content(content), elapsed_ms
 
     def analyze_capture(
         self,

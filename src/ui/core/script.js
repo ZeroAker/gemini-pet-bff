@@ -1018,7 +1018,7 @@
             if (loadingTextNode) {
               loadingTextNode.textContent = mode === 'cloud_vision'
                 ? '👁️ 正在擷取畫面（高精度模式）...'
-                : '👁️ 正在由本機 qwen3-vl:8b 辨識畫面...';
+                : '👁️ 正在由本機視覺模型辨識畫面...';
             }
           });
           if (screenOutcome && screenOutcome.attach) {

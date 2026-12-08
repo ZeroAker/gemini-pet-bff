@@ -53,8 +53,8 @@ privacy:
 
 vlm:
   base_url: "http://127.0.0.1:11434"
-  model: "qwen3-vl:8b"
-  think: false                   # Uses assistant prefill to suppress Qwen3 thinking tokens
+  model: "qwen3.5:9b"
+  think: false                   # Native Ollama think=false for Qwen3.5/Qwen4 (legacy prefill only for qwen3-vl)
   keep_alive: "30m"
   timeout_sec: 18.0
   num_predict: 320

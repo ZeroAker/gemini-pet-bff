@@ -58,7 +58,7 @@
       };
       var cachedVisionConfig = {
         ollamaUrl: 'http://127.0.0.1:11434',
-        model: 'qwen3-vl:8b',
+        model: 'qwen3.5:9b',
         resolution: '1440p',
         cropMode: 'active_window',
         allowCloudFallback: false,
@@ -838,10 +838,11 @@
 
       function updateScreenAttachButtonUi() {
         if (!screenAttachBtnEl) return;
+        var activeModel = (cachedVisionConfig && cachedVisionConfig.model) || 'qwen3.5:9b';
         screenAttachBtnEl.classList.toggle('active', screenAttachActive);
         screenAttachBtnEl.title = screenAttachActive
           ? '已啟用：下一則訊息將附帶目前電腦畫面（點擊取消）'
-          : '附帶目前電腦畫面（本機 Ollama qwen3-vl:8b 轉文字）';
+          : '附帶目前電腦畫面（本機 Ollama ' + activeModel + ' 轉文字）';
       }
 
       function renderVisionStatus(st) {
@@ -850,11 +851,11 @@
         if (st.online && st.modelReady) {
           visionStatusBadgeEl.classList.add('connected');
           visionStatusBadgeEl.textContent = '已就緒';
-          visionStatusDetailEl.textContent = 'Ollama 運行中，模型 ' + (st.model || 'qwen3-vl:8b') + ' 可直接分析電腦畫面（原圖不出機）。';
+          visionStatusDetailEl.textContent = 'Ollama 運行中，模型 ' + (st.model || 'qwen3.5:9b') + ' 可直接分析電腦畫面（原圖不出機）。';
         } else if (st.online && !st.modelReady) {
           visionStatusBadgeEl.classList.add('qr');
           visionStatusBadgeEl.textContent = '缺少模型';
-          visionStatusDetailEl.textContent = 'Ollama 已啟動，但未偵測到「' + (st.model || 'qwen3-vl:8b') + '」。請執行 ollama pull ' + (st.model || 'qwen3-vl:8b') + '。';
+          visionStatusDetailEl.textContent = 'Ollama 已啟動，但未偵測到「' + (st.model || 'qwen3.5:9b') + '」。請執行 ollama pull ' + (st.model || 'qwen3.5:9b') + '。';
         } else {
           visionStatusBadgeEl.textContent = '未連線';
           visionStatusDetailEl.textContent = '無法連線至 Ollama（' + (st.error || '請確認 Ollama 已啟動') + '）。';
@@ -864,8 +865,9 @@
       function applyVisionConfigToFields(cfg) {
         if (!cfg) return;
         cachedVisionConfig = cfg;
+        updateScreenAttachButtonUi();
         if (visionOllamaUrlInputEl) visionOllamaUrlInputEl.value = cfg.ollamaUrl || 'http://127.0.0.1:11434';
-        if (visionModelInputEl) visionModelInputEl.value = cfg.model || 'qwen3-vl:8b';
+        if (visionModelInputEl) visionModelInputEl.value = cfg.model || 'qwen3.5:9b';
         if (visionCloudFallbackChkEl) visionCloudFallbackChkEl.checked = Boolean(cfg.allowCloudFallback);
         if (visionProactiveChkEl) visionProactiveChkEl.checked = Boolean(cfg.proactiveEnabled);
         if (visionCooldownInputEl) {
@@ -1215,7 +1217,8 @@
             saveVisionConfigFromUi();
             visionTestBtnEl.disabled = true;
             if (visionStatusDetailEl) {
-              visionStatusDetailEl.textContent = '正在擷取畫面並交由本機 qwen3-vl:8b 分析中...';
+              var activeTestModel = (visionModelInputEl && visionModelInputEl.value.trim()) || (cachedVisionConfig && cachedVisionConfig.model) || 'qwen3.5:9b';
+              visionStatusDetailEl.textContent = '正在擷取畫面並交由本機 ' + activeTestModel + ' 分析中...';
             }
             Promise.resolve(window.electronPet.captureScreenContext({
               mode: 'local_vlm',

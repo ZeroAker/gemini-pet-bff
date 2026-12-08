@@ -39,7 +39,7 @@ class PrivacyConfig:
 @dataclass
 class VlmConfig:
     base_url: str = "http://127.0.0.1:11434"
-    model: str = "qwen3-vl:8b"
+    model: str = "qwen3.5:9b"
     think: bool = False
     keep_alive: str = "30m"
     timeout_sec: float = 12.0
