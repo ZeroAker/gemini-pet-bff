@@ -145,7 +145,7 @@ DEBUG_HTML = """<!DOCTYPE html>
         <div class="field">
           <label>Stage 1 快篩畫面模式（隨時一鍵切換）</label>
           <div style="display:flex;gap:8px;margin-top:4px;flex-wrap:wrap;">
-            <button type="button" class="slot-btn" id="stModeSingleBtn" style="border-color:#74b9ff;">🖼️ 單張低清 (640×360 · 最快)</button>
+            <button type="button" class="slot-btn" id="stModeSingleBtn" style="border-color:#74b9ff;">🖼️ 單張低清 (480×270 · 最快)</button>
             <button type="button" class="slot-btn" id="stModeStripBtn" style="border-color:#50e678;">🎞️ 3 幀動態條 (T-6s/T-3s/NOW)</button>
           </div>
         </div>

@@ -198,6 +198,7 @@ app.post('/v1/pet/screen-react', async (c) => {
   const moodHint = typeof body.mood_hint === 'string' ? body.mood_hint.trim().slice(0, 30) : undefined;
   const sensitivity =
     body.sensitivity === 'quiet' || body.sensitivity === 'chatty' ? body.sensitivity : 'balanced';
+  const reactionModel = body.reaction_model === 'fast' ? 'fast' : 'balanced';
   const force = Boolean(body.force);
   const rawStaySec = Number(body.stay_sec);
   const staySec = Number.isFinite(rawStaySec) && rawStaySec >= 0 ? Math.min(86400, Math.round(rawStaySec)) : undefined;
@@ -262,6 +263,7 @@ app.post('/v1/pet/screen-react', async (c) => {
     sensitivity,
     force,
     styleOverride,
+    reactionModel,
   });
 
   const stickerItem = getBotStickerById(reaction.sticker);

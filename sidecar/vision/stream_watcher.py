@@ -29,8 +29,8 @@ def get_default_stream_config() -> dict[str, Any]:
         "react_cooldown_sec": 60,
         "diff_threshold": 1.6,
         "roi_diff_threshold": 2.4,
-        "scout_max_width": 640,
-        "scout_max_height": 360,
+        "scout_max_width": 480,
+        "scout_max_height": 270,
         "hires_source": "trigger_frame",  # trigger_frame | fresh_capture
         "wow_only": False,
         "sensitivity": "balanced",
@@ -81,9 +81,9 @@ def sanitize_stream_config(raw: Any) -> dict[str, Any]:
 def build_single_lowres_jpeg(
     raw_bgr: np.ndarray,
     *,
-    max_w: int = 640,
-    max_h: int = 360,
-    jpeg_quality: int = 72,
+    max_w: int = 480,
+    max_h: int = 270,
+    jpeg_quality: int = 70,
 ) -> tuple[str, bytes, int, int]:
     h, w = raw_bgr.shape[:2]
     scale = min(1.0, max_w / max(1, w), max_h / max(1, h))
@@ -100,9 +100,9 @@ def build_single_lowres_jpeg(
 def build_3frame_strip_jpeg(
     buffered_frames: list[tuple[float, np.ndarray]],
     *,
-    cell_w: int = 426,
-    cell_h: int = 240,
-    jpeg_quality: int = 74,
+    cell_w: int = 320,
+    cell_h: int = 180,
+    jpeg_quality: int = 72,
 ) -> tuple[str, bytes, int, int]:
     """Stitch up to 3 recent frames left-to-right ([T-6s] | [T-3s] | [NOW]) into one temporal strip."""
     frames = buffered_frames[-3:]
@@ -246,6 +246,7 @@ class StreamWatcher:
         self.config_store = config_store
         self._ctx_getter = ctx_getter
         self._lock = threading.Lock()
+        self._event_cond = threading.Condition(self._lock)
         self._tick_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -257,6 +258,7 @@ class StreamWatcher:
         self._prev_thumb_gray: np.ndarray | None = None
         self._prev_raw_bgr: np.ndarray | None = None
         self._last_window_key: str = ""
+        self._last_scout_at: float = 0.0
         self._last_trigger_at: float = 0.0
         self._last_scout_jpeg: bytes | None = None
 
@@ -287,12 +289,14 @@ class StreamWatcher:
 
     def stop(self) -> None:
         self._stop_event.set()
+        with self._event_cond:
+            self._event_cond.notify_all()
         t = self._thread
         if t is not None and t.is_alive():
             t.join(timeout=2.0)
 
     def set_runtime_active(self, active: bool, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
-        with self._lock:
+        with self._event_cond:
             self._runtime_active = bool(active)
             if isinstance(overrides, dict):
                 self._runtime_overrides.update({k: v for k, v in overrides.items() if v is not None})
@@ -300,6 +304,7 @@ class StreamWatcher:
                 self._rolling_buffer.clear()
                 self._prev_thumb_gray = None
                 self._prev_raw_bgr = None
+                self._event_cond.notify_all()
         if active:
             self.start()
         return self.get_status()
@@ -323,6 +328,23 @@ class StreamWatcher:
                 return None
             return self._pending_events.popleft()
 
+    def wait_for_event(self, timeout_sec: float = 15.0) -> tuple[bool, dict[str, Any] | None]:
+        """Long-poll until a Stage-2 Hi-Res event arrives (<5ms delivery latency)."""
+        cfg = self.config_store.load()
+        clamped = max(0.5, min(25.0, float(timeout_sec)))
+        deadline = time.time() + clamped
+        with self._event_cond:
+            while not self._pending_events:
+                active = bool(self._runtime_active and cfg.get("enabled", True))
+                if not active or self._stop_event.is_set():
+                    return active, None
+                rem = deadline - time.time()
+                if rem <= 0:
+                    return active, None
+                self._event_cond.wait(timeout=rem)
+            active = bool(self._runtime_active and cfg.get("enabled", True))
+            return active, self._pending_events.popleft()
+
     def get_status(self) -> dict[str, Any]:
         cfg = self.config_store.load()
         with self._lock:
@@ -342,9 +364,9 @@ class StreamWatcher:
             }
 
     def _run_loop(self) -> None:
+        # Stage 0 lightweight DXGI pixel-diff runs every 1.0s (~3ms, 0 LLM) so sudden ROI spikes trigger immediately!
         while not self._stop_event.is_set():
             cfg = self.config_store.load()
-            interval = float(cfg.get("interval_sec", 3.0))
             if self._runtime_active and cfg.get("enabled", True):
                 try:
                     self.run_single_tick(force_scout=False, force_stage2=False)
@@ -352,7 +374,7 @@ class StreamWatcher:
                     logger.warning("StreamWatcher tick error: %s", exc)
                     with self._lock:
                         self._stats["last_error"] = str(exc)[:180]
-            self._stop_event.wait(timeout=max(1.0, interval))
+            self._stop_event.wait(timeout=1.0)
 
     def run_single_tick(self, *, force_scout: bool = False, force_stage2: bool = False) -> dict[str, Any]:
         if not self._tick_lock.acquire(blocking=False):
@@ -420,10 +442,12 @@ class StreamWatcher:
             self._prev_thumb_gray = gray
             self._prev_raw_bgr = raw_bgr
 
-            # Update 3-frame rolling temporal buffer (small 426x240 BGR in RAM)
-            buf_small = cv2.resize(raw_bgr, (426, 240), interpolation=cv2.INTER_AREA)
+            # Update 3-frame rolling temporal buffer (small 320x180 BGR in RAM)
+            buf_small = cv2.resize(raw_bgr, (320, 180), interpolation=cv2.INTER_AREA)
             now_ts = time.time()
-            self._rolling_buffer.append((now_ts, buf_small))
+            # Append to temporal strip at most once every ~1.5s so 3 frames span ~3-5s
+            if not self._rolling_buffer or (now_ts - self._rolling_buffer[-1][0]) >= 1.5 or window_switched:
+                self._rolling_buffer.append((now_ts, buf_small))
 
             with self._lock:
                 self._stats["last_global_diff"] = round(global_diff, 2)
@@ -441,11 +465,19 @@ class StreamWatcher:
                     self._stats["skipped_static"] += 1
                 return {"ok": True, "stage": "skipped_static", "global_diff": round(global_diff, 2), "roi_diff": round(roi_diff, 2)}
 
+            # Gate 1.5: Respect normal scout interval (e.g. 3s), UNLESS a big ROI/window spike occurs (Fast-Path!)
+            interval_sec = float(cfg.get("interval_sec", 3.0))
+            is_spike = window_switched or roi_diff >= max(8.0, float(cfg["roi_diff_threshold"]) * 3.0) or global_diff >= max(14.0, float(cfg["diff_threshold"]) * 6.0)
+            if not force_scout and not is_spike and self._last_scout_at > 0 and (now_ts - self._last_scout_at) < interval_sec:
+                return {"ok": True, "stage": "interval_wait"}
+
             # Gate 2: Cooldown check (buffer already updated above so strip stays fresh!)
             if not force_scout and self._last_trigger_at > 0 and (now_ts - self._last_trigger_at) < int(cfg["react_cooldown_sec"]):
                 with self._lock:
                     self._stats["skipped_cooldown"] += 1
                 return {"ok": True, "stage": "skipped_cooldown"}
+
+            self._last_scout_at = now_ts
 
             # Stage 1: Build low-res single frame OR 3-frame temporal strip
             stage1_mode = str(cfg.get("stage1_mode") or "strip_3frame")
@@ -564,8 +596,8 @@ class StreamWatcher:
                     vlm_img_b64, hires_w, hires_h, wow_roi_slots = build_wow_composite_image(
                         hires_raw_bgr,
                         ver_rois,
-                        overview_max_width=min(1600, hires_w),
-                        overview_max_height=min(900, hires_h),
+                        overview_max_width=min(1152, hires_w),
+                        overview_max_height=min(648, hires_h),
                         jpeg_quality=ctx.settings.capture.jpeg_quality,
                         use_hud_strip=bool(wow_profile.get("use_hud_strip", True)),
                     )
@@ -597,8 +629,8 @@ class StreamWatcher:
                     model=model_name,
                 )
             else:
-                # Re-encode high-res overview for non-WoW Stage 2
-                scale = min(1.0, 1920 / max(1, hires_raw_bgr.shape[1]), 1080 / max(1, hires_raw_bgr.shape[0]))
+                # Re-encode crisp 720p overview for non-WoW Stage 2 (fast vision token budget)
+                scale = min(1.0, 1280 / max(1, hires_raw_bgr.shape[1]), 720 / max(1, hires_raw_bgr.shape[0]))
                 hi_img = (
                     cv2.resize(
                         hires_raw_bgr,
@@ -659,11 +691,12 @@ class StreamWatcher:
                 event_payload["wow_version"] = wow_version
                 event_payload["wow_state"] = parsed.get("wow_state")
 
-            with self._lock:
+            with self._event_cond:
                 self._stats["triggers"] += 1
                 self._stats["last_hires_ms"] = round(hires_vlm_ms, 1)
                 if event_payload["should_react"] and event_payload["summary"]:
                     self._pending_events.append(event_payload)
+                    self._event_cond.notify_all()
 
             ctx.record_log(
                 {

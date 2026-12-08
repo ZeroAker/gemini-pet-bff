@@ -346,10 +346,10 @@ def build_wow_composite_image(
     # 2. Build 4K native-resolution zoomed HUD strip at the top so tiny text is ultra sharp
     if use_hud_strip and active_slots:
         cols = min(3, len(active_slots))
-        gap = 8
-        header_h = 26
-        cell_inner_h = 156
-        cell_w = max(180, (ov_w - gap * (cols + 1)) // cols)
+        gap = 6
+        header_h = 22
+        cell_inner_h = 124
+        cell_w = max(160, (ov_w - gap * (cols + 1)) // cols)
         rows = (len(active_slots) + cols - 1) // cols
         strip_h = rows * (header_h + cell_inner_h) + gap * (rows + 1) + 4
         strip = np.full((strip_h, ov_w, 3), (16, 18, 28), dtype=np.uint8)

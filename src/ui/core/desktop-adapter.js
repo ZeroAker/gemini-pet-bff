@@ -30,6 +30,7 @@
       var visionSensitivitySelectEl = document.getElementById('visionSensitivitySelect');
       var visionResolutionSelectEl = document.getElementById('visionResolutionSelect');
       var visionCropModeSelectEl = document.getElementById('visionCropModeSelect');
+      var visionReactionModelSelectEl = document.getElementById('visionReactionModelSelect');
       var visionAppHintsInputEl = document.getElementById('visionAppHintsInput');
       var visionHintsPathEl = document.getElementById('visionHintsPath');
       var visionHintsStatusEl = document.getElementById('visionHintsStatus');
@@ -61,6 +62,7 @@
         model: 'qwen3.5:9b',
         resolution: '1440p',
         cropMode: 'active_window',
+        reactionModel: 'balanced',
         allowCloudFallback: false,
         proactiveEnabled: false,
         proactiveCooldownSec: 120,
@@ -882,6 +884,9 @@
         if (visionCropModeSelectEl) {
           visionCropModeSelectEl.value = cfg.cropMode || 'active_window';
         }
+        if (visionReactionModelSelectEl) {
+          visionReactionModelSelectEl.value = cfg.reactionModel || 'balanced';
+        }
         if (visionHintsPathEl && cfg.appHintsFilePath) {
           visionHintsPathEl.textContent = '📄 ' + cfg.appHintsFilePath;
         }
@@ -946,6 +951,7 @@
           model: visionModelInputEl ? visionModelInputEl.value.trim() : cachedVisionConfig.model,
           resolution: visionResolutionSelectEl ? visionResolutionSelectEl.value : (cachedVisionConfig.resolution || '1440p'),
           cropMode: visionCropModeSelectEl ? visionCropModeSelectEl.value : (cachedVisionConfig.cropMode || 'active_window'),
+          reactionModel: visionReactionModelSelectEl ? visionReactionModelSelectEl.value : (cachedVisionConfig.reactionModel || 'balanced'),
           allowCloudFallback: visionCloudFallbackChkEl ? Boolean(visionCloudFallbackChkEl.checked) : false,
           proactiveEnabled: visionProactiveChkEl ? Boolean(visionProactiveChkEl.checked) : false,
           proactiveCooldownSec: Number.isFinite(cooldownNum) ? cooldownNum : 120,
@@ -1021,32 +1027,44 @@
         isReactingToScreen = true;
         try {
           var styleOverride = await getPetStyleOverride();
-          var res = await fetch('/v1/pet/screen-react', {
-            method: 'POST',
-            headers: {
-              'Authorization': 'Bearer ' + cfg.token,
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-              uid: cfg.uid,
-              app_title: candidate.app_title || '',
-              app_identity: candidate.app_identity || '',
-              process_name: candidate.process_name || '',
-              visible_evidence: Array.isArray(candidate.visible_evidence) ? candidate.visible_evidence.slice(0, 4) : undefined,
-              summary: candidate.summary,
-              keywords: Array.isArray(candidate.keywords) ? candidate.keywords.slice(0, 5) : undefined,
-              continuity: typeof candidate.continuity === 'string' ? candidate.continuity : undefined,
-              matched_keywords: Array.isArray(candidate.matched_keywords) ? candidate.matched_keywords.slice(0, 5) : undefined,
-              returned_after_sec: typeof candidate.returned_after_sec === 'number' ? Math.max(0, Math.round(candidate.returned_after_sec)) : undefined,
-              mood_hint: candidate.mood_hint || '',
-              stay_sec: typeof candidate.stay_sec === 'number' ? Math.max(0, Math.round(candidate.stay_sec)) : undefined,
-              recent_memory: buildScreenMemoryPayload(candidate),
-              sensitivity: candidate.sensitivity || (cachedVisionConfig && cachedVisionConfig.proactiveSensitivity) || 'balanced',
-              force: forceShow,
-              style_override: styleOverride
-            })
-          });
-          var data = await res.json();
+          var chosenReactionModel = (cachedVisionConfig && cachedVisionConfig.reactionModel) || 'balanced';
+          var reactPayload = {
+            uid: cfg.uid,
+            app_title: candidate.app_title || '',
+            app_identity: candidate.app_identity || '',
+            process_name: candidate.process_name || '',
+            visible_evidence: Array.isArray(candidate.visible_evidence) ? candidate.visible_evidence.slice(0, 4) : undefined,
+            summary: candidate.summary,
+            keywords: Array.isArray(candidate.keywords) ? candidate.keywords.slice(0, 5) : undefined,
+            continuity: typeof candidate.continuity === 'string' ? candidate.continuity : undefined,
+            matched_keywords: Array.isArray(candidate.matched_keywords) ? candidate.matched_keywords.slice(0, 5) : undefined,
+            returned_after_sec: typeof candidate.returned_after_sec === 'number' ? Math.max(0, Math.round(candidate.returned_after_sec)) : undefined,
+            mood_hint: candidate.mood_hint || '',
+            stay_sec: typeof candidate.stay_sec === 'number' ? Math.max(0, Math.round(candidate.stay_sec)) : undefined,
+            recent_memory: buildScreenMemoryPayload(candidate),
+            sensitivity: candidate.sensitivity || (cachedVisionConfig && cachedVisionConfig.proactiveSensitivity) || 'balanced',
+            force: forceShow,
+            style_override: styleOverride,
+            reaction_model: chosenReactionModel === 'fast' ? 'fast' : 'balanced'
+          };
+          var data;
+          if (
+            chosenReactionModel === 'local' &&
+            window.electronPet &&
+            typeof window.electronPet.generateLocalScreenReaction === 'function'
+          ) {
+            data = await window.electronPet.generateLocalScreenReaction(reactPayload);
+          } else {
+            var res = await fetch('/v1/pet/screen-react', {
+              method: 'POST',
+              headers: {
+                'Authorization': 'Bearer ' + cfg.token,
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify(reactPayload)
+            });
+            data = await res.json();
+          }
           if (data && data.ok && data.should_react && data.reply) {
             recentScreenMemoryLog.push({
               ts: Date.now(),

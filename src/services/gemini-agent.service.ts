@@ -792,6 +792,7 @@ export class GeminiService {
     sensitivity?: 'quiet' | 'balanced' | 'chatty';
     force?: boolean;
     styleOverride?: PetStyleOverride;
+    reactionModel?: 'balanced' | 'fast';
   }): Promise<{
     should_react: boolean;
     reply: string;
@@ -894,8 +895,9 @@ export class GeminiService {
       .join('\n');
 
     try {
-      // 使用 balanced 模型（Gemini 4 Hydrogen + LOW thinking）大幅提升廣東話語感與文法準確度，同時保持低延遲
-      const { parts } = await this.callVertex(this.models.medium, (model) => ({
+      // 依設定選擇反應模型：fast (Flash-Lite 極速零思考 ~0.4s) 或 balanced (Gemini 4 Hydrogen 最地道廣東話)
+      const targetModels = params.reactionModel === 'fast' ? this.models.simple : this.models.medium;
+      const { parts } = await this.callVertex(targetModels, (model) => ({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userText }] }],
         generationConfig: this.buildGenerationConfig(model, {

@@ -91,6 +91,14 @@
               <option value="full_monitor">🖥️ 全螢幕（自動塗黑私人視窗）</option>
             </select>
           </div>
+          <div class="vision-cooldown-row">
+            <label for="visionReactionModelSelect">氣泡反應模型（速度 vs 語感）</label>
+            <select id="visionReactionModelSelect">
+              <option value="balanced">🧠 雲端 Gemini 4 Hydrogen（最自然廣東話 · ~1.8s）</option>
+              <option value="fast">⚡ 雲端 Gemini 3.5 Flash-Lite（極速零思考 · ~0.5s）</option>
+              <option value="local">🖥️ 本機 Ollama（0 雲端往返 · 最快）</option>
+            </select>
+          </div>
           <details style="margin-top:6px;">
             <summary style="cursor:pointer;font-size:12px;color:#b8c4e0;user-select:none;">🏷️ 本機 Prompt 與遊戲辨識標籤（免重啟熱重載）</summary>
             <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">

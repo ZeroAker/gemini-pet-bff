@@ -200,6 +200,12 @@ class VisionServiceContext:
                 "height": height,
             }
             self._frame_order.append(frame_id)
+            # Keep raw 4K BGR numpy arrays only for the 3 most recent frames to save ~400MB RAM
+            if len(self._frame_order) > 3:
+                for old_bgr_id in list(self._frame_order)[:-3]:
+                    item = self._frame_cache.get(old_bgr_id)
+                    if item is not None and item.get("raw_bgr") is not None:
+                        item["raw_bgr"] = None
             while len(self._frame_order) > self._max_cached_frames:
                 old_id = self._frame_order.popleft()
                 self._frame_cache.pop(old_id, None)
@@ -944,6 +950,17 @@ def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer
                         {
                             "ok": True,
                             "active": st["active"],
+                            "event": ev,
+                        },
+                    )
+                elif path_only == "/v1/vision/stream/wait":
+                    timeout_sec = float(body.get("timeout_sec") or 12.0)
+                    active, ev = ctx.stream_watcher.wait_for_event(timeout_sec=timeout_sec)
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "active": active,
                             "event": ev,
                         },
                     )

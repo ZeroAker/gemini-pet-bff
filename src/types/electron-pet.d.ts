@@ -24,6 +24,7 @@ export interface WhatsAppAlertPayload {
 export type ProactiveVisionSensitivity = 'quiet' | 'balanced' | 'chatty';
 export type VisionResolutionPreset = '720p' | '1080p' | '1440p' | '2160p';
 export type VisionCropMode = 'active_window' | 'full_monitor';
+export type VisionReactionModel = 'balanced' | 'fast' | 'local';
 
 export interface VisionAppHintRule {
   match_process: string[];
@@ -39,6 +40,7 @@ export interface ScreenVisionConfig {
   model: string;
   resolution?: VisionResolutionPreset;
   cropMode?: VisionCropMode;
+  reactionModel?: VisionReactionModel;
   allowCloudFallback: boolean;
   proactiveEnabled?: boolean;
   proactiveCooldownSec?: number;
@@ -170,6 +172,15 @@ export interface ElectronPetBridge {
     };
   } | null>;
   testProactiveVision: () => Promise<ProactiveVisionCandidate & { error?: string; reason?: string }>;
+  generateLocalScreenReaction?: (payload: Record<string, unknown>) => Promise<{
+    ok: boolean;
+    should_react?: boolean;
+    reply?: string;
+    emotion?: string;
+    sticker?: null;
+    elapsed_ms?: number;
+    error?: string;
+  }>;
   onProactiveVisionCandidate: (cb: (candidate: ProactiveVisionCandidate) => void) => () => void;
   onVisionConfigUpdated: (cb: (cfg: ScreenVisionConfig) => void) => () => void;
   executeDesktopActions: (actions: DesktopActionItem[]) => Promise<DesktopActionResult[]>;
