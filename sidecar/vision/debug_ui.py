@@ -113,11 +113,23 @@ DEBUG_HTML = """<!DOCTYPE html>
 
   <!-- TAB 1: LOGS -->
   <div class="tab-pane active" id="tab-logs">
-    <div class="filter-bar" id="logFilterBar">
+    <div class="filter-bar" id="logFilterBar" style="margin-bottom:6px;">
+      <span class="meta" style="align-self:center;">類型：</span>
       <button type="button" class="filter-btn active" data-filter="all">全部 <span id="cntAll"></span></button>
       <button type="button" class="filter-btn" data-filter="proactive">💬 PROACTIVE（4K 精讀／主動反應） <span id="cntProactive"></span></button>
       <button type="button" class="filter-btn" data-filter="stream">📡 STREAM（Stage 1 低清快篩） <span id="cntStream"></span></button>
       <button type="button" class="filter-btn" data-filter="capture">📸 CAPTURE（手動睇畫面） <span id="cntCapture"></span></button>
+    </div>
+    <div class="filter-bar" id="statusFilterBar">
+      <span class="meta" style="align-self:center;">狀態（可多選）：</span>
+      <button type="button" class="filter-btn active" data-status="all">全部狀態</button>
+      <button type="button" class="filter-btn" data-status="react">🟢 REACT <span id="stCnt_react"></span></button>
+      <button type="button" class="filter-btn" data-status="trigger">⚡ TRIGGER <span id="stCnt_trigger"></span></button>
+      <button type="button" class="filter-btn" data-status="pass">⚪ PASS <span id="stCnt_pass"></span></button>
+      <button type="button" class="filter-btn" data-status="quiet">🔵 QUIET <span id="stCnt_quiet"></span></button>
+      <button type="button" class="filter-btn" data-status="ok">✅ OK <span id="stCnt_ok"></span></button>
+      <button type="button" class="filter-btn" data-status="skipped_static">⏸️ SKIPPED <span id="stCnt_skipped_static"></span></button>
+      <button type="button" class="filter-btn" data-status="blocked">🛡️ BLOCKED <span id="stCnt_blocked"></span></button>
     </div>
     <div class="preview-box" id="previewBox"><img id="previewImg" alt="Latest RAM frame" /></div>
     <div class="list" id="logList"><div class="empty">尚無觀察紀錄，等桌寵主動掃描一次或點擊「測試睇畫面」就會出現。</div></div>
@@ -432,6 +444,7 @@ DEBUG_HTML = """<!DOCTYPE html>
 
     let latestLogs = [];
     let activeLogFilter = 'all';
+    let activeStatusFilters = new Set();
     let wowProfile = { enabled: true, use_hud_strip: true, use_few_shot: true, max_few_shot: 2, characters: [], rois: { forever: {}, retail: {} } };
     let streamState = null;
     let selectedStage1Mode = 'strip_3frame';
@@ -472,12 +485,53 @@ DEBUG_HTML = """<!DOCTYPE html>
       };
     });
 
+    function syncStatusFilterButtons() {
+      document.querySelectorAll('#statusFilterBar .filter-btn').forEach(btn => {
+        const st = btn.dataset.status;
+        if (st === 'all') {
+          btn.classList.toggle('active', activeStatusFilters.size === 0);
+        } else {
+          btn.classList.toggle('active', activeStatusFilters.has(st));
+        }
+      });
+    }
+
+    document.querySelectorAll('#statusFilterBar .filter-btn').forEach(btn => {
+      btn.onclick = () => {
+        const st = btn.dataset.status;
+        if (st === 'all') {
+          activeStatusFilters.clear();
+        } else if (activeStatusFilters.has(st)) {
+          activeStatusFilters.delete(st);
+        } else {
+          activeStatusFilters.add(st);
+        }
+        syncStatusFilterButtons();
+        renderFilteredLogs();
+      };
+    });
+
     function renderFilteredLogs() {
-      const filtered = latestLogs
+      const kindMatched = latestLogs
         .map((it, origIdx) => ({ it, origIdx }))
         .filter(({ it }) => activeLogFilter === 'all' || (it.kind || '') === activeLogFilter);
+
+      const stCounts = { react: 0, trigger: 0, pass: 0, quiet: 0, ok: 0, skipped_static: 0, blocked: 0 };
+      kindMatched.forEach(({ it }) => {
+        const s = String(it.status || '').toLowerCase();
+        if (s in stCounts) stCounts[s] += 1;
+      });
+      Object.entries(stCounts).forEach(([k, v]) => {
+        const el = document.getElementById('stCnt_' + k);
+        if (el) el.textContent = v > 0 ? `(${v})` : '';
+      });
+
+      const filtered = activeStatusFilters.size === 0
+        ? kindMatched
+        : kindMatched.filter(({ it }) => activeStatusFilters.has(String(it.status || '').toLowerCase()));
+
       if (!filtered.length) {
-        logList.innerHTML = '<div class="empty">此分類暫無觀察紀錄。</div>';
+        logList.innerHTML = '<div class="empty">此篩選條件下暫無觀察紀錄。</div>';
         return;
       }
       logList.innerHTML = filtered.map(({ it, origIdx }) => {
