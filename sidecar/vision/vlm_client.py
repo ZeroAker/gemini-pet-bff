@@ -119,6 +119,41 @@ WOW_PROACTIVE_SCHEMA: dict[str, Any] = {
     ],
 }
 
+SCOUT_EVENT_TYPES = [
+    "boss_engage",
+    "low_hp",
+    "dead_ghost",
+    "loot_roll",
+    "zone_change",
+    "dps_highlight",
+    "error_crash",
+    "new_activity",
+    "interesting_moment",
+    "none",
+]
+
+SCOUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "trigger": {"type": "boolean"},
+        "event_type": {"type": "string", "enum": SCOUT_EVENT_TYPES},
+        "reason": {"type": "string"},
+    },
+    "required": ["trigger", "event_type", "reason"],
+}
+
+SCOUT_SYSTEM_PROMPT = (
+    "You are an ultra-fast Stage-1 visual trigger scout for an AI desktop pet. "
+    "Your ONLY job is to decide in milliseconds whether this low-res frame (or 3-frame temporal filmstrip [T-2] -> [T-1] -> [NOW]) "
+    "shows a genuinely notable moment worth triggering a full 4K high-resolution analysis. "
+    "Set trigger=true ONLY for concrete notable events: "
+    "boss/elite combat start or big HP shift (boss_engage), player low HP/danger (low_hp), death/ghost/wipe (dead_ghost), "
+    "loot/Need-Greed/reward popup (loot_roll), clear zone/dungeon/scene change (zone_change), big DPS/achievement highlight (dps_highlight), "
+    "obvious app error/crash/build failure (error_crash), clear switch to a new video/task/app (new_activity), or another clear fun moment (interesting_moment). "
+    "Set trigger=false and event_type='none' for routine idle standing, repetitive walking/camera turning, static menus, loading screens, or minor unremarkable movement. "
+    "Write reason in Traditional Chinese under 20 chars. Return ONLY JSON."
+)
+
 WOW_SYSTEM_PROMPT_BASE = (
     "You are a precision World of Warcraft (魔獸世界) structured screen telemetry sensor for an AI desktop pet. "
     "LANGUAGE RULE: Write zone_name, highlight_event, and summary STRICTLY in Traditional Chinese (繁體中文). "
@@ -583,3 +618,48 @@ class LocalVlmClient:
         if proactive:
             result["should_react"] = should_react
         return result, ms
+
+    def scout_frame(
+        self,
+        img_b64: str,
+        *,
+        stage1_mode: str = "strip_3frame",
+        app_identity: str = "",
+        wow_version: str | None = None,
+        sensitivity: str = "balanced",
+        ollama_url: str | None = None,
+        model: str | None = None,
+    ) -> tuple[dict[str, Any], float]:
+        sens_hint = {
+            "quiet": "POLICY (QUIET): Be strict. Trigger ONLY for boss/death/low_hp/loot_roll/error_crash or major scene switch.",
+            "chatty": "POLICY (CHATTY): Trigger readily when any meaningful action, combat, dialogue, video, or scene change appears.",
+            "balanced": "POLICY (BALANCED): Trigger for clear combat/boss/low_hp/death/loot/zone change/errors/notable new activity; ignore routine idle or walking.",
+        }.get(sensitivity, "POLICY (BALANCED): Trigger for clear notable moments; ignore routine idle.")
+
+        mode_hint = (
+            "IMAGE FORMAT: 3-frame horizontal filmstrip ordered left-to-right ([OLDEST] -> [MID] -> [NOW]). Focus on what CHANGED into [NOW]."
+            if stage1_mode == "strip_3frame"
+            else "IMAGE FORMAT: Single low-resolution snapshot of the current screen."
+        )
+        ctx_line = f"App: {app_identity or 'Desktop'}."
+        if wow_version:
+            ctx_line += f" Game: World of Warcraft ({wow_version})."
+
+        user_text = f"{ctx_line} {mode_hint} {sens_hint} Output strict JSON."
+        parsed, ms = self._call_ollama(
+            system_prompt=SCOUT_SYSTEM_PROMPT,
+            user_text=user_text,
+            img_b64=img_b64,
+            schema=SCOUT_SCHEMA,
+            num_predict_override=96,
+            ollama_url_override=ollama_url,
+            model_override=model,
+        )
+        trigger = bool(parsed.get("trigger", False))
+        event_type = str(parsed.get("event_type") or "none").strip().lower()
+        if event_type not in SCOUT_EVENT_TYPES:
+            event_type = "interesting_moment" if trigger else "none"
+        if event_type == "none":
+            trigger = False
+        reason = redact_sensitive_text(str(parsed.get("reason") or "")).strip()[:40]
+        return {"trigger": trigger, "event_type": event_type, "reason": reason}, ms

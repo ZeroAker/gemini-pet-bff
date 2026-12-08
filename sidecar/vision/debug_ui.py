@@ -101,6 +101,7 @@ DEBUG_HTML = """<!DOCTYPE html>
 
   <div class="tabs">
     <button class="tab-btn active" data-tab="logs">📋 即時觀察日誌</button>
+    <button class="tab-btn" data-tab="stream">📡 串流快篩監控 (Stage 1→2)</button>
     <button class="tab-btn" data-tab="wow-cal">🎯 WoW ROI 校準 & 角色名單</button>
     <button class="tab-btn" data-tab="wow-samples">📚 標準範例庫（Few-Shot / LoRA）</button>
   </div>
@@ -109,6 +110,73 @@ DEBUG_HTML = """<!DOCTYPE html>
   <div class="tab-pane active" id="tab-logs">
     <div class="preview-box" id="previewBox"><img id="previewImg" alt="Latest RAM frame" /></div>
     <div class="list" id="logList"><div class="empty">尚無觀察紀錄，等桌寵主動掃描一次或點擊「測試睇畫面」就會出現。</div></div>
+  </div>
+
+  <!-- TAB 1.5: STREAM WATCHER (PLAN A) -->
+  <div class="tab-pane" id="tab-stream">
+    <div class="grid-2">
+      <div class="panel">
+        <h3>📡 兩段式串流設定（共用 qwen3.5:9b）</h3>
+        <div class="meta" id="streamCfgPath" style="margin-bottom:10px;word-break:break-all;"></div>
+        <div class="field"><label><input type="checkbox" id="stEnabledChk" checked /> 啟用 2-Stage 串流監測（取代舊式定時盲截）</label></div>
+        <div class="field">
+          <label>Stage 1 快篩畫面模式（隨時一鍵切換）</label>
+          <div style="display:flex;gap:8px;margin-top:4px;flex-wrap:wrap;">
+            <button type="button" class="slot-btn" id="stModeSingleBtn" style="border-color:#74b9ff;">🖼️ 單張低清 (640×360 · 最快)</button>
+            <button type="button" class="slot-btn" id="stModeStripBtn" style="border-color:#50e678;">🎞️ 3 幀動態條 (T-6s/T-3s/NOW)</button>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="stIntervalInput">快篩頻率（秒，預設 3）</label>
+            <input type="number" id="stIntervalInput" min="1.5" max="15" step="0.5" value="3" />
+          </div>
+          <div class="field">
+            <label for="stCooldownInput">命中後反應冷卻（秒）</label>
+            <input type="number" id="stCooldownInput" min="15" max="600" step="5" value="60" />
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="stGlobalDiffInput">全畫面變動門檻 (Diff)</label>
+            <input type="number" id="stGlobalDiffInput" min="0.3" max="20" step="0.2" value="1.6" />
+          </div>
+          <div class="field">
+            <label for="stRoiDiffInput">WoW ROI 局部變動門檻</label>
+            <input type="number" id="stRoiDiffInput" min="0.5" max="25" step="0.2" value="2.4" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="stHiresSourceSel">Stage 2 高清精讀畫面來源</label>
+          <select id="stHiresSourceSel">
+            <option value="trigger_frame">⚡ 觸發當下 RAM 4K 原幀（零錯過瞬閃彈窗 · 推薦）</option>
+            <option value="fresh_capture">📸 觸發後即時重新擷取最新 4K 畫面</option>
+          </select>
+        </div>
+        <div class="field"><label><input type="checkbox" id="stWowOnlyChk" /> 只喺魔獸世界前景時執行串流快篩 (WoW Only)</label></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+          <button class="primary" id="saveStreamCfgBtn" type="button">💾 儲存串流設定</button>
+          <button id="toggleStreamRunBtn" type="button">▶️ 啟動／暫停背景監測</button>
+        </div>
+        <div class="status-toast" id="streamStatusMsg"></div>
+      </div>
+
+      <div class="panel">
+        <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+          <strong style="font-size:14px;">💓 即時心跳與 Stage 1 快篩預覽</strong>
+          <div class="row" style="margin:0;">
+            <button id="testScoutOnceBtn" type="button">⚡ 立即試跑一次 Stage 1</button>
+            <button id="testFullCascadeBtn" type="button">🔥 強制跑完整 Stage 1 → 4K Stage 2</button>
+          </div>
+        </div>
+        <div class="wow-chips" id="streamMetricChips" style="margin-bottom:10px;"></div>
+        <div class="ev" id="streamLastScoutBox">尚未執行 Stage 1 快篩。</div>
+        <div style="margin-top:10px;">
+          <div class="meta" style="margin-bottom:6px;">🎞️ 最新一次送入 Stage 1 守門員嘅畫面（切換「單張低清 / 3 幀動態條」可即時睇到差異）：</div>
+          <img id="streamScoutPreviewImg" alt="Last Stage-1 scout preview" style="width:100%;max-width:760px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:#070910;min-height:120px;object-fit:contain;" />
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- TAB 2: WOW CALIBRATOR -->
@@ -353,6 +421,8 @@ DEBUG_HTML = """<!DOCTYPE html>
 
     let latestLogs = [];
     let wowProfile = { enabled: true, use_hud_strip: true, use_few_shot: true, max_few_shot: 2, characters: [], rois: { forever: {}, retail: {} } };
+    let streamState = null;
+    let selectedStage1Mode = 'strip_3frame';
     let activeSlot = 'PLAYER';
     let calFrameId = '';
     let calImageObj = null;
@@ -370,6 +440,7 @@ DEBUG_HTML = """<!DOCTYPE html>
         document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
         btn.classList.add('active');
         document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+        if (btn.dataset.tab === 'stream') loadStreamStatus(true);
         if (btn.dataset.tab === 'wow-cal') loadWowProfile();
         if (btn.dataset.tab === 'wow-samples') loadSamples();
       };
@@ -385,8 +456,11 @@ DEBUG_HTML = """<!DOCTYPE html>
         const [stRes, lgRes] = await Promise.all([fetch('/v1/vision/status'), fetch('/v1/vision/logs')]);
         const st = await stRes.json();
         const lg = await lgRes.json();
-        statusLine.textContent = `Model: ${st.model} | Backend: ${st.captureBackend} | Crop: ${st.cropMode} | Ollama: ${st.online ? 'ONLINE' : 'OFFLINE'} | WoW Samples: ${st.wowSamplesCount ?? 0}`;
+        statusLine.textContent = `Model: ${st.model} | Backend: ${st.captureBackend} | Crop: ${st.cropMode} | Ollama: ${st.online ? 'ONLINE' : 'OFFLINE'} | Stream: ${st.streamActive ? 'ON (' + st.streamMode + ')' : 'STANDBY'} | WoW Samples: ${st.wowSamplesCount ?? 0}`;
         if (previewChk.checked) previewImg.src = '/v1/vision/latest-frame?t=' + Date.now();
+        if (document.getElementById('tab-stream').classList.contains('active')) {
+          loadStreamStatus(false);
+        }
         latestLogs = lg.logs || [];
         if (!latestLogs.length) {
           logList.innerHTML = '<div class="empty">尚無觀察紀錄，等桌寵主動掃描一次或點擊「測試睇畫面」就會出現。</div>';
@@ -413,11 +487,15 @@ DEBUG_HTML = """<!DOCTYPE html>
           const correctBtn = it.frame_id
             ? `<button type="button" onclick="openCorrectModal(${idx})" style="margin-left:auto;">✏️ 修正 / 存為 WoW 範例</button>`
             : '';
+          const scoutBadge = it.scout_event
+            ? `<span class="badge b-ok">⚡ Stage1:${esc(it.scout_event)} (${esc(it.scout_ms || 0)}ms · ${esc(it.scout_mode || '')})</span>`
+            : '';
           return `<div class="card">
             <div class="row">
               <span class="meta">${esc(it.ts)}</span>
               <span class="badge b-${esc(it.status)}">${esc((it.kind || '').toUpperCase())} · ${esc((it.status || '').toUpperCase())}</span>
               ${it.wow_version ? `<span class="badge b-wow">⚔️ WoW ${esc(it.wow_version.toUpperCase())}</span>` : ''}
+              ${scoutBadge}
               ${it.hint_matched ? `<span class="badge b-quiet">🏷️ ${esc(it.hint_matched)}</span>` : ''}
               ${it.sensitivity ? `<span class="meta">mode: ${esc(it.sensitivity)}</span>` : ''}
               ${it.resolution ? `<span class="meta">${esc(it.resolution)}</span>` : ''}
@@ -436,6 +514,116 @@ DEBUG_HTML = """<!DOCTYPE html>
         statusLine.textContent = '無法連線至 Sidecar：' + e.message;
       }
     }
+
+    // ==================== Stream Watcher (Plan A) ====================
+    function renderStage1ModeButtons() {
+      document.getElementById('stModeSingleBtn').classList.toggle('active', selectedStage1Mode === 'single_lowres');
+      document.getElementById('stModeStripBtn').classList.toggle('active', selectedStage1Mode === 'strip_3frame');
+    }
+
+    async function loadStreamStatus(syncInputs) {
+      try {
+        const res = await fetch('/v1/vision/stream/status');
+        const st = await res.json();
+        streamState = st;
+        const cfg = st.config || {};
+        const stats = st.stats || {};
+        document.getElementById('streamCfgPath').textContent = '📄 ' + (st.config_path || '');
+        if (syncInputs) {
+          document.getElementById('stEnabledChk').checked = Boolean(cfg.enabled);
+          selectedStage1Mode = cfg.stage1_mode === 'single_lowres' ? 'single_lowres' : 'strip_3frame';
+          renderStage1ModeButtons();
+          document.getElementById('stIntervalInput').value = String(cfg.interval_sec ?? 3);
+          document.getElementById('stCooldownInput').value = String(cfg.react_cooldown_sec ?? 60);
+          document.getElementById('stGlobalDiffInput').value = String(cfg.diff_threshold ?? 1.6);
+          document.getElementById('stRoiDiffInput').value = String(cfg.roi_diff_threshold ?? 2.4);
+          document.getElementById('stHiresSourceSel').value = cfg.hires_source || 'trigger_frame';
+          document.getElementById('stWowOnlyChk').checked = Boolean(cfg.wow_only);
+        }
+        const runBtn = document.getElementById('toggleStreamRunBtn');
+        runBtn.textContent = st.runtime_active ? '⏸️ 暫停背景監測' : '▶️ 立即啟動背景監測';
+
+        document.getElementById('streamMetricChips').innerHTML = `
+          <span class="wchip ${st.active ? 'player' : ''}">狀態: ${st.active ? '🟢 運行中' : '⚪ 待命'}</span>
+          <span class="wchip zone">Stage1 模式: ${esc(cfg.stage1_mode)}</span>
+          <span class="wchip">掃描: ${stats.ticks || 0} 次 (靜止略過 ${stats.skipped_static || 0})</span>
+          <span class="wchip">快篩呼叫: ${stats.scout_calls || 0} 次 (${stats.last_scout_ms || 0} ms)</span>
+          <span class="wchip target">觸發 4K 精讀: ${stats.triggers || 0} 次 (${stats.last_hires_ms || 0} ms)</span>
+          <span class="wchip">Diff: 全 ${stats.last_global_diff || 0} / ROI ${stats.last_roi_diff || 0}</span>
+          <span class="wchip">3幀緩衝: ${st.buffer_frames || 0}/3 ｜ 冷卻剩餘: ${st.cooldown_remaining_sec || 0}s</span>
+        `;
+
+        const last = stats.last_scout_result;
+        const box = document.getElementById('streamLastScoutBox');
+        if (last) {
+          box.textContent = `[${last.ts}] Stage 1 (${last.mode} · ${last.resolution}) → trigger=${last.trigger ? 'TRUE ⚡' : 'false'} | event=${last.event_type} | 原因：${last.reason || '(無)'}`;
+          document.getElementById('streamScoutPreviewImg').src = '/v1/vision/stream/last-scout?t=' + Date.now();
+        } else if (stats.last_error) {
+          box.textContent = '⚠️ 最近錯誤：' + stats.last_error;
+        }
+      } catch (e) {
+        document.getElementById('streamStatusMsg').textContent = '⚠️ 讀取串流狀態失敗：' + e.message;
+      }
+    }
+
+    async function saveStreamConfig(extraFields) {
+      const payload = {
+        enabled: document.getElementById('stEnabledChk').checked,
+        stage1_mode: selectedStage1Mode,
+        interval_sec: parseFloat(document.getElementById('stIntervalInput').value) || 3.0,
+        react_cooldown_sec: parseInt(document.getElementById('stCooldownInput').value, 10) || 60,
+        diff_threshold: parseFloat(document.getElementById('stGlobalDiffInput').value) || 1.6,
+        roi_diff_threshold: parseFloat(document.getElementById('stRoiDiffInput').value) || 2.4,
+        hires_source: document.getElementById('stHiresSourceSel').value,
+        wow_only: document.getElementById('stWowOnlyChk').checked,
+        ...(extraFields || {})
+      };
+      const res = await fetch('/v1/vision/stream/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      const msg = document.getElementById('streamStatusMsg');
+      if (data.ok) {
+        msg.textContent = '✅ 串流設定已儲存並熱生效！（' + new Date().toLocaleTimeString() + '）';
+        loadStreamStatus(true);
+      } else {
+        msg.textContent = '⚠️ 儲存失敗：' + (data.error || 'unknown');
+      }
+    }
+
+    document.getElementById('stModeSingleBtn').onclick = () => { selectedStage1Mode = 'single_lowres'; renderStage1ModeButtons(); saveStreamConfig(); };
+    document.getElementById('stModeStripBtn').onclick = () => { selectedStage1Mode = 'strip_3frame'; renderStage1ModeButtons(); saveStreamConfig(); };
+    document.getElementById('saveStreamCfgBtn').onclick = () => saveStreamConfig();
+    document.getElementById('toggleStreamRunBtn').onclick = () => {
+      const nextActive = !(streamState && streamState.runtime_active);
+      saveStreamConfig({ runtime_active: nextActive });
+    };
+    document.getElementById('testScoutOnceBtn').onclick = async () => {
+      const msg = document.getElementById('streamStatusMsg');
+      msg.textContent = '⚡ 正在試跑一次 Stage 1 快篩...';
+      const res = await fetch('/v1/vision/stream/test-once', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force_stage2: false })
+      });
+      const data = await res.json();
+      msg.textContent = data.ok ? ('✅ 完成：stage=' + data.stage) : ('⚠️ ' + (data.error || 'failed'));
+      loadStreamStatus(false);
+      loadLogs();
+    };
+    document.getElementById('testFullCascadeBtn').onclick = async () => {
+      const msg = document.getElementById('streamStatusMsg');
+      msg.textContent = '🔥 正在強制試跑 Stage 1 → 4K Stage 2 完整精讀...';
+      const res = await fetch('/v1/vision/stream/test-once', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force_stage2: true })
+      });
+      const data = await res.json();
+      msg.textContent = data.ok ? ('✅ 完整精讀完成！可切換到「即時觀察日誌」查看結果') : ('⚠️ ' + (data.error || 'failed'));
+      loadStreamStatus(false);
+      loadLogs();
+    };
 
     // ==================== WoW Calibrator ====================
     const calVersionSelect = document.getElementById('calVersionSelect');

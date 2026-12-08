@@ -26,6 +26,7 @@ from vision.config import (
 )
 from vision.debug_ui import DEBUG_HTML
 from vision.privacy import evaluate_privacy
+from vision.stream_watcher import StreamConfigStore, StreamWatcher
 from vision.vlm_client import LocalVlmClient, get_default_vlm_prompts_dict, normalize_vlm_prompts
 from vision.wow_vision import (
     WowGoldenSampleStore,
@@ -72,6 +73,7 @@ class VisionServiceContext:
             self._load_external_vlm_prompts_if_needed(force=True)
         self.wow_profile = WowProfileStore(self.workspace_dir)
         self.wow_samples = WowGoldenSampleStore(self.workspace_dir)
+        self.stream_config = StreamConfigStore(self.workspace_dir)
         self.capturer = GpuScreenCapturer(self.settings.capture)
         self.vlm = LocalVlmClient(self.settings.vlm)
         self._logs_lock = threading.Lock()
@@ -80,6 +82,7 @@ class VisionServiceContext:
         self._frame_order: deque[str] = deque()
         self._frame_cache: dict[str, dict[str, Any]] = {}
         self._max_cached_frames = 20
+        self.stream_watcher = StreamWatcher(config_store=self.stream_config, ctx_getter=lambda: self)
 
     def _get_settings_mtime(self) -> float:
         try:
@@ -283,6 +286,7 @@ class VisionServiceContext:
             return list(self._logs)
 
     def close(self) -> None:
+        self.stream_watcher.stop()
         self.capturer.close()
         self.vlm.close()
 
@@ -785,11 +789,24 @@ def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer
             if path_only == "/v1/vision/logs":
                 self._send_json(200, {"ok": True, "logs": ctx.get_logs()})
                 return
+            if path_only == "/v1/vision/stream/status":
+                self._send_json(200, ctx.stream_watcher.get_status())
+                return
+            if path_only == "/v1/vision/stream/last-scout":
+                raw = ctx.stream_watcher.get_last_scout_jpeg()
+                if not raw:
+                    self._send_json(404, {"ok": False, "error": "No Stage-1 scout frame yet"})
+                    return
+                self._send_jpeg(raw)
+                return
             if path_only in ("/health", "/v1/vision/status"):
                 status = ctx.vlm.check_status()
+                stream_st = ctx.stream_watcher.get_status()
                 status["captureBackend"] = ctx.capturer.backend_name
                 status["cropMode"] = ctx.settings.capture.crop_mode
                 status["wowSamplesCount"] = len(ctx.wow_samples.list_samples())
+                status["streamActive"] = stream_st["active"]
+                status["streamMode"] = stream_st["config"]["stage1_mode"]
                 status["ok"] = True
                 self._send_json(200, status)
                 return
@@ -871,6 +888,43 @@ def make_handler(ctx: VisionServiceContext, server_ref: list[ThreadingHTTPServer
                     sid = str(body.get("id") or "").strip()
                     deleted = ctx.wow_samples.delete_sample(sid)
                     self._send_json(200, {"ok": deleted})
+                elif path_only == "/v1/vision/stream/config":
+                    saved_cfg = ctx.stream_watcher.update_config(body)
+                    self._send_json(200, {"ok": True, "config": saved_cfg, "status": ctx.stream_watcher.get_status()})
+                elif path_only == "/v1/vision/stream/sync":
+                    active = bool(body.get("active", False))
+                    overrides = {
+                        k: body.get(k)
+                        for k in (
+                            "sensitivity",
+                            "max_width",
+                            "max_height",
+                            "crop_mode",
+                            "privacy_keywords",
+                            "app_hints",
+                            "vlm_prompts",
+                            "ollama_url",
+                            "model",
+                        )
+                        if k in body
+                    }
+                    st = ctx.stream_watcher.set_runtime_active(active, overrides)
+                    self._send_json(200, st)
+                elif path_only == "/v1/vision/stream/poll":
+                    st = ctx.stream_watcher.get_status()
+                    ev = ctx.stream_watcher.pop_pending_event()
+                    self._send_json(
+                        200,
+                        {
+                            "ok": True,
+                            "active": st["active"],
+                            "event": ev,
+                        },
+                    )
+                elif path_only == "/v1/vision/stream/test-once":
+                    force_s2 = bool(body.get("force_stage2", False))
+                    res = ctx.stream_watcher.run_single_tick(force_scout=True, force_stage2=force_s2)
+                    self._send_json(200, res)
                 else:
                     self._send_json(404, {"ok": False, "error": "Not found"})
             except Exception as exc:
