@@ -24,6 +24,29 @@ const CORE_TOOL_DECLARATIONS: ToolDeclaration[] = [
     },
   },
   {
+    name: 'web_search',
+    description:
+      '使用 Google Search 搜尋最新即時資訊、新聞、天氣、價格、軟體／遊戲版本更新或任何不確定的事實，回傳精簡摘要與來源連結。若需深入閱讀某來源頁面全文，可再配合 fetch_webpage。',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: {
+          type: 'STRING',
+          description: '精準搜尋關鍵字或問題（建議直接用繁體中文或英文關鍵字，如「香港 明日 天氣預報 天文台」）',
+        },
+        freshness: {
+          type: 'STRING',
+          description: 'realtime（即時新聞／今日天氣／股價）| recent（近期更新／攻略）| any（一般資料，預設）',
+        },
+        max_results: {
+          type: 'NUMBER',
+          description: '最多回傳的來源連結數量（1–8，預設 5）',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
     name: 'fetch_webpage',
     description: '讀取指定 URL 純文字內容。',
     parameters: {
@@ -87,7 +110,7 @@ const CORE_TOOL_DECLARATIONS: ToolDeclaration[] = [
 const CORE_NAME_SET = new Set<string>(PROTECTED_CORE_TOOLS);
 const SAFE_CUSTOM_PLUGINS = CUSTOM_PLUGINS.filter((p) => !CORE_NAME_SET.has(p.declaration.name));
 
-const ALWAYS_ON_CORE_TOOLS = new Set(['get_current_time', 'manage_todos', 'fetch_webpage']);
+const ALWAYS_ON_CORE_TOOLS = new Set(['get_current_time', 'manage_todos', 'web_search', 'fetch_webpage']);
 const UPGRADE_TOOL_NAMES = new Set([
   'request_self_upgrade',
   'check_upgrade_status',
@@ -208,7 +231,7 @@ const PROACTIVE_INTENT_PATTERN =
 const SKILL_INTENT_PATTERN =
   /技能|\bskill\b|記住流程|\bsop\b|步驟|下次這樣做|照這個流程|工作流|標準流程|避坑/i;
 const CORE_ONLY_INTENT_PATTERN =
-  /幾點|時間|日期|星期|\btime\b|待辦|todo|清單|記下|備忘|https?:\/\/|網頁|連結|網址|文章|摘要/i;
+  /幾點|時間|日期|星期|\btime\b|待辦|todo|清單|記下|備忘|https?:\/\/|網頁|連結|網址|文章|摘要|搜尋|搜索|搵下|查下|查詢|\bsearch\b|\bgoogle\b|天氣|新聞|股價|匯率|攻略|最新|幾錢|價錢|邊度|幾時出|版本|更新|評測|賽果|比分/i;
 
 export function getAllToolDeclarations(
   includeDesktopTools = false,

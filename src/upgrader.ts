@@ -4,6 +4,7 @@ import type { Env, UpgradeStatus } from './types';
 export const PROTECTED_CORE_TOOLS = [
   'get_current_time',
   'manage_todos',
+  'web_search',
   'fetch_webpage',
   'request_self_upgrade',
   'check_upgrade_status',

@@ -1,3 +1,4 @@
 export { createDefaultPersona, StateService } from './services/redis-state.service';
 export { MemoryService } from './services/mem0-memory.service';
 export { GeminiService } from './services/gemini-agent.service';
+export { WebSearchService } from './services/web-search.service';

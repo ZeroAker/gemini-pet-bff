@@ -389,11 +389,38 @@
         return '@@MD_INLINE_CODE_' + cIdx + '@@';
       });
 
+      var linkStore = [];
+      function pushSafeLink(labelHtml, escapedHref) {
+        var trimmedHref = String(escapedHref || '').trim();
+        if (!/^https?:\/\/[^\s<>"]+$/i.test(trimmedHref)) {
+          return labelHtml;
+        }
+        var lIdx = linkStore.length;
+        linkStore.push(
+          '<a class="md-link" href="' + trimmedHref + '" target="_blank" rel="noopener noreferrer">' + labelHtml + '</a>'
+        );
+        return '@@MD_LINK_' + lIdx + '@@';
+      }
+
+      escaped = escaped.replace(/\[([^\]\n]{1,140})\]\((https?:\/\/[^\s()<>"]{4,1200})\)/gi, function (_, label, href) {
+        return pushSafeLink(label, href);
+      });
+
+      escaped = escaped.replace(/(^|[\s(（【「『：:])(https?:\/\/[^\s<>")\]）】」』，。！？；]{4,1200})/gi, function (_, lead, href) {
+        var cleanHref = href.replace(/[.,!?;:]+$/, '');
+        var trailing = href.slice(cleanHref.length);
+        return lead + pushSafeLink(cleanHref, cleanHref) + trailing;
+      });
+
       function formatInline(str) {
         var out = str;
         out = out.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
         out = out.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
         out = out.replace(/\*([^ *][^*]*?[^ *]|[^ *])\*/g, '<em>$1</em>');
+        out = out.replace(/@@MD_LINK_([0-9]+)@@/g, function (_, idxStr) {
+          var idx = parseInt(idxStr, 10);
+          return linkStore[idx] !== undefined ? linkStore[idx] : '';
+        });
         out = out.replace(/@@MD_INLINE_CODE_([0-9]+)@@/g, function (_, idxStr) {
           var idx = parseInt(idxStr, 10);
           return inlineCodeStore[idx] !== undefined ? inlineCodeStore[idx] : '';

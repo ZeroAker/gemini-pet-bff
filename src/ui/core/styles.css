@@ -588,6 +588,19 @@
     .msg.bot .bubble-text em {
       color: #dfe6ff;
     }
+    .bubble-text a.md-link {
+      color: #8ab4ff;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      word-break: break-all;
+      transition: color 0.15s ease;
+    }
+    .bubble-text a.md-link:hover {
+      color: #bfd6ff;
+    }
+    .msg.user .bubble-text a.md-link {
+      color: #ffffff;
+    }
     .bubble-text code,
     .bubble-text .md-inline-code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;

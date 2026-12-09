@@ -523,4 +523,19 @@ export class StateService {
       return null;
     }
   }
+
+  async getCachedJson<T>(key: string): Promise<T | null> {
+    const raw = await this.command<string | null>(['GET', key]);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  async setCachedJson<T>(key: string, value: T, ttlSec: number): Promise<void> {
+    const safeTtl = Math.max(10, Math.min(86400, Math.round(ttlSec)));
+    await this.command(['SET', key, JSON.stringify(value), 'EX', safeTtl]);
+  }
 }

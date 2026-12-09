@@ -1,6 +1,36 @@
 import type { StateService } from '../services';
+import { WebSearchService, type SearchFreshness } from '../services/web-search.service';
 import type { Env, PluginTool } from '../types';
 import { SelfUpgradeService } from '../upgrader';
+
+const FETCH_WEBPAGE_TIMEOUT_MS = 8_000;
+
+function isBlockedPrivateHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (
+    h === 'localhost' ||
+    h === '::1' ||
+    h === '0.0.0.0' ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h.endsWith('.localhost')
+  ) {
+    return true;
+  }
+  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^0\./.test(h)) {
+    return true;
+  }
+  const match172 = h.match(/^172\.(\d+)\./);
+  if (match172) {
+    const second = Number.parseInt(match172[1], 10);
+    if (second >= 16 && second <= 31) return true;
+  }
+  if (/^(fc|fd)[0-9a-f]{2}:/i.test(h) || /^fe80:/i.test(h)) {
+    return true;
+  }
+  return false;
+}
 
 export interface BuiltinToolContext {
   userId: string;
@@ -64,20 +94,93 @@ export async function executeBuiltinTool(
     return { error: `不支援的 action: ${action}` };
   }
 
+  if (name === 'web_search') {
+    const query = String(args.query || '').trim();
+    if (!query) return { ok: false, error: '請提供搜尋關鍵字 query' };
+    const rawFreshness = String(args.freshness || 'any').trim().toLowerCase();
+    const freshness: SearchFreshness =
+      rawFreshness === 'realtime' || rawFreshness === 'recent' ? rawFreshness : 'any';
+    const rawMax = Number(args.max_results);
+    const maxResults = Number.isFinite(rawMax) ? Math.max(1, Math.min(8, Math.round(rawMax))) : 5;
+    const searchSvc = new WebSearchService(ctx.env);
+    const searchRes = await searchSvc.search({
+      query,
+      freshness,
+      maxResults,
+      stateSvc: ctx.stateSvc,
+      waitUntil: ctx.waitUntil,
+    });
+    return searchRes as unknown as Record<string, unknown>;
+  }
+
   if (name === 'fetch_webpage') {
-    const url = String(args.url || '').trim();
-    if (!/^https?:\/\//i.test(url)) return { error: '無效的網址格式' };
-    const res = await fetch(url, { headers: { 'User-Agent': 'GeminiPetAgent/1.0' } });
-    if (!res.ok) return { error: `無法存取網頁，狀態碼 ${res.status}` };
-    const html = await res.text();
-    const cleanText = html
-      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 3500);
-    return { url, content_excerpt: cleanText };
+    const rawUrl = String(args.url || '').trim();
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      return { error: '無效的網址格式' };
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      return { error: '僅支援 http:// 或 https:// 網址' };
+    }
+    if (isBlockedPrivateHost(parsedUrl.hostname)) {
+      return { error: '安全攔截：禁止存取本機或內網位址' };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_WEBPAGE_TIMEOUT_MS);
+    try {
+      const res = await fetch(parsedUrl.toString(), {
+        headers: {
+          'User-Agent': 'GeminiPetAgent/1.0',
+          Accept: 'text/html, text/plain, application/json;q=0.9, */*;q=0.1',
+        },
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      if (!res.ok) return { error: `無法存取網頁，狀態碼 ${res.status}` };
+      const finalUrl = res.url || parsedUrl.toString();
+      try {
+        const finalParsed = new URL(finalUrl);
+        if (isBlockedPrivateHost(finalParsed.hostname)) {
+          return { error: '安全攔截：重導向目標屬於本機或內網位址' };
+        }
+      } catch {
+        // ignore invalid finalUrl parse
+      }
+
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (
+        contentType &&
+        !contentType.includes('text/') &&
+        !contentType.includes('json') &&
+        !contentType.includes('xml')
+      ) {
+        return { error: `不支援讀取非文字類型的頁面內容 (${contentType.split(';')[0]})` };
+      }
+
+      const rawText = (await res.text()).slice(0, 120_000);
+      const cleanText = rawText
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 3500);
+      return { url: finalUrl, content_excerpt: cleanText };
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'AbortError'
+          ? '讀取網頁逾時（超過 8 秒）'
+          : err instanceof Error
+            ? err.message
+            : String(err);
+      return { error: `讀取網頁失敗：${msg}` };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   if (name === 'request_self_upgrade') {
