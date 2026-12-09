@@ -200,13 +200,29 @@ async function updateHeartbeat(message) {
 }
 
 // 避免中間可修復錯誤字眼誤觸前端 script.js 的 codeErrLogRe 而提早結束輪詢
+function extractMeaningfulErrorLine(rawMsg) {
+  const lines = String(rawMsg || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(
+      (l) =>
+        l &&
+        !/^YOLO mode is enabled\b/i.test(l) &&
+        !/^Loaded cached credentials\b/i.test(l)
+    );
+  if (lines.length === 0) return String(rawMsg || '').trim();
+  const priorityLine = lines.find((l) =>
+    /(error|invalid|failed|overridden|denied|exception|timeout|401|403|404|429|500|502|503)/i.test(l)
+  );
+  return priorityLine || lines[0];
+}
+
 function sanitizeIntermediateLogMessage(rawMsg) {
-  return String(rawMsg || '')
-    .split('\n')[0]
+  return extractMeaningfulErrorLine(rawMsg)
     .replace(/error\s+TS\d+/gi, 'TS診斷項')
     .replace(/編譯失敗|型別檢查.*失敗|型別錯誤|語法錯誤|語法驗證.*失敗|沙盒驗證.*失敗|安全掃描.*失敗/g, '待調整項目')
     .replace(/SyntaxError|TypeError/g, '診斷例外')
-    .slice(0, 100);
+    .slice(0, 110);
 }
 
 // ============================================================================
@@ -755,31 +771,71 @@ function execWithRetry(cmd, args, options = {}, maxRetries = 2) {
 // ============================================================================
 // Gemini CLI 執行引擎（隔離環境變數 + User Policy 同步 + stream-json 心跳串流）
 // ============================================================================
-function syncUserPolicyFile() {
+function prepareGeminiUserConfig() {
+  const userGeminiDir = path.join(os.homedir(), '.gemini');
   const srcPolicy = path.resolve('.gemini/policies/self-upgrade-safety.toml');
-  if (!fs.existsSync(srcPolicy)) return;
+
   try {
-    const userPolicyDir = path.join(os.homedir(), '.gemini', 'policies');
+    const userPolicyDir = path.join(userGeminiDir, 'policies');
     fs.mkdirSync(userPolicyDir, { recursive: true });
-    fs.copyFileSync(srcPolicy, path.join(userPolicyDir, 'self-upgrade-safety.toml'));
+    if (fs.existsSync(srcPolicy)) {
+      fs.copyFileSync(srcPolicy, path.join(userPolicyDir, 'self-upgrade-safety.toml'));
+    }
+
+    // 在 CI / GitHub Actions 環境顯式信任當前工作區，避免 Gemini CLI 強制將 --yolo 降級回 default
+    if (process.env.GITHUB_ACTIONS === 'true' || process.env.CI === 'true') {
+      const settingsPath = path.join(userGeminiDir, 'settings.json');
+      let userSettings = {};
+      if (fs.existsSync(settingsPath)) {
+        try {
+          userSettings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+        } catch {
+          userSettings = {};
+        }
+      }
+      userSettings.security = {
+        ...(userSettings.security && typeof userSettings.security === 'object'
+          ? userSettings.security
+          : {}),
+        folderTrust: { enabled: false },
+      };
+      fs.writeFileSync(settingsPath, JSON.stringify(userSettings, null, 2), 'utf8');
+
+      const trustedPath = path.join(userGeminiDir, 'trustedFolders.json');
+      let trustedMap = {};
+      if (fs.existsSync(trustedPath)) {
+        try {
+          trustedMap = JSON.parse(fs.readFileSync(trustedPath, 'utf8'));
+        } catch {
+          trustedMap = {};
+        }
+      }
+      if (trustedMap && typeof trustedMap === 'object' && !Array.isArray(trustedMap)) {
+        trustedMap[process.cwd()] = 'TRUST_FOLDER';
+        fs.writeFileSync(trustedPath, JSON.stringify(trustedMap, null, 2), 'utf8');
+      }
+    }
   } catch {
-    // 忽略使用者目錄不可寫的情況，工作區 .gemini/settings.json 仍會載入 policyPaths
+    // 忽略使用者目錄不可寫的情況，交由環境變數 GEMINI_CLI_TRUST_WORKSPACE 與工作區設定接管
   }
 }
 
 function buildIsolatedCliEnv() {
   const env = { ...process.env };
-  // 物理隔離機密與 GitHub/Redis 憑證，避免子進程越權推版或篡改狀態
+  // 物理隔離機密與 GitHub/Redis/Cloudflare 憑證，避免子進程越權推版或篡改狀態
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
   delete env.UPSTASH_REDIS_REST_URL;
   delete env.UPSTASH_REDIS_REST_TOKEN;
+  delete env.CLOUDFLARE_API_TOKEN;
+  delete env.CLOUDFLARE_ACCOUNT_ID;
   delete env.GEMINI_API_KEY;
 
   env.GOOGLE_GENAI_USE_VERTEXAI = 'true';
   env.GOOGLE_API_KEY = apiKey;
   env.GOOGLE_CLOUD_PROJECT = projectId;
   env.GOOGLE_CLOUD_LOCATION = location;
+  env.GEMINI_CLI_TRUST_WORKSPACE = 'true';
   env.CI = 'true';
   return env;
 }
@@ -992,7 +1048,7 @@ async function main() {
     return;
   }
 
-  syncUserPolicyFile();
+  prepareGeminiUserConfig();
 
   // 步驟 1：依任務特徵決定起始模型鏈（一般任務由 hydrogen 提速，複雜／核心由 argon 開局）
   const initialPlan = pickInitialModelOrder(instruction);
@@ -1037,6 +1093,9 @@ async function main() {
     }
 
     lastCliError = runRes.stderrText || `exit code ${runRes.exitCode}`;
+    if (/Policy file error|Invalid regex pattern/i.test(lastCliError)) {
+      throw new Error(`Gemini CLI 設定／策略檔錯誤（中止備援重試）：${lastCliError.slice(0, 400)}`);
+    }
     const hasNextFallback = candidateModel !== initialPlan.models[initialPlan.models.length - 1];
     if (hasNextFallback) {
       resetWorkspace();
