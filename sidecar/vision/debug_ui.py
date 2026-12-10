@@ -271,6 +271,7 @@ DEBUG_HTML = """<!DOCTYPE html>
             <button type="button" onclick="document.getElementById('compositePreviewWrap').style.display='none'">收起預覽</button>
           </div>
           <img id="compositePreviewImg" style="width:100%;border-radius:10px;border:1px solid rgba(255,255,255,0.16);" />
+          <div id="compositePreviewStats" class="ev" style="display:none;margin-top:8px;"></div>
         </div>
       </div>
     </div>
@@ -548,10 +549,17 @@ DEBUG_HTML = """<!DOCTYPE html>
             ${ws.zone_name ? `<span class="wchip zone">🗺️ ${esc(ws.zone_name)}</span>` : ''}
             <span class="wchip player">🧙‍♂️ 主人: ${esc(p.name || '(未讀到)')}${p.hp_pct >= 0 ? ' ' + p.hp_pct + '%' : ''} [${esc(p.status || 'unknown')}]</span>
             ${t.name ? `<span class="wchip target">🎯 目標(${esc(t.kind)}): ${esc(t.name)}${t.hp_pct >= 0 ? ' ' + t.hp_pct + '%' : ''}</span>` : '<span class="wchip">🎯 無目標</span>'}
+            ${(ws.party_count != null && ws.party_count >= 0) ? `<span class="wchip">👥 CV人數: ${ws.party_count}人 (${esc(ws.group_mode)})</span>` : (ws.group_mode && ws.group_mode !== 'unknown' ? `<span class="wchip">👥 ${esc(ws.group_mode)}</span>` : '')}
             ${(it.wow_roi_slots || []).length ? `<span class="wchip">📐 ROI: ${esc(it.wow_roi_slots.join(','))}</span>` : ''}
             ${it.wow_few_shot_count ? `<span class="wchip">📚 Few-Shot: ${it.wow_few_shot_count}</span>` : ''}
           </div>`;
         }
+        const ocrEntries = it.wow_ocr_texts && typeof it.wow_ocr_texts === 'object'
+          ? Object.entries(it.wow_ocr_texts).filter(([_, v]) => v)
+          : [];
+        const ocrBox = ocrEntries.length
+          ? `<div class="ev" style="border-left-color:#4bd7f5;background:rgba(75,215,245,0.08);color:#b7ecff;">🔤 4K OCR (${esc(it.wow_ocr_ms || 0)}ms)：${ocrEntries.map(([k, v]) => `[${esc(k)}] ${esc(v)}`).join(' ｜ ')}</div>`
+          : '';
         const correctBtn = it.frame_id
           ? `<button type="button" onclick="openCorrectModal(${origIdx})" style="margin-left:auto;">✏️ 修正 / 存為 WoW 範例</button>`
           : '';
@@ -573,6 +581,7 @@ DEBUG_HTML = """<!DOCTYPE html>
           </div>
           <div class="app">${esc(it.app_title || '(無視窗標題)')}</div>
           ${wowChips}
+          ${ocrBox}
           ${evs}
           ${body}
           ${kws ? `<div class="kws">${kws}</div>` : ''}
@@ -982,6 +991,24 @@ DEBUG_HTML = """<!DOCTYPE html>
       const data = await res.json();
       if (!data.ok) { msg.textContent = '⚠️ 預覽失敗：' + (data.error || 'unknown'); return; }
       document.getElementById('compositePreviewImg').src = 'data:image/jpeg;base64,' + data.image_base64;
+      const statsEl = document.getElementById('compositePreviewStats');
+      const parts = [];
+      if (data.party_count != null && data.party_count >= 0) {
+        parts.push(`👥 [PARTY] OpenCV 色塊偵測：${data.party_count} 人 (${data.party_group_mode} · 信心度 ${data.party_confidence})`);
+      }
+      const previewOcr = data.ocr_texts && typeof data.ocr_texts === 'object'
+        ? Object.entries(data.ocr_texts).filter(([_, v]) => v)
+        : [];
+      if (previewOcr.length) {
+        parts.push(`🔤 4K 無損 OCR (${data.ocr_ms || 0}ms)：` + previewOcr.map(([k, v]) => `[${k}] ${v}`).join(' ｜ '));
+      }
+      if (parts.length) {
+        statsEl.textContent = parts.join('\n');
+        statsEl.style.whiteSpace = 'pre-line';
+        statsEl.style.display = 'block';
+      } else {
+        statsEl.style.display = 'none';
+      }
       document.getElementById('compositePreviewWrap').style.display = 'block';
       msg.textContent = `✅ 預覽已更新（合成解析度 ${data.width}x${data.height}）`;
     };

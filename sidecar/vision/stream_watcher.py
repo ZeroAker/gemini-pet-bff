@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 from vision.privacy import evaluate_privacy
-from vision.wow_vision import build_wow_composite_image, detect_wow_version
+from vision.wow_vision import build_wow_composite_image, detect_wow_party_blocks, detect_wow_version
 
 logger = logging.getLogger("vision.stream")
 
@@ -589,17 +589,23 @@ class StreamWatcher:
             use_wow = bool(wow_version and wow_profile and wow_profile.get("enabled", True))
             wow_roi_slots: list[str] = []
             wow_few_shot_count = 0
+            wow_ocr_texts: dict[str, str] = {}
+            wow_ocr_ms = 0.0
+            wow_party_info: dict[str, Any] | None = None
 
             if use_wow and wow_version and wow_profile is not None:
                 vlm_img_b64 = hires_base_b64
                 if ver_rois and hires_raw_bgr is not None:
+                    wow_party_info = detect_wow_party_blocks(hires_raw_bgr, ver_rois.get("PARTY")) if "PARTY" in ver_rois else None
+                    wow_ocr_texts, wow_ocr_ms = ctx.wow_ocr.read_wow_rois(hires_raw_bgr, ver_rois)
                     vlm_img_b64, hires_w, hires_h, wow_roi_slots = build_wow_composite_image(
                         hires_raw_bgr,
                         ver_rois,
                         overview_max_width=min(1152, hires_w),
                         overview_max_height=min(648, hires_h),
-                        jpeg_quality=ctx.settings.capture.jpeg_quality,
+                        jpeg_quality=max(90, ctx.settings.capture.jpeg_quality),
                         use_hud_strip=bool(wow_profile.get("use_hud_strip", True)),
+                        party_info=wow_party_info,
                     )
                 few_shots = (
                     ctx.wow_samples.select_few_shot(wow_version, int(wow_profile.get("max_few_shot", 2)))
@@ -621,6 +627,8 @@ class StreamWatcher:
                     wow_version=wow_version,
                     profile=wow_profile,
                     active_roi_slots=wow_roi_slots,
+                    ocr_texts=wow_ocr_texts,
+                    party_info=wow_party_info,
                     few_shot_samples=few_shots,
                     proactive=True,
                     sensitivity=sensitivity,
@@ -708,6 +716,9 @@ class StreamWatcher:
                     "wow_state": parsed.get("wow_state") if use_wow else None,
                     "wow_roi_slots": wow_roi_slots,
                     "wow_few_shot_count": wow_few_shot_count,
+                    "wow_ocr_texts": wow_ocr_texts,
+                    "wow_ocr_ms": wow_ocr_ms,
+                    "wow_party_count": int(wow_party_info["count"]) if wow_party_info else -1,
                     "scout_event": scout_res.get("event_type"),
                     "scout_reason": scout_res.get("reason"),
                     "scout_mode": used_mode,

@@ -28,10 +28,12 @@ from vision.debug_ui import DEBUG_HTML
 from vision.privacy import evaluate_privacy
 from vision.stream_watcher import StreamConfigStore, StreamWatcher
 from vision.vlm_client import LocalVlmClient, get_default_vlm_prompts_dict, normalize_vlm_prompts
+from vision.wow_ocr import WinRtOcrWorker
 from vision.wow_vision import (
     WowGoldenSampleStore,
     WowProfileStore,
     build_wow_composite_image,
+    detect_wow_party_blocks,
     detect_wow_version,
     sanitize_wow_profile,
 )
@@ -73,6 +75,7 @@ class VisionServiceContext:
             self._load_external_vlm_prompts_if_needed(force=True)
         self.wow_profile = WowProfileStore(self.workspace_dir)
         self.wow_samples = WowGoldenSampleStore(self.workspace_dir)
+        self.wow_ocr = WinRtOcrWorker()
         self.stream_config = StreamConfigStore(self.workspace_dir)
         self.capturer = GpuScreenCapturer(self.settings.capture)
         self.vlm = LocalVlmClient(self.settings.vlm)
@@ -269,15 +272,29 @@ class VisionServiceContext:
         tmp_profile = sanitize_wow_profile({"rois": {"forever": body.get("rois") or {}}})
         rois = tmp_profile["rois"]["forever"]
         use_strip = bool(body.get("use_hud_strip", True))
+        party_info = detect_wow_party_blocks(raw_bgr, rois.get("PARTY")) if "PARTY" in rois else None
+        ocr_texts, ocr_ms = self.wow_ocr.read_wow_rois(raw_bgr, rois)
         b64, w, h, slots = build_wow_composite_image(
             raw_bgr,
             rois,
             overview_max_width=1440,
             overview_max_height=810,
-            jpeg_quality=84,
+            jpeg_quality=90,
             use_hud_strip=use_strip,
+            party_info=party_info,
         )
-        return {"ok": True, "image_base64": b64, "width": w, "height": h, "active_slots": slots}
+        return {
+            "ok": True,
+            "image_base64": b64,
+            "width": w,
+            "height": h,
+            "active_slots": slots,
+            "ocr_texts": ocr_texts,
+            "ocr_ms": ocr_ms,
+            "party_count": int(party_info["count"]) if party_info else -1,
+            "party_group_mode": party_info.get("group_mode") if party_info else "unknown",
+            "party_confidence": party_info.get("confidence") if party_info else "none",
+        }
 
     def record_log(self, entry: dict[str, Any]) -> None:
         with self._logs_lock:
@@ -319,6 +336,7 @@ class VisionServiceContext:
 
     def close(self) -> None:
         self.stream_watcher.stop()
+        self.wow_ocr.close()
         self.capturer.close()
         self.vlm.close()
 
@@ -399,17 +417,23 @@ class VisionServiceContext:
         vlm_w, vlm_h = img.width, img.height
         wow_roi_slots: list[str] = []
         wow_few_shot_count = 0
+        wow_ocr_texts: dict[str, str] = {}
+        wow_ocr_ms = 0.0
+        wow_party_info: dict[str, Any] | None = None
 
         if use_wow and wow_version and wow_profile is not None:
             ver_rois = (wow_profile.get("rois") or {}).get(wow_version) or {}
             if ver_rois and img.raw_bgr is not None:
+                wow_party_info = detect_wow_party_blocks(img.raw_bgr, ver_rois.get("PARTY")) if "PARTY" in ver_rois else None
+                wow_ocr_texts, wow_ocr_ms = self.wow_ocr.read_wow_rois(img.raw_bgr, ver_rois)
                 vlm_img_b64, vlm_w, vlm_h, wow_roi_slots = build_wow_composite_image(
                     img.raw_bgr,
                     ver_rois,
-                    overview_max_width=min(1600, img.width),
-                    overview_max_height=min(900, img.height),
-                    jpeg_quality=self.settings.capture.jpeg_quality,
+                    overview_max_width=min(1280, img.width),
+                    overview_max_height=min(720, img.height),
+                    jpeg_quality=max(90, self.settings.capture.jpeg_quality),
                     use_hud_strip=bool(wow_profile.get("use_hud_strip", True)),
+                    party_info=wow_party_info,
                 )
             few_shots = (
                 self.wow_samples.select_few_shot(wow_version, int(wow_profile.get("max_few_shot", 2)))
@@ -431,6 +455,8 @@ class VisionServiceContext:
                 wow_version=wow_version,
                 profile=wow_profile,
                 active_roi_slots=wow_roi_slots,
+                ocr_texts=wow_ocr_texts,
+                party_info=wow_party_info,
                 few_shot_samples=few_shots,
                 proactive=False,
                 user_prompt=user_prompt,
@@ -497,6 +523,9 @@ class VisionServiceContext:
                 "wow_state": parsed.get("wow_state") if use_wow else None,
                 "wow_roi_slots": wow_roi_slots,
                 "wow_few_shot_count": wow_few_shot_count,
+                "wow_ocr_texts": wow_ocr_texts,
+                "wow_ocr_ms": wow_ocr_ms,
+                "wow_party_count": int(wow_party_info["count"]) if wow_party_info else -1,
                 "app_title": effective_identity or decision.foreground_title,
                 "exe_path": decision.foreground_exe_path,
                 "hint_matched": app_hint.display_name if app_hint else "",
@@ -582,17 +611,23 @@ class VisionServiceContext:
         vlm_w, vlm_h = img.width, img.height
         wow_roi_slots: list[str] = []
         wow_few_shot_count = 0
+        wow_ocr_texts: dict[str, str] = {}
+        wow_ocr_ms = 0.0
+        wow_party_info: dict[str, Any] | None = None
 
         if use_wow and wow_version and wow_profile is not None:
             ver_rois = (wow_profile.get("rois") or {}).get(wow_version) or {}
             if ver_rois and img.raw_bgr is not None:
+                wow_party_info = detect_wow_party_blocks(img.raw_bgr, ver_rois.get("PARTY")) if "PARTY" in ver_rois else None
+                wow_ocr_texts, wow_ocr_ms = self.wow_ocr.read_wow_rois(img.raw_bgr, ver_rois)
                 vlm_img_b64, vlm_w, vlm_h, wow_roi_slots = build_wow_composite_image(
                     img.raw_bgr,
                     ver_rois,
-                    overview_max_width=min(1440, img.width),
-                    overview_max_height=min(810, img.height),
-                    jpeg_quality=self.settings.capture.jpeg_quality,
+                    overview_max_width=min(1152, img.width),
+                    overview_max_height=min(648, img.height),
+                    jpeg_quality=max(90, self.settings.capture.jpeg_quality),
                     use_hud_strip=bool(wow_profile.get("use_hud_strip", True)),
+                    party_info=wow_party_info,
                 )
             few_shots = (
                 self.wow_samples.select_few_shot(wow_version, int(wow_profile.get("max_few_shot", 2)))
@@ -614,6 +649,8 @@ class VisionServiceContext:
                 wow_version=wow_version,
                 profile=wow_profile,
                 active_roi_slots=wow_roi_slots,
+                ocr_texts=wow_ocr_texts,
+                party_info=wow_party_info,
                 few_shot_samples=few_shots,
                 proactive=True,
                 sensitivity=sensitivity,
@@ -682,6 +719,9 @@ class VisionServiceContext:
                 "wow_state": parsed.get("wow_state") if use_wow else None,
                 "wow_roi_slots": wow_roi_slots,
                 "wow_few_shot_count": wow_few_shot_count,
+                "wow_ocr_texts": wow_ocr_texts,
+                "wow_ocr_ms": wow_ocr_ms,
+                "wow_party_count": int(wow_party_info["count"]) if wow_party_info else -1,
                 "sensitivity": sensitivity,
                 "app_title": effective_identity or decision.foreground_title,
                 "exe_path": decision.foreground_exe_path,

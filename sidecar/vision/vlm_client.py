@@ -515,6 +515,8 @@ class LocalVlmClient:
         wow_version: str,
         profile: dict[str, Any],
         active_roi_slots: list[str],
+        ocr_texts: dict[str, str] | None = None,
+        party_info: dict[str, Any] | None = None,
         few_shot_samples: list[dict[str, Any]] | None = None,
         proactive: bool = False,
         sensitivity: str = "balanced",
@@ -545,6 +547,21 @@ class LocalVlmClient:
                 "CALIBRATED HUD ROI LABELS PRESENT IN IMAGE: "
                 + ", ".join(f"[{s}]" for s in active_roi_slots)
                 + ". Prioritize reading these 4K ZOOM panels at the top of the image."
+            )
+        if ocr_texts:
+            ocr_lines = [f"  - [{k}] OCR: {v}" for k, v in ocr_texts.items() if v]
+            if ocr_lines:
+                sys_parts.append(
+                    "HIGH-PRECISION 4K LOSSLESS TRADITIONAL CHINESE OCR READINGS (Trust these exact Chinese character strokes over compressed image blur when reading names/zones/numbers; cross-check visually and ignore stray OCR symbols):\n"
+                    + "\n".join(ocr_lines)
+                )
+        if party_info and int(party_info.get("count", -1)) >= 0:
+            p_cnt = int(party_info["count"])
+            p_mode = str(party_info.get("group_mode") or "unknown")
+            p_conf = str(party_info.get("confidence") or "low")
+            sys_parts.append(
+                f"OPENCV DETERMINISTIC [PARTY] COLOR-BLOCK COUNT: {p_cnt} unit frame(s) detected (group_mode={p_mode}, confidence={p_conf}). "
+                "Use this exact headcount for group_mode and when mentioning team/raid size in summary (e.g. '5人隊伍' or '20人團隊'); do NOT miscount colored raid blocks!"
             )
 
         prompts = normalize_vlm_prompts(vlm_prompts)
@@ -602,7 +619,12 @@ class LocalVlmClient:
             model_override=model,
         )
 
-        wow_state, evidence, summary, keywords = reconcile_wow_output(raw_parsed, wow_version, profile)
+        wow_state, evidence, summary, keywords = reconcile_wow_output(
+            raw_parsed,
+            wow_version,
+            profile,
+            party_info=party_info,
+        )
         should_react = bool(raw_parsed.get("should_react", True)) if proactive else True
         if proactive and sens_key == "chatty" and wow_state["scene_mode"] != "loading_or_charselect":
             should_react = True

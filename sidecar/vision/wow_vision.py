@@ -268,6 +268,16 @@ def sanitize_wow_structured_state(raw: Any) -> dict[str, Any]:
     if group_mode not in WOW_GROUP_MODES:
         group_mode = "unknown"
 
+    party_count = -1
+    try:
+        pc_raw = src.get("party_count")
+        if pc_raw is not None:
+            pc_int = int(round(float(pc_raw)))
+            if 0 <= pc_int <= 40:
+                party_count = pc_int
+    except (TypeError, ValueError):
+        party_count = -1
+
     highlight_event = redact_sensitive_text(str(src.get("highlight_event") or "")).strip()[:120]
     summary = redact_sensitive_text(str(src.get("summary") or "")).strip()[:220]
     mood_hint = str(src.get("mood_hint") or "thinking").strip().lower()
@@ -298,6 +308,7 @@ def sanitize_wow_structured_state(raw: Any) -> dict[str, Any]:
             "hp_pct": te_hp,
         },
         "group_mode": group_mode,
+        "party_count": party_count,
         "highlight_event": highlight_event,
         "summary": summary,
         "mood_hint": mood_hint,
@@ -308,14 +319,162 @@ def sanitize_wow_structured_state(raw: Any) -> dict[str, Any]:
     return result
 
 
+def _rect_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
+    ax1, ay1, aw, ah = a
+    bx1, by1, bw, bh = b
+    ax2, ay2 = ax1 + aw, ay1 + ah
+    bx2, by2 = bx1 + bw, by1 + bh
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    if inter <= 0:
+        return 0.0
+    union = aw * ah + bw * bh - inter
+    return inter / max(1, union)
+
+
+def _extract_uniform_grid_blocks(
+    mask: np.ndarray,
+    crop_w: int,
+    crop_h: int,
+    *,
+    allow_partial_width: bool = True,
+) -> tuple[list[tuple[int, int, int, int]], float]:
+    """Find the largest cluster of uniform-sized rectangular UI blocks inside a binary mask."""
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    min_w = max(16, int(crop_w * 0.035))
+    min_h = max(10, int(crop_h * 0.025))
+    candidates: list[tuple[int, int, int, int]] = []
+    for cnt in contours:
+        x, y, w, h = cv2.boundingRect(cnt)
+        if w < min_w or h < min_h:
+            continue
+        if w > crop_w * 0.94 and h > crop_h * 0.94:
+            continue
+        aspect = w / max(1.0, float(h))
+        if aspect < 0.35 or aspect > 14.0:
+            continue
+        fill = cv2.contourArea(cnt) / max(1.0, float(w * h))
+        if fill < 0.48:
+            continue
+        candidates.append((int(x), int(y), int(w), int(h)))
+
+    if not candidates:
+        return [], 0.0
+
+    # Cluster candidates by consistent block height (and width, allowing partially depleted HP bars)
+    best_cluster: list[tuple[int, int, int, int]] = []
+    best_score = -1.0
+
+    for ref in candidates:
+        _, _, rw, rh = ref
+        cluster: list[tuple[int, int, int, int]] = []
+        for cand in candidates:
+            _, _, cw, ch = cand
+            if not (rh * 0.72 <= ch <= rh * 1.28):
+                continue
+            min_cw = rw * 0.28 if allow_partial_width else rw * 0.72
+            if not (min_cw <= cw <= rw * 1.32):
+                continue
+            cluster.append(cand)
+
+        # Deduplicate overlapping boxes
+        cluster.sort(key=lambda r: (r[2] * r[3]), reverse=True)
+        dedup: list[tuple[int, int, int, int]] = []
+        for c in cluster:
+            if all(_rect_iou(c, kept) < 0.35 for kept in dedup):
+                dedup.append(c)
+
+        if not dedup:
+            continue
+
+        # Score favors larger clusters with grid-aligned columns/rows (filters out random 3D world shapes)
+        n = len(dedup)
+        xs = [r[0] for r in dedup]
+        ys = [r[1] for r in dedup]
+        aligned_pairs = 0
+        for i in range(n):
+            for j in range(i + 1, n):
+                if abs(xs[i] - xs[j]) <= max(5, int(rw * 0.08)) or abs(ys[i] - ys[j]) <= max(5, int(rh * 0.12)):
+                    aligned_pairs += 1
+        align_ratio = (aligned_pairs / max(1, n * (n - 1) / 2)) if n >= 2 else 0.0
+        score = float(n) * (1.0 + 0.8 * align_ratio)
+        if score > best_score:
+            best_score = score
+            best_cluster = dedup
+
+    # Sort neatly top-to-bottom in row bands, then left-to-right
+    if best_cluster:
+        med_h = float(np.median([r[3] for r in best_cluster]))
+        row_tol = max(8.0, med_h * 0.55)
+        best_cluster.sort(key=lambda r: (int(r[1] // row_tol), r[0]))
+        best_cluster = best_cluster[:40]
+    return best_cluster, best_score
+
+
+def detect_wow_party_blocks(
+    raw_bgr: np.ndarray,
+    party_box: list[int] | None,
+) -> dict[str, Any]:
+    """Count colored unit-frame blocks in the 4K [PARTY] ROI using OpenCV (~2ms)."""
+    if raw_bgr is None or not party_box or len(party_box) != 4:
+        return {"count": -1, "group_mode": "unknown", "blocks": [], "confidence": "none"}
+
+    raw_h, raw_w = raw_bgr.shape[:2]
+    rx1 = max(0, min(raw_w - 2, int(round(party_box[0] * raw_w / 1000.0))))
+    ry1 = max(0, min(raw_h - 2, int(round(party_box[1] * raw_h / 1000.0))))
+    rx2 = max(rx1 + 2, min(raw_w, int(round(party_box[2] * raw_w / 1000.0))))
+    ry2 = max(ry1 + 2, min(raw_h, int(round(party_box[3] * raw_h / 1000.0))))
+    crop = raw_bgr[ry1:ry2, rx1:rx2]
+    ch, cw = crop.shape[:2]
+    if cw < 24 or ch < 16:
+        return {"count": -1, "group_mode": "unknown", "blocks": [], "confidence": "none"}
+
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    h_ch, s_ch, v_ch = cv2.split(hsv)
+    del h_ch
+
+    # Mask A: Class-colored or bright white health bars separated by dark borders
+    color_mask = (((s_ch >= 40) & (v_ch >= 48)) | ((s_ch < 40) & (v_ch >= 155))).astype(np.uint8) * 255
+    # Carve out dark separator lines cleanly
+    dark_sep = (v_ch <= 34)
+    color_mask[dark_sep] = 0
+    kernel_open = np.ones((3, 3), dtype=np.uint8)
+    color_mask = cv2.morphologyEx(color_mask, cv2.MORPH_OPEN, kernel_open, iterations=1)
+
+    # Mask B: Any non-black rectangular frame cell separated by 1-3px dark border (catches dead/dark bars too)
+    cell_mask = (gray >= 38).astype(np.uint8) * 255
+    cell_mask = cv2.morphologyEx(cell_mask, cv2.MORPH_OPEN, kernel_open, iterations=1)
+
+    blocks_a, score_a = _extract_uniform_grid_blocks(color_mask, cw, ch, allow_partial_width=True)
+    blocks_b, score_b = _extract_uniform_grid_blocks(cell_mask, cw, ch, allow_partial_width=False)
+
+    # Prefer Mask A (class-colored bars) unless Mask B found a clearly larger uniform grid (e.g. raid with dead/dark bars)
+    if len(blocks_b) > len(blocks_a) and score_b > score_a * 1.12 and len(blocks_b) >= 2:
+        chosen = blocks_b
+    else:
+        chosen = blocks_a
+
+    count = len(chosen)
+    if count <= 0:
+        return {"count": 0, "group_mode": "solo", "blocks": [], "confidence": "low"}
+    if count == 1:
+        return {"count": 1, "group_mode": "solo", "blocks": chosen, "confidence": "medium"}
+    if count <= 5:
+        return {"count": count, "group_mode": "party_5", "blocks": chosen, "confidence": "high"}
+    return {"count": count, "group_mode": "raid", "blocks": chosen, "confidence": "high"}
+
+
 def build_wow_composite_image(
     raw_bgr: np.ndarray,
     rois: dict[str, list[int]],
     *,
     overview_max_width: int = 1600,
     overview_max_height: int = 900,
-    jpeg_quality: int = 86,
+    jpeg_quality: int = 90,
     use_hud_strip: bool = True,
+    party_info: dict[str, Any] | None = None,
 ) -> tuple[str, int, int, list[str]]:
     """Build a single composite JPEG: top 4K-cropped zoomed HUD strip + bottom ROI-annotated overview."""
     raw_h, raw_w = raw_bgr.shape[:2]
@@ -348,7 +507,7 @@ def build_wow_composite_image(
         cols = min(3, len(active_slots))
         gap = 6
         header_h = 22
-        cell_inner_h = 124
+        cell_inner_h = 132
         cell_w = max(160, (ov_w - gap * (cols + 1)) // cols)
         rows = (len(active_slots) + cols - 1) // cols
         strip_h = rows * (header_h + cell_inner_h) + gap * (rows + 1) + 4
@@ -366,16 +525,34 @@ def build_wow_composite_image(
             ry1 = max(0, min(raw_h - 2, int(round(y1n * raw_h / 1000.0))))
             rx2 = max(rx1 + 2, min(raw_w, int(round(x2n * raw_w / 1000.0))))
             ry2 = max(ry1 + 2, min(raw_h, int(round(y2n * raw_h / 1000.0))))
-            crop = raw_bgr[ry1:ry2, rx1:rx2]
+            crop = raw_bgr[ry1:ry2, rx1:rx2].copy()
+
+            header_label = f"[{slot}] 4K ZOOM"
+            if slot == "PARTY" and party_info and int(party_info.get("count", -1)) >= 0:
+                p_cnt = int(party_info["count"])
+                p_mode = str(party_info.get("group_mode") or "").upper()
+                header_label = f"[PARTY] CV COUNT: {p_cnt}P ({p_mode})"
+                for b_idx, (bx, by, bw, bh) in enumerate(party_info.get("blocks") or [], start=1):
+                    cv2.rectangle(crop, (bx, by), (bx + bw, by + bh), (80, 255, 160), 2)
+                    cv2.putText(
+                        crop,
+                        str(b_idx),
+                        (bx + 3, min(crop.shape[0] - 2, by + max(12, bh // 2 + 4))),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.45,
+                        (255, 255, 255),
+                        2,
+                        cv2.LINE_AA,
+                    )
 
             # Header bar
             cv2.rectangle(strip, (cx, cy), (cx + cell_w, cy + header_h), color, -1)
             cv2.putText(
                 strip,
-                f"[{slot}] 4K ZOOM",
-                (cx + 8, cy + header_h - 7),
+                header_label,
+                (cx + 8, cy + header_h - 6),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.56,
+                0.52,
                 (12, 14, 20),
                 2,
                 cv2.LINE_AA,
@@ -387,11 +564,15 @@ def build_wow_composite_image(
 
             ch, cw = crop.shape[:2]
             if cw > 0 and ch > 0:
-                fit = min(cell_w / cw, cell_inner_h / ch, 2.2)
+                fit = min(cell_w / cw, cell_inner_h / ch, 2.4)
                 nw = max(4, min(cell_w, int(round(cw * fit))))
                 nh = max(4, min(cell_inner_h, int(round(ch * fit))))
                 interp = cv2.INTER_CUBIC if fit > 1.0 else cv2.INTER_AREA
                 resized_crop = cv2.resize(crop, (nw, nh), interpolation=interp)
+                # Subtle unsharp mask for crisp Chinese characters on HUD text crops
+                if slot != "PARTY":
+                    blur_c = cv2.GaussianBlur(resized_crop, (0, 0), 0.9)
+                    resized_crop = cv2.addWeighted(resized_crop, 1.35, blur_c, -0.35, 0)
                 px = cx + (cell_w - nw) // 2
                 py = body_y + (cell_inner_h - nh) // 2
                 strip[py : py + nh, px : px + nw] = resized_crop
@@ -402,7 +583,7 @@ def build_wow_composite_image(
         sep = np.full((4, ov_w, 3), (70, 82, 110), dtype=np.uint8)
         final_img = np.vstack([strip, sep, overview])
 
-    ok, buf = cv2.imencode(".jpg", final_img, [int(cv2.IMWRITE_JPEG_QUALITY), jpeg_quality])
+    ok, buf = cv2.imencode(".jpg", final_img, [int(cv2.IMWRITE_JPEG_QUALITY), max(86, jpeg_quality)])
     if not ok:
         raise RuntimeError("Failed to encode WoW composite image")
     b64 = base64.b64encode(buf.tobytes()).decode("ascii")
@@ -413,14 +594,27 @@ def reconcile_wow_output(
     raw_parsed: dict[str, Any],
     wow_version: str,
     profile: dict[str, Any],
+    *,
+    party_info: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str], str, list[str]]:
-    """Apply character roster grounding, prevent player/target confusion, and synthesize evidence + summary."""
+    """Apply character roster grounding, CV party count anchoring, anti-confusion guard, and evidence synthesis."""
     state = sanitize_wow_structured_state(raw_parsed)
     roster = [
         c
         for c in (profile.get("characters") or [])
         if isinstance(c, dict) and c.get("version") in ("all", wow_version)
     ]
+
+    # Anchor party_count & group_mode when OpenCV confidently counted color blocks in [PARTY]
+    if party_info and int(party_info.get("count", -1)) >= 0:
+        cv_count = int(party_info["count"])
+        cv_mode = str(party_info.get("group_mode") or "unknown")
+        cv_conf = str(party_info.get("confidence") or "none")
+        state["party_count"] = cv_count
+        if cv_conf == "high" and cv_mode in ("party_5", "raid"):
+            state["group_mode"] = cv_mode
+        elif cv_count == 0 and state["group_mode"] == "unknown":
+            state["group_mode"] = "solo"
 
     ps = state["player_self"]
     te = state["target_entity"]
@@ -456,7 +650,14 @@ def reconcile_wow_output(
     scene_zh = WOW_SCENE_MODE_LABELS.get(state["scene_mode"], state["scene_mode"])
     zone_part = f"（{state['zone_name']}）" if state["zone_name"] else ""
     group_map = {"solo": "單人", "party_5": "5人隊伍", "raid": "團隊"}
-    group_part = f" · {group_map[state['group_mode']]}" if state["group_mode"] in group_map else ""
+    p_cnt = int(state.get("party_count", -1))
+    if state["group_mode"] in group_map:
+        cnt_suffix = f"({p_cnt}人)" if p_cnt >= 2 else ""
+        group_part = f" · {group_map[state['group_mode']]}{cnt_suffix}"
+    elif p_cnt >= 2:
+        group_part = f" · 隊伍/團隊({p_cnt}人)"
+    else:
+        group_part = ""
     evidence.append(f"場景：{scene_zh}{zone_part}{group_part}")
 
     player_bits: list[str] = []
