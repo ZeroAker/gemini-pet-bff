@@ -1003,7 +1003,7 @@ DEBUG_HTML = """<!DOCTYPE html>
         parts.push(`🔤 4K 無損 OCR (${data.ocr_ms || 0}ms)：` + previewOcr.map(([k, v]) => `[${k}] ${v}`).join(' ｜ '));
       }
       if (parts.length) {
-        statsEl.textContent = parts.join('\n');
+        statsEl.textContent = parts.join('\\n');
         statsEl.style.whiteSpace = 'pre-line';
         statsEl.style.display = 'block';
       } else {
