@@ -1,6 +1,6 @@
 # Gemini Pet BFF — 專案架構與自我升級規範
 
-本專案為執行於 **Cloudflare Workers**（Hono + TypeScript strict mode）的 AI 桌寵 BFF 與 PWA 前端，並支援選配的 Electron 桌面端與本地 Python Sidecar。
+本專案為執行於 **Cloudflare Workers**（Hono + TypeScript strict mode）的 AI 桌寵 BFF 與 PWA 前端（僅包含需 `wrangler deploy` 部署至雲端之程式碼；Electron 桌面端與本地 Python GPU Sidecar 統一存放於 `gemini-pet-desktop` repo，所有個人化本地設定與樣本統一存放於 repo 之外的 `Documents\GeminiPetWorkspace\`）。
 
 ## 目錄架構
 - `src/index.ts`：Hono 路由入口、Cron 排程與全域錯誤處理（保留 `/health`、`/v1/pet/interact`、`/v1/pet/upgrade/status`、`requireBffAuth`、`requireDesktopClient`）。
