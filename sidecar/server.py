@@ -32,6 +32,7 @@ from vision.wow_ocr import WinRtOcrWorker
 from vision.wow_vision import (
     WowGoldenSampleStore,
     WowProfileStore,
+    build_party_debug_image,
     build_wow_composite_image,
     detect_wow_party_blocks,
     detect_wow_version,
@@ -283,6 +284,7 @@ class VisionServiceContext:
             use_hud_strip=use_strip,
             party_info=party_info,
         )
+        party_debug_b64 = build_party_debug_image(raw_bgr, rois.get("PARTY"), party_info) if party_info else ""
         return {
             "ok": True,
             "image_base64": b64,
@@ -293,7 +295,10 @@ class VisionServiceContext:
             "ocr_ms": ocr_ms,
             "party_count": int(party_info["count"]) if party_info else -1,
             "party_group_mode": party_info.get("group_mode") if party_info else "unknown",
+            "party_cols": int(party_info.get("cols", 0)) if party_info else 0,
+            "party_rows": int(party_info.get("rows", 0)) if party_info else 0,
             "party_confidence": party_info.get("confidence") if party_info else "none",
+            "party_debug_base64": party_debug_b64,
         }
 
     def record_log(self, entry: dict[str, Any]) -> None:

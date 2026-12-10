@@ -333,17 +333,119 @@ def _rect_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> flo
     return inter / max(1, union)
 
 
+def _split_merged_blocks(
+    blocks: list[tuple[int, int, int, int]],
+    med_w: float,
+    med_h: float,
+) -> list[tuple[int, int, int, int]]:
+    """Split occasional 2x-wide or 2x-tall merged adjacent raid frames back into individual cells."""
+    out: list[tuple[int, int, int, int]] = []
+    for x, y, w, h in blocks:
+        if med_w >= 14 and (1.78 * med_w <= w <= 2.35 * med_w) and (0.72 * med_h <= h <= 1.28 * med_h):
+            half_w = w // 2
+            out.append((x, y, half_w, h))
+            out.append((x + half_w, y, w - half_w, h))
+        elif med_h >= 10 and (1.78 * med_h <= h <= 2.35 * med_h) and (0.72 * med_w <= w <= 1.28 * med_w):
+            half_h = h // 2
+            out.append((x, y, w, half_h))
+            out.append((x, y + half_h, w, h - half_h))
+        else:
+            out.append((x, y, w, h))
+    return out
+
+
+def _snap_and_dedup_grid(
+    blocks: list[tuple[int, int, int, int]],
+) -> tuple[list[tuple[int, int, int, int]], int, int]:
+    """Filter out off-grid strays (e.g. stray buff/icon causing 39->40) and deduplicate same (col,row) slots."""
+    if len(blocks) <= 1:
+        return blocks, len(blocks), (1 if blocks else 0)
+
+    med_w = float(np.median([r[2] for r in blocks]))
+    med_h = float(np.median([r[3] for r in blocks]))
+
+    # Cluster X-centers into columns and Y-centers into rows
+    def _cluster_1d(vals: list[float], tol: float) -> list[float]:
+        anchors: list[list[float]] = []
+        for v in sorted(vals):
+            placed = False
+            for grp in anchors:
+                if abs(v - (sum(grp) / len(grp))) <= tol:
+                    grp.append(v)
+                    placed = True
+                    break
+            if not placed:
+                anchors.append([v])
+        return [sum(g) / len(g) for g in anchors]
+
+    col_tol = max(6.0, med_w * 0.32)
+    row_tol = max(5.0, med_h * 0.35)
+    col_anchors = _cluster_1d([r[0] + r[2] * 0.5 for r in blocks], col_tol)
+    row_anchors = _cluster_1d([r[1] + r[3] * 0.5 for r in blocks], row_tol)
+
+    # Assign each block to nearest (col, row); keep only the best block per grid cell
+    grid_map: dict[tuple[int, int], tuple[int, int, int, int]] = {}
+    for r in blocks:
+        cx = r[0] + r[2] * 0.5
+        cy = r[1] + r[3] * 0.5
+        ci = min(range(len(col_anchors)), key=lambda i: abs(cx - col_anchors[i]))
+        ri = min(range(len(row_anchors)), key=lambda i: abs(cy - row_anchors[i]))
+        if abs(cx - col_anchors[ci]) > max(8.0, med_w * 0.42) or abs(cy - row_anchors[ri]) > max(7.0, med_h * 0.42):
+            continue
+        key = (ci, ri)
+        prev = grid_map.get(key)
+        if prev is None or (r[2] * r[3]) > (prev[2] * prev[3]):
+            grid_map[key] = r
+
+    # Reject isolated single-stray columns/rows far outside regular spacing when we already have a raid/party grid
+    if len(grid_map) >= 6:
+        col_counts: dict[int, int] = {}
+        row_counts: dict[int, int] = {}
+        for ci, ri in grid_map:
+            col_counts[ci] = col_counts.get(ci, 0) + 1
+            row_counts[ri] = row_counts.get(ri, 0) + 1
+        # Check regular X/Y pitch among populated columns/rows
+        pop_cols = sorted(c for c, cnt in col_counts.items() if cnt >= 2)
+        pop_rows = sorted(r for r, cnt in row_counts.items() if cnt >= 2)
+        if len(pop_cols) >= 2:
+            col_diffs = [col_anchors[pop_cols[i + 1]] - col_anchors[pop_cols[i]] for i in range(len(pop_cols) - 1)]
+            med_dx = float(np.median(col_diffs))
+            valid_cols = set(pop_cols)
+            for ci, cnt in col_counts.items():
+                if cnt == 1:
+                    min_dist = min(abs(col_anchors[ci] - col_anchors[pc]) for pc in pop_cols)
+                    if 0.65 * med_dx <= min_dist <= 1.35 * med_dx:
+                        valid_cols.add(ci)
+            grid_map = {k: v for k, v in grid_map.items() if k[0] in valid_cols}
+        if len(pop_rows) >= 2:
+            row_diffs = [row_anchors[pop_rows[i + 1]] - row_anchors[pop_rows[i]] for i in range(len(pop_rows) - 1)]
+            med_dy = float(np.median(row_diffs))
+            valid_rows = set(pop_rows)
+            for ri, cnt in row_counts.items():
+                if cnt == 1:
+                    min_dist = min(abs(row_anchors[ri] - row_anchors[pr]) for pr in pop_rows)
+                    if 0.65 * med_dy <= min_dist <= 1.35 * med_dy:
+                        valid_rows.add(ri)
+            grid_map = {k: v for k, v in grid_map.items() if k[1] in valid_rows}
+
+    ordered_keys = sorted(grid_map.keys(), key=lambda k: (k[1], k[0]))
+    result = [grid_map[k] for k in ordered_keys][:40]
+    used_cols = len({k[0] for k in ordered_keys})
+    used_rows = len({k[1] for k in ordered_keys})
+    return result, used_cols, used_rows
+
+
 def _extract_uniform_grid_blocks(
     mask: np.ndarray,
     crop_w: int,
     crop_h: int,
     *,
     allow_partial_width: bool = True,
-) -> tuple[list[tuple[int, int, int, int]], float]:
-    """Find the largest cluster of uniform-sized rectangular UI blocks inside a binary mask."""
+) -> tuple[list[tuple[int, int, int, int]], float, int, int]:
+    """Find the largest cluster of uniform-sized, grid-aligned rectangular UI blocks inside a binary mask."""
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    min_w = max(16, int(crop_w * 0.035))
-    min_h = max(10, int(crop_h * 0.025))
+    min_w = max(14, int(crop_w * 0.03))
+    min_h = max(8, int(crop_h * 0.02))
     candidates: list[tuple[int, int, int, int]] = []
     for cnt in contours:
         x, y, w, h = cv2.boundingRect(cnt)
@@ -355,70 +457,68 @@ def _extract_uniform_grid_blocks(
         if aspect < 0.35 or aspect > 14.0:
             continue
         fill = cv2.contourArea(cnt) / max(1.0, float(w * h))
-        if fill < 0.48:
+        if fill < 0.50:
             continue
         candidates.append((int(x), int(y), int(w), int(h)))
 
     if not candidates:
-        return [], 0.0
+        return [], 0.0, 0, 0
 
-    # Cluster candidates by consistent block height (and width, allowing partially depleted HP bars)
     best_cluster: list[tuple[int, int, int, int]] = []
     best_score = -1.0
+    best_cols, best_rows = 0, 0
 
     for ref in candidates:
         _, _, rw, rh = ref
         cluster: list[tuple[int, int, int, int]] = []
         for cand in candidates:
             _, _, cw, ch = cand
-            if not (rh * 0.72 <= ch <= rh * 1.28):
-                continue
-            min_cw = rw * 0.28 if allow_partial_width else rw * 0.72
-            if not (min_cw <= cw <= rw * 1.32):
-                continue
-            cluster.append(cand)
+            # Accept standard cell size OR 2x merged adjacent cells (split below)
+            h_same = rh * 0.72 <= ch <= rh * 1.28
+            h_double = rh * 1.78 <= ch <= rh * 2.35
+            min_cw = rw * 0.45 if allow_partial_width else rw * 0.72
+            w_same = min_cw <= cw <= rw * 1.30
+            w_double = rw * 1.78 <= cw <= rw * 2.35
+            if (h_same and (w_same or w_double)) or (h_double and w_same):
+                cluster.append(cand)
+
+        if not cluster:
+            continue
+
+        # Split any 2x merged blobs back into single frames
+        split_cluster = _split_merged_blocks(cluster, float(rw), float(rh))
 
         # Deduplicate overlapping boxes
-        cluster.sort(key=lambda r: (r[2] * r[3]), reverse=True)
+        split_cluster.sort(key=lambda r: (r[2] * r[3]), reverse=True)
         dedup: list[tuple[int, int, int, int]] = []
-        for c in cluster:
+        for c in split_cluster:
             if all(_rect_iou(c, kept) < 0.35 for kept in dedup):
                 dedup.append(c)
 
-        if not dedup:
+        snapped, u_cols, u_rows = _snap_and_dedup_grid(dedup)
+        n = len(snapped)
+        if n == 0:
             continue
 
-        # Score favors larger clusters with grid-aligned columns/rows (filters out random 3D world shapes)
-        n = len(dedup)
-        xs = [r[0] for r in dedup]
-        ys = [r[1] for r in dedup]
-        aligned_pairs = 0
-        for i in range(n):
-            for j in range(i + 1, n):
-                if abs(xs[i] - xs[j]) <= max(5, int(rw * 0.08)) or abs(ys[i] - ys[j]) <= max(5, int(rh * 0.12)):
-                    aligned_pairs += 1
-        align_ratio = (aligned_pairs / max(1, n * (n - 1) / 2)) if n >= 2 else 0.0
-        score = float(n) * (1.0 + 0.8 * align_ratio)
+        # Score rewards uniform grid density & tight alignment
+        grid_slots = max(1, u_cols * u_rows)
+        occupancy = n / grid_slots
+        score = float(n) * (0.85 + 0.65 * occupancy)
         if score > best_score:
             best_score = score
-            best_cluster = dedup
+            best_cluster = snapped
+            best_cols, best_rows = u_cols, u_rows
 
-    # Sort neatly top-to-bottom in row bands, then left-to-right
-    if best_cluster:
-        med_h = float(np.median([r[3] for r in best_cluster]))
-        row_tol = max(8.0, med_h * 0.55)
-        best_cluster.sort(key=lambda r: (int(r[1] // row_tol), r[0]))
-        best_cluster = best_cluster[:40]
-    return best_cluster, best_score
+    return best_cluster, best_score, best_cols, best_rows
 
 
 def detect_wow_party_blocks(
     raw_bgr: np.ndarray,
     party_box: list[int] | None,
 ) -> dict[str, Any]:
-    """Count colored unit-frame blocks in the 4K [PARTY] ROI using OpenCV (~2ms)."""
+    """Count colored unit-frame blocks in the 4K [PARTY] ROI using color-edge carving + grid snapping (~3ms)."""
     if raw_bgr is None or not party_box or len(party_box) != 4:
-        return {"count": -1, "group_mode": "unknown", "blocks": [], "confidence": "none"}
+        return {"count": -1, "group_mode": "unknown", "blocks": [], "cols": 0, "rows": 0, "confidence": "none"}
 
     raw_h, raw_w = raw_bgr.shape[:2]
     rx1 = max(0, min(raw_w - 2, int(round(party_box[0] * raw_w / 1000.0))))
@@ -428,42 +528,112 @@ def detect_wow_party_blocks(
     crop = raw_bgr[ry1:ry2, rx1:rx2]
     ch, cw = crop.shape[:2]
     if cw < 24 or ch < 16:
-        return {"count": -1, "group_mode": "unknown", "blocks": [], "confidence": "none"}
+        return {"count": -1, "group_mode": "unknown", "blocks": [], "cols": 0, "rows": 0, "confidence": "none"}
 
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-    h_ch, s_ch, v_ch = cv2.split(hsv)
-    del h_ch
+    _, s_ch, v_ch = cv2.split(hsv)
 
-    # Mask A: Class-colored or bright white health bars separated by dark borders
-    color_mask = (((s_ch >= 40) & (v_ch >= 48)) | ((s_ch < 40) & (v_ch >= 155))).astype(np.uint8) * 255
-    # Carve out dark separator lines cleanly
-    dark_sep = (v_ch <= 34)
-    color_mask[dark_sep] = 0
-    kernel_open = np.ones((3, 3), dtype=np.uint8)
-    color_mask = cv2.morphologyEx(color_mask, cv2.MORPH_OPEN, kernel_open, iterations=1)
+    # Detect crisp 1px horizontal/vertical color or brightness boundaries between adjacent frames
+    # (prevents 40-man tightly packed frames from fusing into 20 double-blocks!)
+    bgr_i16 = crop.astype(np.int16)
+    dx_diff = np.zeros((ch, cw), dtype=np.int16)
+    dy_diff = np.zeros((ch, cw), dtype=np.int16)
+    dx_diff[:, 1:] = np.max(np.abs(bgr_i16[:, 1:, :] - bgr_i16[:, :-1, :]), axis=2)
+    dy_diff[1:, :] = np.max(np.abs(bgr_i16[1:, :, :] - bgr_i16[:-1, :, :]), axis=2)
 
-    # Mask B: Any non-black rectangular frame cell separated by 1-3px dark border (catches dead/dark bars too)
-    cell_mask = (gray >= 38).astype(np.uint8) * 255
-    cell_mask = cv2.morphologyEx(cell_mask, cv2.MORPH_OPEN, kernel_open, iterations=1)
+    # Strong line-level border carving: pixels sitting on a sharp color/luminance jump or dark border
+    dark_sep = v_ch <= 28
+    # Detect straight continuous horizontal/vertical separator edges (avoiding text inside bars)
+    row_edge_ratio = np.mean(dy_diff >= 32, axis=1)
+    col_edge_ratio = np.mean(dx_diff >= 32, axis=0)
+    sep_mask = dark_sep.copy()
+    sep_mask[row_edge_ratio >= 0.35, :] = True
+    sep_mask[:, col_edge_ratio >= 0.35] = True
 
-    blocks_a, score_a = _extract_uniform_grid_blocks(color_mask, cw, ch, allow_partial_width=True)
-    blocks_b, score_b = _extract_uniform_grid_blocks(cell_mask, cw, ch, allow_partial_width=False)
+    # Mask A: Class-colored OR bright white bars, INCLUDING dimmed out-of-range (~40-50% alpha) raid frames
+    color_mask = (((s_ch >= 22) & (v_ch >= 32)) | ((s_ch < 22) & (v_ch >= 130))).astype(np.uint8) * 255
+    color_mask[sep_mask] = 0
+    kernel_2 = np.ones((2, 2), dtype=np.uint8)
+    color_mask = cv2.morphologyEx(color_mask, cv2.MORPH_OPEN, kernel_2, iterations=1)
 
-    # Prefer Mask A (class-colored bars) unless Mask B found a clearly larger uniform grid (e.g. raid with dead/dark bars)
-    if len(blocks_b) > len(blocks_a) and score_b > score_a * 1.12 and len(blocks_b) >= 2:
-        chosen = blocks_b
+    # Mask B: Non-black frame interiors separated by carved borders (also catches dead/dark gray raid frames)
+    cell_mask = (gray >= 30).astype(np.uint8) * 255
+    cell_mask[sep_mask] = 0
+    cell_mask = cv2.morphologyEx(cell_mask, cv2.MORPH_OPEN, kernel_2, iterations=1)
+
+    blocks_a, score_a, cols_a, rows_a = _extract_uniform_grid_blocks(color_mask, cw, ch, allow_partial_width=True)
+    blocks_b, score_b, cols_b, rows_b = _extract_uniform_grid_blocks(cell_mask, cw, ch, allow_partial_width=False)
+
+    if len(blocks_b) > len(blocks_a) and score_b >= score_a * 1.05 and len(blocks_b) >= 2:
+        chosen, u_cols, u_rows = blocks_b, cols_b, rows_b
     else:
-        chosen = blocks_a
+        chosen, u_cols, u_rows = blocks_a, cols_a, rows_a
 
+    # Party vs Raid rule: <=1 solo, 1 < count <= 5 party_5 (隊伍), count > 5 raid (團隊)
     count = len(chosen)
     if count <= 0:
-        return {"count": 0, "group_mode": "solo", "blocks": [], "confidence": "low"}
+        return {"count": 0, "group_mode": "solo", "blocks": [], "cols": 0, "rows": 0, "confidence": "low"}
     if count == 1:
-        return {"count": 1, "group_mode": "solo", "blocks": chosen, "confidence": "medium"}
+        return {"count": 1, "group_mode": "solo", "blocks": chosen, "cols": u_cols, "rows": u_rows, "confidence": "medium"}
     if count <= 5:
-        return {"count": count, "group_mode": "party_5", "blocks": chosen, "confidence": "high"}
-    return {"count": count, "group_mode": "raid", "blocks": chosen, "confidence": "high"}
+        return {"count": count, "group_mode": "party_5", "blocks": chosen, "cols": u_cols, "rows": u_rows, "confidence": "high"}
+    return {"count": count, "group_mode": "raid", "blocks": chosen, "cols": u_cols, "rows": u_rows, "confidence": "high"}
+
+
+def build_party_debug_image(
+    raw_bgr: np.ndarray,
+    party_box: list[int] | None,
+    party_info: dict[str, Any] | None,
+) -> str:
+    """Build a crisp zoomed debug image of [PARTY] with numbered #1..#N blocks for visual inspection."""
+    if raw_bgr is None or not party_box or len(party_box) != 4 or not party_info:
+        return ""
+    raw_h, raw_w = raw_bgr.shape[:2]
+    rx1 = max(0, min(raw_w - 2, int(round(party_box[0] * raw_w / 1000.0))))
+    ry1 = max(0, min(raw_h - 2, int(round(party_box[1] * raw_h / 1000.0))))
+    rx2 = max(rx1 + 2, min(raw_w, int(round(party_box[2] * raw_w / 1000.0))))
+    ry2 = max(ry1 + 2, min(raw_h, int(round(party_box[3] * raw_h / 1000.0))))
+    crop = raw_bgr[ry1:ry2, rx1:rx2].copy()
+    ch, cw = crop.shape[:2]
+    if cw < 16 or ch < 16:
+        return ""
+    scale = min(2.0, max(1.0, 720.0 / max(1, cw)))
+    if scale > 1.05:
+        vis = cv2.resize(crop, (int(round(cw * scale)), int(round(ch * scale))), interpolation=cv2.INTER_NEAREST)
+    else:
+        vis = crop
+        scale = 1.0
+    for idx, (bx, by, bw, bh) in enumerate(party_info.get("blocks") or [], start=1):
+        x1 = int(round(bx * scale))
+        y1 = int(round(by * scale))
+        x2 = int(round((bx + bw) * scale))
+        y2 = int(round((by + bh) * scale))
+        cv2.rectangle(vis, (x1, y1), (x2, y2), (80, 255, 160), 2)
+        cv2.putText(
+            vis,
+            str(idx),
+            (x1 + 4, min(vis.shape[0] - 3, y1 + max(14, (y2 - y1) // 2 + 5))),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.55,
+            (10, 12, 16),
+            3,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            vis,
+            str(idx),
+            (x1 + 4, min(vis.shape[0] - 3, y1 + max(14, (y2 - y1) // 2 + 5))),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.55,
+            (255, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
+    ok, buf = cv2.imencode(".jpg", vis, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+    if not ok:
+        return ""
+    return base64.b64encode(buf.tobytes()).decode("ascii")
 
 
 def build_wow_composite_image(
@@ -646,16 +816,17 @@ def reconcile_wow_output(
         ps["name"] = str(roster[0].get("name") or "")
 
     # Build high-signal structured visible_evidence for downstream Gemini reaction
+    # Party vs Raid rule: <=1 solo (單人), 1 < count <= 5 party_5 (隊伍), count > 5 raid (團隊)
     evidence: list[str] = []
     scene_zh = WOW_SCENE_MODE_LABELS.get(state["scene_mode"], state["scene_mode"])
     zone_part = f"（{state['zone_name']}）" if state["zone_name"] else ""
-    group_map = {"solo": "單人", "party_5": "5人隊伍", "raid": "團隊"}
+    group_map = {"solo": "單人", "party_5": "隊伍", "raid": "團隊"}
     p_cnt = int(state.get("party_count", -1))
-    if state["group_mode"] in group_map:
-        cnt_suffix = f"({p_cnt}人)" if p_cnt >= 2 else ""
-        group_part = f" · {group_map[state['group_mode']]}{cnt_suffix}"
-    elif p_cnt >= 2:
-        group_part = f" · 隊伍/團隊({p_cnt}人)"
+    if p_cnt >= 2:
+        derived_label = "隊伍" if p_cnt <= 5 else "團隊"
+        group_part = f" · {derived_label}({p_cnt}人)"
+    elif state["group_mode"] in group_map:
+        group_part = f" · {group_map[state['group_mode']]}"
     else:
         group_part = ""
     evidence.append(f"場景：{scene_zh}{zone_part}{group_part}")

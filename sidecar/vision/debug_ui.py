@@ -272,6 +272,10 @@ DEBUG_HTML = """<!DOCTYPE html>
           </div>
           <img id="compositePreviewImg" style="width:100%;border-radius:10px;border:1px solid rgba(255,255,255,0.16);" />
           <div id="compositePreviewStats" class="ev" style="display:none;margin-top:8px;"></div>
+          <div id="partyDebugWrap" style="display:none;margin-top:8px;">
+            <div class="meta" style="margin-bottom:4px;">🔍 [PARTY] 色塊放大核對圖（逐格編號 #1..#N）：</div>
+            <img id="partyDebugImg" style="max-width:720px;width:100%;border-radius:8px;border:1px solid rgba(80,255,160,0.4);" />
+          </div>
         </div>
       </div>
     </div>
@@ -994,7 +998,16 @@ DEBUG_HTML = """<!DOCTYPE html>
       const statsEl = document.getElementById('compositePreviewStats');
       const parts = [];
       if (data.party_count != null && data.party_count >= 0) {
-        parts.push(`👥 [PARTY] OpenCV 色塊偵測：${data.party_count} 人 (${data.party_group_mode} · 信心度 ${data.party_confidence})`);
+        const modeZh = data.party_count <= 1 ? '單人' : (data.party_count <= 5 ? '隊伍' : '團隊');
+        const gridStr = (data.party_cols && data.party_rows) ? ` · ${data.party_cols}欄×${data.party_rows}列` : '';
+        parts.push(`👥 [PARTY] OpenCV 色塊偵測：${data.party_count} 人 (${modeZh}${gridStr} · 信心度 ${data.party_confidence})`);
+      }
+      const partyWrap = document.getElementById('partyDebugWrap');
+      if (data.party_debug_base64) {
+        document.getElementById('partyDebugImg').src = 'data:image/jpeg;base64,' + data.party_debug_base64;
+        partyWrap.style.display = 'block';
+      } else {
+        partyWrap.style.display = 'none';
       }
       const previewOcr = data.ocr_texts && typeof data.ocr_texts === 'object'
         ? Object.entries(data.ocr_texts).filter(([_, v]) => v)

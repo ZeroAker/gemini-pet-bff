@@ -561,7 +561,8 @@ class LocalVlmClient:
             p_conf = str(party_info.get("confidence") or "low")
             sys_parts.append(
                 f"OPENCV DETERMINISTIC [PARTY] COLOR-BLOCK COUNT: {p_cnt} unit frame(s) detected (group_mode={p_mode}, confidence={p_conf}). "
-                "Use this exact headcount for group_mode and when mentioning team/raid size in summary (e.g. '5人隊伍' or '20人團隊'); do NOT miscount colored raid blocks!"
+                "STRICT GROUP RULE: count <= 1 is solo (單人); 1 < count <= 5 is party_5 (隊伍, e.g. '3人隊伍'/'5人隊伍'); count > 5 is raid (團隊, e.g. '20人團隊'/'40人團隊'). "
+                "Use this exact headcount and rule; do NOT miscount colored raid blocks!"
             )
 
         prompts = normalize_vlm_prompts(vlm_prompts)
