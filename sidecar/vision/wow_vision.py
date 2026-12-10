@@ -319,204 +319,34 @@ def sanitize_wow_structured_state(raw: Any) -> dict[str, Any]:
     return result
 
 
-def _rect_iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
-    ax1, ay1, aw, ah = a
-    bx1, by1, bw, bh = b
-    ax2, ay2 = ax1 + aw, ay1 + ah
-    bx2, by2 = bx1 + bw, by1 + bh
-    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
-    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
-    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
-    if inter <= 0:
-        return 0.0
-    union = aw * ah + bw * bh - inter
-    return inter / max(1, union)
-
-
-def _split_merged_blocks(
-    blocks: list[tuple[int, int, int, int]],
-    med_w: float,
-    med_h: float,
-) -> list[tuple[int, int, int, int]]:
-    """Split occasional 2x-wide or 2x-tall merged adjacent raid frames back into individual cells."""
-    out: list[tuple[int, int, int, int]] = []
-    for x, y, w, h in blocks:
-        if med_w >= 14 and (1.78 * med_w <= w <= 2.35 * med_w) and (0.72 * med_h <= h <= 1.28 * med_h):
-            half_w = w // 2
-            out.append((x, y, half_w, h))
-            out.append((x + half_w, y, w - half_w, h))
-        elif med_h >= 10 and (1.78 * med_h <= h <= 2.35 * med_h) and (0.72 * med_w <= w <= 1.28 * med_w):
-            half_h = h // 2
-            out.append((x, y, w, half_h))
-            out.append((x, y + half_h, w, h - half_h))
-        else:
-            out.append((x, y, w, h))
-    return out
-
-
-def _snap_and_dedup_grid(
-    blocks: list[tuple[int, int, int, int]],
-) -> tuple[list[tuple[int, int, int, int]], int, int]:
-    """Filter out off-grid strays (e.g. stray buff/icon causing 39->40) and deduplicate same (col,row) slots."""
-    if len(blocks) <= 1:
-        return blocks, len(blocks), (1 if blocks else 0)
-
-    med_w = float(np.median([r[2] for r in blocks]))
-    med_h = float(np.median([r[3] for r in blocks]))
-
-    # Cluster X-centers into columns and Y-centers into rows
-    def _cluster_1d(vals: list[float], tol: float) -> list[float]:
-        anchors: list[list[float]] = []
-        for v in sorted(vals):
-            placed = False
-            for grp in anchors:
-                if abs(v - (sum(grp) / len(grp))) <= tol:
-                    grp.append(v)
-                    placed = True
-                    break
-            if not placed:
-                anchors.append([v])
-        return [sum(g) / len(g) for g in anchors]
-
-    col_tol = max(6.0, med_w * 0.32)
-    row_tol = max(5.0, med_h * 0.35)
-    col_anchors = _cluster_1d([r[0] + r[2] * 0.5 for r in blocks], col_tol)
-    row_anchors = _cluster_1d([r[1] + r[3] * 0.5 for r in blocks], row_tol)
-
-    # Assign each block to nearest (col, row); keep only the best block per grid cell
-    grid_map: dict[tuple[int, int], tuple[int, int, int, int]] = {}
-    for r in blocks:
-        cx = r[0] + r[2] * 0.5
-        cy = r[1] + r[3] * 0.5
-        ci = min(range(len(col_anchors)), key=lambda i: abs(cx - col_anchors[i]))
-        ri = min(range(len(row_anchors)), key=lambda i: abs(cy - row_anchors[i]))
-        if abs(cx - col_anchors[ci]) > max(8.0, med_w * 0.42) or abs(cy - row_anchors[ri]) > max(7.0, med_h * 0.42):
-            continue
-        key = (ci, ri)
-        prev = grid_map.get(key)
-        if prev is None or (r[2] * r[3]) > (prev[2] * prev[3]):
-            grid_map[key] = r
-
-    # Reject isolated single-stray columns/rows far outside regular spacing when we already have a raid/party grid
-    if len(grid_map) >= 6:
-        col_counts: dict[int, int] = {}
-        row_counts: dict[int, int] = {}
-        for ci, ri in grid_map:
-            col_counts[ci] = col_counts.get(ci, 0) + 1
-            row_counts[ri] = row_counts.get(ri, 0) + 1
-        # Check regular X/Y pitch among populated columns/rows
-        pop_cols = sorted(c for c, cnt in col_counts.items() if cnt >= 2)
-        pop_rows = sorted(r for r, cnt in row_counts.items() if cnt >= 2)
-        if len(pop_cols) >= 2:
-            col_diffs = [col_anchors[pop_cols[i + 1]] - col_anchors[pop_cols[i]] for i in range(len(pop_cols) - 1)]
-            med_dx = float(np.median(col_diffs))
-            valid_cols = set(pop_cols)
-            for ci, cnt in col_counts.items():
-                if cnt == 1:
-                    min_dist = min(abs(col_anchors[ci] - col_anchors[pc]) for pc in pop_cols)
-                    if 0.65 * med_dx <= min_dist <= 1.35 * med_dx:
-                        valid_cols.add(ci)
-            grid_map = {k: v for k, v in grid_map.items() if k[0] in valid_cols}
-        if len(pop_rows) >= 2:
-            row_diffs = [row_anchors[pop_rows[i + 1]] - row_anchors[pop_rows[i]] for i in range(len(pop_rows) - 1)]
-            med_dy = float(np.median(row_diffs))
-            valid_rows = set(pop_rows)
-            for ri, cnt in row_counts.items():
-                if cnt == 1:
-                    min_dist = min(abs(row_anchors[ri] - row_anchors[pr]) for pr in pop_rows)
-                    if 0.65 * med_dy <= min_dist <= 1.35 * med_dy:
-                        valid_rows.add(ri)
-            grid_map = {k: v for k, v in grid_map.items() if k[1] in valid_rows}
-
-    ordered_keys = sorted(grid_map.keys(), key=lambda k: (k[1], k[0]))
-    result = [grid_map[k] for k in ordered_keys][:40]
-    used_cols = len({k[0] for k in ordered_keys})
-    used_rows = len({k[1] for k in ordered_keys})
-    return result, used_cols, used_rows
-
-
-def _extract_uniform_grid_blocks(
-    mask: np.ndarray,
-    crop_w: int,
-    crop_h: int,
-    *,
-    allow_partial_width: bool = True,
-) -> tuple[list[tuple[int, int, int, int]], float, int, int]:
-    """Find the largest cluster of uniform-sized, grid-aligned rectangular UI blocks inside a binary mask."""
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    min_w = max(14, int(crop_w * 0.03))
-    min_h = max(8, int(crop_h * 0.02))
-    candidates: list[tuple[int, int, int, int]] = []
-    for cnt in contours:
-        x, y, w, h = cv2.boundingRect(cnt)
-        if w < min_w or h < min_h:
-            continue
-        if w > crop_w * 0.94 and h > crop_h * 0.94:
-            continue
-        aspect = w / max(1.0, float(h))
-        if aspect < 0.35 or aspect > 14.0:
-            continue
-        fill = cv2.contourArea(cnt) / max(1.0, float(w * h))
-        if fill < 0.50:
-            continue
-        candidates.append((int(x), int(y), int(w), int(h)))
-
-    if not candidates:
-        return [], 0.0, 0, 0
-
-    best_cluster: list[tuple[int, int, int, int]] = []
-    best_score = -1.0
-    best_cols, best_rows = 0, 0
-
-    for ref in candidates:
-        _, _, rw, rh = ref
-        cluster: list[tuple[int, int, int, int]] = []
-        for cand in candidates:
-            _, _, cw, ch = cand
-            # Accept standard cell size OR 2x merged adjacent cells (split below)
-            h_same = rh * 0.72 <= ch <= rh * 1.28
-            h_double = rh * 1.78 <= ch <= rh * 2.35
-            min_cw = rw * 0.45 if allow_partial_width else rw * 0.72
-            w_same = min_cw <= cw <= rw * 1.30
-            w_double = rw * 1.78 <= cw <= rw * 2.35
-            if (h_same and (w_same or w_double)) or (h_double and w_same):
-                cluster.append(cand)
-
-        if not cluster:
-            continue
-
-        # Split any 2x merged blobs back into single frames
-        split_cluster = _split_merged_blocks(cluster, float(rw), float(rh))
-
-        # Deduplicate overlapping boxes
-        split_cluster.sort(key=lambda r: (r[2] * r[3]), reverse=True)
-        dedup: list[tuple[int, int, int, int]] = []
-        for c in split_cluster:
-            if all(_rect_iou(c, kept) < 0.35 for kept in dedup):
-                dedup.append(c)
-
-        snapped, u_cols, u_rows = _snap_and_dedup_grid(dedup)
-        n = len(snapped)
-        if n == 0:
-            continue
-
-        # Score rewards uniform grid density & tight alignment
-        grid_slots = max(1, u_cols * u_rows)
-        occupancy = n / grid_slots
-        score = float(n) * (0.85 + 0.65 * occupancy)
-        if score > best_score:
-            best_score = score
-            best_cluster = snapped
-            best_cols, best_rows = u_cols, u_rows
-
-    return best_cluster, best_score, best_cols, best_rows
+def _find_1d_runs(mask_1d: np.ndarray) -> list[tuple[int, int]]:
+    """Return inclusive (start, end) runs of True values in a 1D boolean array."""
+    runs: list[tuple[int, int]] = []
+    in_run = False
+    r0 = 0
+    n = len(mask_1d)
+    for i in range(n):
+        if mask_1d[i] and not in_run:
+            r0 = i
+            in_run = True
+        elif not mask_1d[i] and in_run:
+            runs.append((r0, i - 1))
+            in_run = False
+    if in_run:
+        runs.append((r0, n - 1))
+    return runs
 
 
 def detect_wow_party_blocks(
     raw_bgr: np.ndarray,
     party_box: list[int] | None,
 ) -> dict[str, Any]:
-    """Count colored unit-frame blocks in the 4K [PARTY] ROI using color-edge carving + grid snapping (~3ms)."""
+    """Count colored unit-frame blocks in [PARTY] via scale-invariant 2D projection grid analysis (~2-5ms).
+
+    Handles 720p..4K identically by normalizing the ROI crop to max_side<=240px, separating rows even over
+    bright AoE spells, splitting aggro-fused party rows, finding 1px column dividers for 10/20/40-man raids,
+    recovering partial trailing rows (e.g. 6-man / 11-man), and rejecting dark/irregular 3D terrain when solo.
+    """
     if raw_bgr is None or not party_box or len(party_box) != 4:
         return {"count": -1, "group_mode": "unknown", "blocks": [], "cols": 0, "rows": 0, "confidence": "none"}
 
@@ -525,60 +355,337 @@ def detect_wow_party_blocks(
     ry1 = max(0, min(raw_h - 2, int(round(party_box[1] * raw_h / 1000.0))))
     rx2 = max(rx1 + 2, min(raw_w, int(round(party_box[2] * raw_w / 1000.0))))
     ry2 = max(ry1 + 2, min(raw_h, int(round(party_box[3] * raw_h / 1000.0))))
-    crop = raw_bgr[ry1:ry2, rx1:rx2]
-    ch, cw = crop.shape[:2]
-    if cw < 24 or ch < 16:
+    crop_orig = raw_bgr[ry1:ry2, rx1:rx2]
+    orig_h, orig_w = crop_orig.shape[:2]
+    if orig_w < 24 or orig_h < 16:
         return {"count": -1, "group_mode": "unknown", "blocks": [], "cols": 0, "rows": 0, "confidence": "none"}
 
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    # 1. Resolution-invariant normalization to max_side <= 240px
+    max_side = max(orig_w, orig_h)
+    scale = min(1.0, 240.0 / float(max_side))
+    if scale < 0.999:
+        work = cv2.resize(
+            crop_orig,
+            (max(24, int(round(orig_w * scale))), max(16, int(round(orig_h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+    else:
+        work = crop_orig
+        scale = 1.0
+
+    ch, cw = work.shape[:2]
+    hsv = cv2.cvtColor(work, cv2.COLOR_BGR2HSV)
     _, s_ch, v_ch = cv2.split(hsv)
 
-    # Detect crisp 1px horizontal/vertical color or brightness boundaries between adjacent frames
-    # (prevents 40-man tightly packed frames from fusing into 20 double-blocks!)
-    bgr_i16 = crop.astype(np.int16)
-    dx_diff = np.zeros((ch, cw), dtype=np.int16)
-    dy_diff = np.zeros((ch, cw), dtype=np.int16)
-    dx_diff[:, 1:] = np.max(np.abs(bgr_i16[:, 1:, :] - bgr_i16[:, :-1, :]), axis=2)
+    # Flat bright / class-colored UI pixels (rejects dark Felwood/dungeon terrain v ~ 25..48)
+    ui_mask = ((s_ch >= 28) & (v_ch >= 56)) | ((s_ch < 28) & (v_ch >= 145))
+    ui_clean = cv2.morphologyEx(ui_mask.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((3, 3), dtype=np.uint8)) > 0
+
+    # 2. Locate dominant active X-band containing party/raid frame column(s)
+    col_cov = np.mean(ui_clean, axis=0)
+    active_xs = np.where(col_cov >= 0.06)[0]
+    if active_xs.size < 18:
+        return {"count": 0, "group_mode": "solo", "blocks": [], "cols": 0, "rows": 0, "confidence": "low"}
+
+    x_spans: list[tuple[int, int]] = []
+    s0 = prev = int(active_xs[0])
+    for x in active_xs[1:]:
+        xi = int(x)
+        if xi - prev <= 12:
+            prev = xi
+        else:
+            x_spans.append((s0, prev))
+            s0 = prev = xi
+    x_spans.append((s0, prev))
+    best_x = max(x_spans, key=lambda sp: int(np.sum(ui_clean[:, sp[0] : sp[1] + 1])))
+    ax1, ax2 = best_x[0], best_x[1] + 1
+    sw = ax2 - ax1
+    if sw < 20:
+        return {"count": 0, "group_mode": "solo", "blocks": [], "cols": 0, "rows": 0, "confidence": "low"}
+
+    sub = work[:, ax1:ax2]
+    sub_v = v_ch[:, ax1:ax2]
+    sub_ui = ui_clean[:, ax1:ax2]
+
+    # 3. Primary Y-axis row detection (separates rows cleanly even over bright AoE spell glow)
+    row_dark = np.mean(sub_v < 55, axis=1)
+    row_ui = np.mean(sub_ui, axis=1)
+    raw_rows = _find_1d_runs((row_dark < 0.42) & (row_ui >= 0.50))
+
+    # Drop genuine tiny edge slivers (e.g. 5-6px floating nameplate peeking at the top edge)
+    min_row_h = max(10, int(round(ch * 0.048)))
+    rows = [(y0, y1) for (y0, y1) in raw_rows if (y1 - y0 + 1) >= min_row_h]
+    if not rows:
+        return {"count": 0, "group_mode": "solo", "blocks": [], "cols": 0, "rows": 0, "confidence": "low"}
+
+    work_i16 = work.astype(np.int16)
+    full_dx = np.zeros((ch, cw), dtype=np.int16)
+    full_dx[:, 1:] = np.max(np.abs(work_i16[:, 1:, :] - work_i16[:, :-1, :]), axis=2)
+
+    bgr_i16 = work_i16[:, ax1:ax2, :]
+    dy_diff = np.zeros((ch, sw), dtype=np.int16)
     dy_diff[1:, :] = np.max(np.abs(bgr_i16[1:, :, :] - bgr_i16[:-1, :, :]), axis=2)
+    row_dy = np.mean(dy_diff >= 26, axis=1)
+    row_gap_score = row_dark + 0.55 * row_dy + 0.50 * (1.0 - row_ui)
 
-    # Strong line-level border carving: pixels sitting on a sharp color/luminance jump or dark border
-    dark_sep = v_ch <= 28
-    # Detect straight continuous horizontal/vertical separator edges (avoiding text inside bars)
-    row_edge_ratio = np.mean(dy_diff >= 32, axis=1)
-    col_edge_ratio = np.mean(dx_diff >= 32, axis=0)
-    sep_mask = dark_sep.copy()
-    sep_mask[row_edge_ratio >= 0.35, :] = True
-    sep_mask[:, col_edge_ratio >= 0.35] = True
+    # Split vertically-fused bands (e.g. orange aggro border bridging adjacent party bars)
+    base_h = float(min(y1 - y0 + 1 for (y0, y1) in rows))
+    split_rows: list[tuple[int, int]] = []
+    for y0, y1 in rows:
+        rh = y1 - y0 + 1
+        mult = int(round(rh / max(10.0, base_h)))
+        # Fallback when ALL rows in a 1-column stack fused into a single tall block
+        if mult < 2 and len(rows) == 1 and sw > 0 and (rh / float(sw)) > 0.72:
+            best_k_cuts: list[int] | None = None
+            best_k_score = 0.0
+            for k_try in range(2, 6):
+                est_h = rh / float(k_try)
+                if est_h < min_row_h or (sw / est_h) > 5.5:
+                    continue
+                cuts = [y0]
+                scores_k: list[float] = []
+                ok_k = True
+                for m in range(1, k_try):
+                    ty = y0 + int(round(rh * m / float(k_try)))
+                    lo = max(cuts[-1] + 8, ty - max(4, int(round(est_h * 0.25))))
+                    hi = min(y1 - 8, ty + max(4, int(round(est_h * 0.25))))
+                    if lo > hi:
+                        ok_k = False
+                        break
+                    win = row_gap_score[lo : hi + 1]
+                    by = lo + int(np.argmax(win))
+                    pk = float(win[by - lo])
+                    if pk < 0.35:
+                        ok_k = False
+                        break
+                    scores_k.append(pk)
+                    cuts.append(by)
+                cuts.append(y1)
+                if ok_k and scores_k:
+                    sc = float(np.mean(scores_k))
+                    if sc > best_k_score:
+                        best_k_score = sc
+                        best_k_cuts = cuts
+            if best_k_cuts is not None:
+                for i in range(len(best_k_cuts) - 1):
+                    sy0 = best_k_cuts[i] + (1 if i > 0 else 0)
+                    sy1 = best_k_cuts[i + 1] - (1 if i < len(best_k_cuts) - 2 else 0)
+                    if sy1 - sy0 + 1 >= min_row_h:
+                        split_rows.append((sy0, sy1))
+                continue
 
-    # Mask A: Class-colored OR bright white bars, INCLUDING dimmed out-of-range (~40-50% alpha) raid frames
-    color_mask = (((s_ch >= 22) & (v_ch >= 32)) | ((s_ch < 22) & (v_ch >= 130))).astype(np.uint8) * 255
-    color_mask[sep_mask] = 0
-    kernel_2 = np.ones((2, 2), dtype=np.uint8)
-    color_mask = cv2.morphologyEx(color_mask, cv2.MORPH_OPEN, kernel_2, iterations=1)
+        if mult >= 2 and rh >= base_h * 1.72:
+            cuts = [y0]
+            valid_cuts = True
+            for k in range(1, mult):
+                ty = y0 + int(round(rh * k / float(mult)))
+                lo = max(cuts[-1] + 8, ty - max(4, int(round(base_h * 0.28))))
+                hi = min(y1 - 8, ty + max(4, int(round(base_h * 0.28))))
+                if lo > hi:
+                    valid_cuts = False
+                    break
+                win = row_gap_score[lo : hi + 1]
+                by = lo + int(np.argmax(win))
+                if float(win[by - lo]) < 0.30:
+                    valid_cuts = False
+                    break
+                cuts.append(by)
+            cuts.append(y1)
+            if valid_cuts:
+                for i in range(len(cuts) - 1):
+                    sy0 = cuts[i] + (1 if i > 0 else 0)
+                    sy1 = cuts[i + 1] - (1 if i < len(cuts) - 2 else 0)
+                    if sy1 - sy0 + 1 >= min_row_h:
+                        split_rows.append((sy0, sy1))
+            else:
+                split_rows.append((y0, y1))
+        else:
+            split_rows.append((y0, y1))
+    rows = split_rows
 
-    # Mask B: Non-black frame interiors separated by carved borders (also catches dead/dark gray raid frames)
-    cell_mask = (gray >= 30).astype(np.uint8) * 255
-    cell_mask[sep_mask] = 0
-    cell_mask = cv2.morphologyEx(cell_mask, cv2.MORPH_OPEN, kernel_2, iterations=1)
+    if len(rows) >= 3:
+        med_rh = float(np.median([y1 - y0 + 1 for (y0, y1) in rows]))
+        rows = [(y0, y1) for (y0, y1) in rows if 0.55 * med_rh <= (y1 - y0 + 1) <= 1.55 * med_rh]
+    if not rows:
+        return {"count": 0, "group_mode": "solo", "blocks": [], "cols": 0, "rows": 0, "confidence": "low"}
 
-    blocks_a, score_a, cols_a, rows_a = _extract_uniform_grid_blocks(color_mask, cw, ch, allow_partial_width=True)
-    blocks_b, score_b, cols_b, rows_b = _extract_uniform_grid_blocks(cell_mask, cw, ch, allow_partial_width=False)
+    med_rh = float(np.median([y1 - y0 + 1 for (y0, y1) in rows]))
 
-    if len(blocks_b) > len(blocks_a) and score_b >= score_a * 1.05 and len(blocks_b) >= 2:
-        chosen, u_cols, u_rows = blocks_b, cols_b, rows_b
-    else:
-        chosen, u_cols, u_rows = blocks_a, cols_a, rows_a
+    # 4. X-axis uniform column divider detection across row interiors
+    row_mask_y = np.zeros(ch, dtype=bool)
+    for y0, y1 in rows:
+        t0 = min(y1, y0 + 2)
+        t1 = max(t0 + 1, y1 - 2)
+        row_mask_y[t0 : t1 + 1] = True
 
-    # Party vs Raid rule: <=1 solo, 1 < count <= 5 party_5 (隊伍), count > 5 raid (團隊)
-    count = len(chosen)
+    dx_diff = full_dx[:, ax1:ax2]
+    col_edge = np.mean(dx_diff[row_mask_y, :] >= 24, axis=0)
+    col_dark = np.mean(sub_v[row_mask_y, :] < 45, axis=0)
+    col_sep_score = col_edge + 0.50 * col_dark
+
+    best_cols: list[tuple[int, int]] = [(0, sw - 1)]
+    best_c_score = 0.0
+    for c_cand in range(2, 9):
+        col_w = sw / float(c_cand)
+        if col_w < 18.0:
+            break
+        aspect = col_w / max(8.0, med_rh)
+        if aspect < 0.95 or aspect > 6.5:
+            continue
+        div_scores: list[float] = []
+        cuts = [0]
+        ok = True
+        tol = max(2, int(round(col_w * 0.12)))
+        for k in range(1, c_cand):
+            ideal_x = int(round(k * col_w))
+            lo = max(cuts[-1] + 10, ideal_x - tol)
+            hi = min(sw - 10, ideal_x + tol)
+            if lo > hi:
+                ok = False
+                break
+            win = col_sep_score[lo : hi + 1]
+            pk_idx = int(np.argmax(win))
+            pk_x = lo + pk_idx
+            pk_val = float(win[pk_idx])
+            left_bg = float(np.median(col_sep_score[max(0, pk_x - 6) : max(1, pk_x - 2)]))
+            right_bg = float(np.median(col_sep_score[min(sw - 1, pk_x + 3) : min(sw, pk_x + 7)]))
+            prominence = pk_val - 0.5 * (left_bg + right_bg)
+            if pk_val < 0.36 or prominence < 0.15:
+                ok = False
+                break
+            div_scores.append(prominence)
+            cuts.append(pk_x)
+        cuts.append(sw - 1)
+        if ok and div_scores:
+            score = float(np.mean(div_scores)) * 0.6 + float(np.min(div_scores)) * 0.4
+            if score > best_c_score:
+                best_c_score = score
+                best_cols = [(cuts[i], cuts[i + 1]) for i in range(c_cand)]
+
+    # 4b. For 1-column stacks (party 2..5), verify crisp straight rectangular frame borders
+    # (kills 3D spell clouds, glowing AoE circles, and irregular terrain patches when solo)
+    if len(best_cols) == 1:
+        rows = [(y0, y1) for (y0, y1) in rows if 1.25 <= (sw / max(1.0, float(y1 - y0 + 1))) <= 6.5]
+        if len(rows) >= 2:
+            med_rh = float(np.median([y1 - y0 + 1 for (y0, y1) in rows]))
+            best_run = [rows[0]]
+            curr_run = [rows[0]]
+            for r in rows[1:]:
+                gap = r[0] - curr_run[-1][1] - 1
+                if gap <= max(14.0, med_rh * 1.15):
+                    curr_run.append(r)
+                else:
+                    curr_run = [r]
+                if len(curr_run) > len(best_run):
+                    best_run = list(curr_run)
+            rows = best_run
+
+        if rows:
+            act_y = np.zeros(ch, dtype=bool)
+            for y0, y1 in rows:
+                act_y[y0 : y1 + 1] = True
+            l_edge = float(np.max(np.mean(full_dx[act_y, max(1, ax1 - 2) : min(cw, ax1 + 3)] >= 26, axis=0))) if ax1 > 0 else 0.0
+            r_edge = float(np.max(np.mean(full_dx[act_y, max(1, ax2 - 3) : min(cw, ax2 + 2)] >= 26, axis=0))) if ax2 < cw else 0.0
+            if r_edge == 0.0 and ax2 >= cw - 1 and cw >= 4:
+                r_edge = float(np.max(np.mean(full_dx[act_y, cw - 3 : cw] >= 26, axis=0)))
+            lefts: list[int] = []
+            rights: list[int] = []
+            for y in np.where(act_y)[0]:
+                rx = np.where(sub_ui[y])[0]
+                if rx.size > 0:
+                    lefts.append(int(rx[0]))
+                    rights.append(int(rx[-1]))
+            std_l = float(np.std(lefts)) if lefts else 99.0
+            std_r = float(np.std(rights)) if rights else 99.0
+            mean_act_ui = float(np.mean(row_ui[act_y]))
+            if max(l_edge, r_edge) < 0.45 or min(std_l, std_r) > 5.0 or mean_act_ui < 0.70:
+                return {"count": 0, "group_mode": "solo", "blocks": [], "cols": 0, "rows": 0, "confidence": "low"}
+
+    # 5. Partial-row recovery for multi-column raids (e.g. 6-man = 5+1, 11-man = 5+5+1)
+    if len(best_cols) >= 2 and rows:
+        covered_y = np.zeros(ch, dtype=bool)
+        for y0, y1 in rows:
+            covered_y[max(0, y0 - 2) : min(ch, y1 + 3)] = True
+        any_col_line = np.zeros(ch, dtype=bool)
+        for cx0, cx1 in best_cols:
+            ix0 = min(cx1, cx0 + 2)
+            ix1 = max(ix0 + 1, cx1 - 1)
+            any_col_line |= (
+                (~covered_y)
+                & (np.mean(sub_v[:, ix0 : ix1 + 1] < 55, axis=1) < 0.38)
+                & (np.mean(sub_ui[:, ix0 : ix1 + 1], axis=1) >= 0.55)
+            )
+        for ey0, ey1 in _find_1d_runs(any_col_line):
+            eh = ey1 - ey0 + 1
+            if 0.65 * med_rh <= eh <= 1.45 * med_rh:
+                rows.append((ey0, ey1))
+        rows.sort(key=lambda r: r[0])
+
+    # 6. Per-cell occupancy classification (occupied unit frame vs empty slot / 3D terrain)
+    blocks_orig: list[tuple[int, int, int, int]] = []
+    occupied_coords: list[tuple[int, int]] = []
+    for ri, (y0, y1) in enumerate(rows):
+        for ci, (x0, x1) in enumerate(best_cols):
+            ix0 = min(x1, x0 + 2)
+            ix1 = max(ix0 + 1, x1 - 1)
+            iy0 = min(y1, y0 + 1)
+            iy1 = max(iy0 + 1, y1 - 1)
+            cell_v = sub_v[iy0 : iy1 + 1, ix0 : ix1 + 1]
+            cell_ui = sub_ui[iy0 : iy1 + 1, ix0 : ix1 + 1]
+            cell_bgr = sub[iy0 : iy1 + 1, ix0 : ix1 + 1]
+            if cell_v.size == 0:
+                continue
+
+            if float(np.mean(cell_ui)) < 0.30 or float(np.mean(cell_v)) < 52.0 or float(np.percentile(cell_v, 75)) < 68.0:
+                continue
+
+            # Real WoW HP bars have flat horizontal color uniformity inside their upper body
+            hp_h = max(3, int(round(cell_bgr.shape[0] * 0.65)))
+            hp_bgr = cell_bgr[:hp_h, :].astype(np.int16)
+            if hp_bgr.shape[1] >= 4:
+                h_diff = np.max(np.abs(hp_bgr[:, 1:, :] - hp_bgr[:, :-1, :]), axis=2)
+                if float(np.mean(h_diff <= 16)) < 0.40:
+                    continue
+
+            mean_v = float(np.mean(cell_v))
+            edge_ok = False
+            if y0 >= 2 and abs(mean_v - float(np.mean(sub_v[max(0, y0 - 2) : y0, ix0 : ix1 + 1]))) >= 16.0:
+                edge_ok = True
+            if not edge_ok and y1 + 2 < ch and abs(mean_v - float(np.mean(sub_v[y1 + 1 : min(ch, y1 + 3), ix0 : ix1 + 1]))) >= 16.0:
+                edge_ok = True
+            if not edge_ok:
+                top_dy = float(np.mean(dy_diff[max(1, y0) : min(ch, y0 + 2), ix0 : ix1 + 1] >= 22))
+                bot_dy = float(np.mean(dy_diff[max(1, y1) : min(ch, y1 + 2), ix0 : ix1 + 1] >= 22))
+                if max(top_dy, bot_dy) >= 0.28:
+                    edge_ok = True
+            if not edge_ok:
+                continue
+
+            ox = int(round((ax1 + x0) / scale))
+            oy = int(round(y0 / scale))
+            ow = max(4, int(round((x1 - x0 + 1) / scale)))
+            oh = max(4, int(round((y1 - y0 + 1) / scale)))
+            blocks_orig.append((ox, oy, ow, oh))
+            occupied_coords.append((ci, ri))
+
+    # Strict Party vs Raid rule: <=1 solo, 1 < count <= 5 party_5 (隊伍), count > 5 raid (團隊)
+    count = len(blocks_orig)
     if count <= 0:
         return {"count": 0, "group_mode": "solo", "blocks": [], "cols": 0, "rows": 0, "confidence": "low"}
     if count == 1:
-        return {"count": 1, "group_mode": "solo", "blocks": chosen, "cols": u_cols, "rows": u_rows, "confidence": "medium"}
-    if count <= 5:
-        return {"count": count, "group_mode": "party_5", "blocks": chosen, "cols": u_cols, "rows": u_rows, "confidence": "high"}
-    return {"count": count, "group_mode": "raid", "blocks": chosen, "cols": u_cols, "rows": u_rows, "confidence": "high"}
+        return {"count": 1, "group_mode": "solo", "blocks": blocks_orig, "cols": 1, "rows": 1, "confidence": "medium"}
+
+    used_cols = len({c for c, _ in occupied_coords})
+    used_rows = len({r for _, r in occupied_coords})
+    mode = "party_5" if count <= 5 else "raid"
+    return {
+        "count": count,
+        "group_mode": mode,
+        "blocks": blocks_orig[:40],
+        "cols": used_cols,
+        "rows": used_rows,
+        "confidence": "high",
+    }
 
 
 def build_party_debug_image(
