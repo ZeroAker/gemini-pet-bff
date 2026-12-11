@@ -133,7 +133,7 @@ export interface ScreenContextResult {
 
 export interface AtlasAutomationJob {
   job_id: string;
-  type: 'auto_calibrate' | 'auto_identify';
+  type: 'auto_calibrate' | 'auto_identify' | 'teacher_label';
   game_id: string;
   game_name: string;
   process_name?: string;
@@ -144,6 +144,9 @@ export interface AtlasAutomationJob {
   context_base64?: string;
   ocr_hint?: string;
   existing_names?: string[];
+  is_wow?: boolean;
+  ground_truth_hints?: string;
+  student_draft?: string;
 }
 
 export interface ElectronPetBridge {

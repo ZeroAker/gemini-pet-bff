@@ -133,6 +133,7 @@ app.use('/v1/pet/*', requireBffAuth);
 app.use('/v1/pet/interact/resume', requireDesktopClient);
 app.use('/v1/pet/screen-react', requireDesktopClient);
 app.use('/v1/pet/atlas/*', requireDesktopClient);
+app.use('/v1/pet/samples/*', requireDesktopClient);
 app.use('/v1/pet/whatsapp/*', requireDesktopClient);
 
 app.get('/v1/pet/state', async (c) => {
@@ -338,6 +339,38 @@ app.post('/v1/pet/atlas/identify', async (c) => {
     contextBase64: contextBase64 || undefined,
     ocrHint,
     existingNames,
+  });
+  return c.json(res);
+});
+
+app.post('/v1/pet/samples/teacher-label', async (c) => {
+  let body: Record<string, unknown> = {};
+  try {
+    body = await c.req.json<Record<string, unknown>>();
+  } catch {
+    return c.json({ ok: false, error: 'Invalid JSON body' }, 400);
+  }
+  const gameId = typeof body.game_id === 'string' ? body.game_id.trim().slice(0, 40) : '';
+  const gameName = typeof body.game_name === 'string' ? body.game_name.trim().slice(0, 80) : gameId;
+  const imageBase64 = typeof body.image_base64 === 'string' ? body.image_base64.trim() : '';
+  const isWow = Boolean(body.is_wow);
+  const groundTruthHints =
+    typeof body.ground_truth_hints === 'string' ? body.ground_truth_hints.trim().slice(0, 1600) : undefined;
+  const studentDraft =
+    typeof body.student_draft === 'string' ? body.student_draft.trim().slice(0, 700) : undefined;
+
+  if (!gameId || !imageBase64 || imageBase64.length > 3_500_000) {
+    return c.json({ ok: false, error: 'Missing or oversized game_id / image_base64' }, 400);
+  }
+
+  const geminiSvc = new GeminiService(c.env);
+  const res = await geminiSvc.teacherLabelGameFrame({
+    gameId,
+    gameName,
+    imageBase64,
+    isWow,
+    groundTruthHints,
+    studentDraft,
   });
   return c.json(res);
 });

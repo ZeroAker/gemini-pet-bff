@@ -1160,6 +1160,16 @@
                   ocr_hint: job.ocr_hint || '',
                   existing_names: Array.isArray(job.existing_names) ? job.existing_names : []
                 };
+              } else if (job.type === 'teacher_label') {
+                endpoint = '/v1/pet/samples/teacher-label';
+                payload = {
+                  game_id: job.game_id || '',
+                  game_name: job.game_name || job.game_id || '',
+                  image_base64: job.image_base64 || '',
+                  is_wow: Boolean(job.is_wow),
+                  ground_truth_hints: job.ground_truth_hints || '',
+                  student_draft: job.student_draft || ''
+                };
               } else {
                 await window.electronPet.completeAtlasJob(job.job_id, { ok: false, error: '不支援的自動化任務類型' });
                 return;

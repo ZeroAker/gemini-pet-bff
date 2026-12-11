@@ -1244,4 +1244,134 @@ export class GeminiService {
       };
     }
   }
+
+  async teacherLabelGameFrame(params: {
+    gameId: string;
+    gameName: string;
+    imageBase64: string;
+    isWow?: boolean;
+    groundTruthHints?: string;
+    studentDraft?: string;
+  }): Promise<{
+    ok: boolean;
+    label: Record<string, unknown>;
+    scene_type: string;
+    confidence: number;
+    correction_note: string;
+    model_used?: string;
+    error?: string;
+  }> {
+    if (!this.apiKey) {
+      return {
+        ok: false,
+        label: {},
+        scene_type: 'other',
+        confidence: 0,
+        correction_note: '',
+        error: '找不到環境變數 GOOGLE_CLOUD_API_KEY',
+      };
+    }
+
+    const isWow = Boolean(params.isWow);
+    const systemPrompt = isWow
+      ? [
+          'You are a gold-standard Teacher Vision Annotator generating high-precision training labels for a local 9B Vision-Language Model watching World of Warcraft.',
+          'LANGUAGE RULE: Write zone_name, visual_scene, highlight_event, and summary STRICTLY in Traditional Chinese (繁體中文). NEVER use Simplified Chinese.',
+          'GROUND TRUTH RULE: If VERIFIED IN-GAME TELEMETRY (GeminiPetBridge) is provided, NEVER contradict those numbers/names. Focus your main visual intelligence on writing a rich, accurate `visual_scene` (15-65 chars describing mounts, combat pose, mob pack count, ground AoE/spell effects, scenery, or open UI panels) and fusing both into a concise 1-sentence `summary`.',
+          'Return ONLY valid JSON:',
+          '{"label": {"scene_mode": "combat|dungeon_raid|city_idle|open_world_travel|auction_house|dead_ghost|loot_roll|menu_bag|loading_or_charselect|other", "zone_name": "", "player_self": {"name": "", "hp_pct": -1, "resource_pct": -1, "status": "normal|low_hp|casting|dead_ghost|drinking_eating|mounted|afk_idle|unknown"}, "pet": {"present": false, "hp_pct": -1, "status": "none|normal|low_hp|dead"}, "target_entity": {"name": "", "kind": "none|boss|elite|rare|mob|friendly_npc|player", "hp_pct": -1, "target_of_target": ""}, "group_mode": "solo|party_5|raid|unknown", "highlight_event": "", "visual_scene": "具體3D畫面或開啟介面描述", "summary": "融合數據與畫面的繁中一句摘要", "mood_hint": "idle|happy|caring|thinking|excited|surprised|teasing"}, "scene_type": "combat|exploration|boss|city|ui|other", "confidence": 0.92, "correction_note": "簡短說明修正了本地模型什麼誤判或遺漏（無則留空）"}',
+        ].join('\n')
+      : [
+          'You are a gold-standard Teacher Vision Annotator generating high-precision training labels for a local 9B Vision-Language Model watching gameplay screenshots.',
+          'LANGUAGE RULE: Write visible_evidence and summary STRICTLY in Traditional Chinese (繁體中文). NEVER use Simplified Chinese, English sentences, or filler like "畫面顯示使用者正在...".',
+          'GROUND TRUTH RULE: If VERIFIED GAME VISUAL ATLAS entities (recognized characters, squad members, bosses, lore) are provided, ALWAYS use those exact official character/boss names (NEVER describe a recognized character generically like "紅髮貓耳少女").',
+          'LABEL QUALITY: In visible_evidence, list 2-4 concrete, literal visual facts actually visible (character action/skill/driving/dialogue, enemy/boss, location/scene, UI screen). In summary, synthesize into 1-2 dense Traditional Chinese sentences (under 150 chars).',
+          'Set confidence < 0.70 if the screenshot is a blurry transition, black/loading screen, or ambiguous menu.',
+          'Return ONLY valid JSON:',
+          '{"label": {"visible_evidence": ["具體畫面事實1", "具體畫面事實2"], "summary": "高密度繁中事實摘要（150字內）", "keywords": ["2至4個小寫關鍵字"], "mood_hint": "idle|happy|caring|thinking|excited|surprised|teasing", "should_react": true}, "scene_type": "combat|exploration|dialogue|driving|boss|menu|cutscene|other", "confidence": 0.92, "correction_note": "簡短說明修正了本地模型什麼誤判或補強了什麼細節"}',
+        ].join('\n');
+
+    const userText = [
+      `Game: ${params.gameName} (${params.gameId})`,
+      params.groundTruthHints ? `VERIFIED STAGE-A GROUND TRUTH:\n${params.groundTruthHints.slice(0, 1400)}` : '',
+      params.studentDraft ? `LOCAL 9B STUDENT DRAFT (spot and fix any errors or generic descriptions):\n${params.studentDraft.slice(0, 600)}` : '',
+      'Inspect the screenshot carefully and output the gold-standard JSON annotation.',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    try {
+      const { modelUsed, parts } = await this.callVertex(this.models.medium, (model) => ({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: userText },
+              { inlineData: { mimeType: 'image/jpeg', data: params.imageBase64 } },
+            ],
+          },
+        ],
+        generationConfig: this.buildGenerationConfig(model, {
+          tier: 'medium',
+          forceJson: true,
+        }),
+      }));
+
+      const raw = parts
+        .filter((p) => !p.thought && p.text)
+        .map((p) => p.text)
+        .join('')
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      const jsonMatch = raw.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        return {
+          ok: false,
+          label: {},
+          scene_type: 'other',
+          confidence: 0,
+          correction_note: '',
+          model_used: modelUsed,
+          error: 'Teacher 模型未回傳合法 JSON',
+        };
+      }
+
+      const parsed = JSON.parse(jsonMatch[0]) as {
+        label?: unknown;
+        scene_type?: unknown;
+        confidence?: unknown;
+        correction_note?: unknown;
+      };
+      const labelObj = parsed.label && typeof parsed.label === 'object' && !Array.isArray(parsed.label)
+        ? (parsed.label as Record<string, unknown>)
+        : {};
+      const validScenes = new Set(['combat', 'exploration', 'dialogue', 'driving', 'boss', 'city', 'menu', 'ui', 'cutscene', 'other']);
+      const rawScene = typeof parsed.scene_type === 'string' ? parsed.scene_type.trim().toLowerCase() : 'other';
+      const sceneType = validScenes.has(rawScene) ? rawScene : 'other';
+      const rawConf = Number(parsed.confidence);
+      const confidence = Number.isFinite(rawConf) ? Math.max(0, Math.min(1, Math.round(rawConf * 1000) / 1000)) : 0;
+      const correctionNote = typeof parsed.correction_note === 'string' ? parsed.correction_note.trim().slice(0, 180) : '';
+
+      return {
+        ok: Object.keys(labelObj).length > 0,
+        label: labelObj,
+        scene_type: sceneType,
+        confidence: Object.keys(labelObj).length > 0 ? confidence : 0,
+        correction_note: correctionNote,
+        model_used: modelUsed,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        label: {},
+        scene_type: 'other',
+        confidence: 0,
+        correction_note: '',
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
 }
