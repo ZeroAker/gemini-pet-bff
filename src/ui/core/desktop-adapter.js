@@ -1128,6 +1128,60 @@
             applyVisionConfigToFields(cfg);
           });
         }
+        if (
+          typeof window.electronPet.onAtlasJob === 'function' &&
+          typeof window.electronPet.completeAtlasJob === 'function'
+        ) {
+          window.electronPet.onAtlasJob(async function (job) {
+            if (!desktopModeActive || !job || !job.job_id) return;
+            var cfg = typeof getConfig === 'function' ? getConfig() : null;
+            if (!cfg || !cfg.token) {
+              window.electronPet.completeAtlasJob(job.job_id, { ok: false, error: '未填入 BFF_ACCESS_TOKEN' }).catch(function () {});
+              return;
+            }
+            try {
+              var endpoint = '';
+              var payload = null;
+              if (job.type === 'auto_calibrate') {
+                endpoint = '/v1/pet/atlas/auto-calibrate';
+                payload = {
+                  game_name: job.game_name || job.game_id || '',
+                  process_name: job.process_name || '',
+                  image_base64: job.image_base64 || '',
+                  image_mime: job.image_mime || 'image/jpeg'
+                };
+              } else if (job.type === 'auto_identify') {
+                endpoint = '/v1/pet/atlas/identify';
+                payload = {
+                  game_name: job.game_name || job.game_id || '',
+                  slot: job.slot || '',
+                  crop_base64: job.crop_base64 || '',
+                  context_base64: job.context_base64 || '',
+                  ocr_hint: job.ocr_hint || '',
+                  existing_names: Array.isArray(job.existing_names) ? job.existing_names : []
+                };
+              } else {
+                await window.electronPet.completeAtlasJob(job.job_id, { ok: false, error: '不支援的自動化任務類型' });
+                return;
+              }
+              var res = await fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                  'Authorization': 'Bearer ' + cfg.token,
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(payload)
+              });
+              var data = await res.json().catch(function () {
+                return { ok: false, error: 'HTTP ' + res.status };
+              });
+              await window.electronPet.completeAtlasJob(job.job_id, data);
+            } catch (err) {
+              var errMsg = err && err.message ? err.message : String(err);
+              window.electronPet.completeAtlasJob(job.job_id, { ok: false, error: errMsg }).catch(function () {});
+            }
+          });
+        }
         if (visionRefreshBtnEl) {
           visionRefreshBtnEl.onclick = function () {
             saveVisionConfigFromUi();

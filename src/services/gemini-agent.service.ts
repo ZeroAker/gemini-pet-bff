@@ -947,4 +947,300 @@ export class GeminiService {
       return { should_react: false, reply: '', emotion: 'idle', sticker: null };
     }
   }
+
+  async autoCalibrateGameRois(params: {
+    gameName: string;
+    processName?: string;
+    imageBase64: string;
+    imageMime?: string;
+  }): Promise<{
+    ok: boolean;
+    rois: Record<string, [number, number, number, number]>;
+    notes: string;
+    model_used?: string;
+    error?: string;
+  }> {
+    if (!this.apiKey) {
+      return { ok: false, rois: {}, notes: '', error: '找不到環境變數 GOOGLE_CLOUD_API_KEY' };
+    }
+
+    const mimeType = params.imageMime || 'image/jpeg';
+    const systemPrompt = [
+      'You are a precision game HUD layout analyzer.',
+      'Given a gameplay screenshot, locate the exact normalized 0..1000 bounding boxes of ONLY the HUD regions that are CLEARLY VISIBLE in this screenshot.',
+      'COORDINATE FORMAT (CRITICAL): Return each box as an object {"x1": left, "y1": top, "x2": right, "y2": bottom} where x1,x2 are horizontal percentages * 10 (0=left edge, 1000=right edge) and y1,y2 are vertical percentages * 10 (0=top edge, 1000=bottom edge).',
+      'Supported HUD slots (omit any slot not clearly visible on screen):',
+      '- ACTIVE_CHAR: Tight portrait/avatar icon of the currently controlled character (or bottom/side active character portrait). MUST be a tight icon box, NOT the 3D character body!',
+      '- SQUAD_1, SQUAD_2, SQUAD_3, SQUAD_4: Tight character portrait/avatar boxes in the party/squad switch bar (e.g. right-side or bottom squad icons in action RPGs like Neverness to Everness / Genshin / WuWa). Order top-to-bottom or left-to-right.',
+      '- BOSS: Top-center or prominent Boss name & HP bar region (only if a boss bar is currently shown).',
+      '- ZONE: Minimap header / zone name / active quest objective text box.',
+      '- DIALOG: Story dialogue speaker name & subtitle box (only if dialogue is currently shown).',
+      'IMPORTANT: Only include slots that are genuinely visible right now. Keep portrait boxes tightly cropped around each character avatar icon (typically 30..160 width, 40..180 height).',
+      'Return ONLY valid JSON: {"rois": {"ACTIVE_CHAR": {"x1": 0, "y1": 0, "x2": 0, "y2": 0}, ...}, "notes": "簡短繁中說明框選了哪些HUD元素"}',
+    ].join('\n');
+
+    const userText = [
+      `Game: ${params.gameName}`,
+      params.processName ? `Process: ${params.processName}` : '',
+      'Analyze this game screenshot and return tight 0..1000 {"x1","y1","x2","y2"} boxes for clearly visible HUD slots.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    try {
+      const { modelUsed, parts } = await this.callVertex(this.models.medium, (model) => ({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: userText },
+              { inlineData: { mimeType, data: params.imageBase64 } },
+            ],
+          },
+        ],
+        generationConfig: this.buildGenerationConfig(model, {
+          tier: 'medium',
+          forceJson: true,
+        }),
+      }));
+
+      const raw = parts
+        .filter((p) => !p.thought && p.text)
+        .map((p) => p.text)
+        .join('')
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      const jsonMatch = raw.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        return { ok: false, rois: {}, notes: '', model_used: modelUsed, error: '模型未回傳合法 JSON' };
+      }
+
+      const parsed = JSON.parse(jsonMatch[0]) as {
+        rois?: Record<string, unknown>;
+        notes?: unknown;
+      };
+      const allowedSlots = new Set([
+        'ACTIVE_CHAR',
+        'SQUAD_1',
+        'SQUAD_2',
+        'SQUAD_3',
+        'SQUAD_4',
+        'BOSS',
+        'ZONE',
+        'DIALOG',
+      ]);
+      const portraitSlots = new Set(['ACTIVE_CHAR', 'SQUAD_1', 'SQUAD_2', 'SQUAD_3', 'SQUAD_4']);
+      const cleanRois: Record<string, [number, number, number, number]> = {};
+
+      if (parsed.rois && typeof parsed.rois === 'object') {
+        for (const [rawKey, rawVal] of Object.entries(parsed.rois)) {
+          const slot = rawKey.trim().toUpperCase();
+          if (!allowedSlots.has(slot)) continue;
+          let x1 = -1;
+          let y1 = -1;
+          let x2 = -1;
+          let y2 = -1;
+          if (Array.isArray(rawVal) && rawVal.length === 4) {
+            x1 = Number(rawVal[0]);
+            y1 = Number(rawVal[1]);
+            x2 = Number(rawVal[2]);
+            y2 = Number(rawVal[3]);
+          } else if (rawVal && typeof rawVal === 'object') {
+            const obj = rawVal as Record<string, unknown>;
+            x1 = Number(obj.x1);
+            y1 = Number(obj.y1);
+            x2 = Number(obj.x2);
+            y2 = Number(obj.y2);
+          }
+          if (![x1, y1, x2, y2].every((n) => Number.isFinite(n))) continue;
+          const ix1 = Math.max(0, Math.min(999, Math.round(x1)));
+          const iy1 = Math.max(0, Math.min(999, Math.round(y1)));
+          const ix2 = Math.max(1, Math.min(1000, Math.round(x2)));
+          const iy2 = Math.max(1, Math.min(1000, Math.round(y2)));
+          const bw = ix2 - ix1;
+          const bh = iy2 - iy1;
+          if (bw < 10 || bh < 10) continue;
+          if (portraitSlots.has(slot) && (bw > 350 || bh > 350)) continue;
+          cleanRois[slot] = [ix1, iy1, ix2, iy2];
+        }
+      }
+
+      return {
+        ok: true,
+        rois: cleanRois,
+        notes: typeof parsed.notes === 'string' ? parsed.notes.trim().slice(0, 200) : '',
+        model_used: modelUsed,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        rois: {},
+        notes: '',
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async identifyGameEntity(params: {
+    gameName: string;
+    slot?: string;
+    cropBase64?: string;
+    contextBase64?: string;
+    ocrHint?: string;
+    existingNames?: string[];
+  }): Promise<{
+    ok: boolean;
+    name: string;
+    category: string;
+    aliases: string[];
+    lore: string;
+    tags: string[];
+    confidence: number;
+    reason: string;
+    model_used?: string;
+    error?: string;
+  }> {
+    if (!this.apiKey) {
+      return {
+        ok: false,
+        name: '',
+        category: 'character',
+        aliases: [],
+        lore: '',
+        tags: [],
+        confidence: 0,
+        reason: '',
+        error: '找不到環境變數 GOOGLE_CLOUD_API_KEY',
+      };
+    }
+
+    const systemPrompt = [
+      'You are an expert video game encyclopaedia and visual entity identifier.',
+      'You are given a cropped HUD portrait/object image (Image 1) and/or a gameplay context screenshot (Image 2) from a specific game.',
+      'Use Google Search to verify the EXACT official Traditional Chinese (繁體中文) name, English/alternate aliases, category, and character/boss lore.',
+      'STRICT ACCURACY RULES:',
+      '1. NEVER invent or hallucinate a fake character name. If the crop is blank, a loading screen, a generic UI icon/button, a cut-off blur, or you cannot reliably identify the specific character/boss/object, set "name": "" and "confidence": 0.0.',
+      '2. Only return confidence >= 0.85 when you are genuinely confident in the exact character/entity identity based on visual traits + game roster/search verification (or exact OCR name confirmation).',
+      '3. Write "name" in official Traditional Chinese (e.g. 娜娜莉, 薄荷, 早霧). Put English/Simplified/nicknames in "aliases".',
+      '4. Write "lore" in concise Traditional Chinese (under 65 chars): personality, combat role/element, signature trait/meme useful for an AI desktop pet.',
+      '5. Valid categories: character, boss, enemy, npc, item, vehicle, location, ui.',
+      'Output ONLY a single raw JSON object (no markdown fences, no extra prose):',
+      '{"name": "官方繁中名稱或空字串", "category": "character", "aliases": ["英文名或別名"], "lore": "65字內繁中角色/物件設定卡片", "tags": ["2至4個小寫關鍵字"], "confidence": 0.0, "reason": "簡短繁中判斷依據"}',
+    ].join('\n');
+
+    const userParts: GeminiPart[] = [
+      {
+        text: [
+          `Game: ${params.gameName}`,
+          params.slot ? `HUD Slot: ${params.slot}` : '',
+          params.ocrHint ? `Local OCR Hint: ${params.ocrHint}` : '',
+          params.existingNames && params.existingNames.length > 0
+            ? `Already Registered Entities (match exact spelling if this is another angle/skin of one of them): ${params.existingNames.slice(0, 30).join(', ')}`
+            : '',
+          'Identify the exact game entity shown in the cropped image using the gameplay context and Google Search. Return ONLY the JSON object.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      },
+    ];
+    if (params.cropBase64) {
+      userParts.push({ inlineData: { mimeType: 'image/jpeg', data: params.cropBase64 } });
+    }
+    if (params.contextBase64) {
+      userParts.push({ inlineData: { mimeType: 'image/jpeg', data: params.contextBase64 } });
+    }
+
+    try {
+      const { modelUsed, parts } = await this.callVertex(this.models.medium, (model) => ({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: userParts }],
+        tools: [{ google_search: {} }],
+        generationConfig: this.buildGenerationConfig(model, {
+          tier: 'medium',
+          forceJson: false,
+        }),
+      }));
+
+      const raw = parts
+        .filter((p) => !p.thought && p.text)
+        .map((p) => p.text)
+        .join('')
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      const jsonMatch = raw.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        return {
+          ok: false,
+          name: '',
+          category: 'character',
+          aliases: [],
+          lore: '',
+          tags: [],
+          confidence: 0,
+          reason: '',
+          model_used: modelUsed,
+          error: '模型未回傳合法 JSON',
+        };
+      }
+
+      const parsed = JSON.parse(jsonMatch[0]) as {
+        name?: unknown;
+        category?: unknown;
+        aliases?: unknown;
+        lore?: unknown;
+        tags?: unknown;
+        confidence?: unknown;
+        reason?: unknown;
+      };
+      const validCats = new Set(['character', 'boss', 'enemy', 'npc', 'item', 'vehicle', 'location', 'ui']);
+      const rawCat = typeof parsed.category === 'string' ? parsed.category.trim().toLowerCase() : 'character';
+      const category = validCats.has(rawCat) ? rawCat : 'character';
+      const name = typeof parsed.name === 'string' ? parsed.name.trim().slice(0, 60) : '';
+      const rawConf = Number(parsed.confidence);
+      const confidence = Number.isFinite(rawConf) ? Math.max(0, Math.min(1, Math.round(rawConf * 1000) / 1000)) : 0;
+      const aliases = Array.isArray(parsed.aliases)
+        ? parsed.aliases
+            .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+            .map((a) => a.trim().slice(0, 40))
+            .slice(0, 8)
+        : [];
+      const tags = Array.isArray(parsed.tags)
+        ? parsed.tags
+            .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+            .map((t) => t.trim().toLowerCase().slice(0, 32))
+            .slice(0, 6)
+        : [];
+      const lore = typeof parsed.lore === 'string' ? parsed.lore.trim().slice(0, 220) : '';
+      const reason = typeof parsed.reason === 'string' ? parsed.reason.trim().slice(0, 140) : '';
+
+      return {
+        ok: true,
+        name,
+        category,
+        aliases,
+        lore,
+        tags,
+        confidence: name ? confidence : 0,
+        reason,
+        model_used: modelUsed,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        name: '',
+        category: 'character',
+        aliases: [],
+        lore: '',
+        tags: [],
+        confidence: 0,
+        reason: '',
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
 }

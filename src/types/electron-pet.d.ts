@@ -131,6 +131,21 @@ export interface ScreenContextResult {
   elapsed_ms?: number;
 }
 
+export interface AtlasAutomationJob {
+  job_id: string;
+  type: 'auto_calibrate' | 'auto_identify';
+  game_id: string;
+  game_name: string;
+  process_name?: string;
+  slot?: string;
+  image_base64?: string;
+  image_mime?: string;
+  crop_base64?: string;
+  context_base64?: string;
+  ocr_hint?: string;
+  existing_names?: string[];
+}
+
 export interface ElectronPetBridge {
   isElectron: boolean;
   setExpanded: (expanded: boolean) => void;
@@ -183,6 +198,8 @@ export interface ElectronPetBridge {
   }>;
   onProactiveVisionCandidate: (cb: (candidate: ProactiveVisionCandidate) => void) => () => void;
   onVisionConfigUpdated: (cb: (cfg: ScreenVisionConfig) => void) => () => void;
+  onAtlasJob?: (cb: (job: AtlasAutomationJob) => void) => () => void;
+  completeAtlasJob?: (jobId: string, result: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
   executeDesktopActions: (actions: DesktopActionItem[]) => Promise<DesktopActionResult[]>;
   getActionsConfig: () => Promise<DesktopActionsConfig | null>;
   saveActionsConfig: (cfg: Partial<DesktopActionsConfig>) => Promise<DesktopActionsConfig | null>;

@@ -132,6 +132,7 @@ app.use('/v1/pet/*', requireBffAuth);
 // 桌面專屬端點強制鎖定只限授權 Desktop Client
 app.use('/v1/pet/interact/resume', requireDesktopClient);
 app.use('/v1/pet/screen-react', requireDesktopClient);
+app.use('/v1/pet/atlas/*', requireDesktopClient);
 app.use('/v1/pet/whatsapp/*', requireDesktopClient);
 
 app.get('/v1/pet/state', async (c) => {
@@ -274,6 +275,71 @@ app.post('/v1/pet/screen-react', async (c) => {
     emotion: reaction.emotion,
     sticker: stickerItem ? toStickerPayload(stickerItem) : null,
   });
+});
+
+app.post('/v1/pet/atlas/auto-calibrate', async (c) => {
+  let body: Record<string, unknown> = {};
+  try {
+    body = await c.req.json<Record<string, unknown>>();
+  } catch {
+    return c.json({ ok: false, error: 'Invalid JSON body' }, 400);
+  }
+  const gameName = typeof body.game_name === 'string' ? body.game_name.trim().slice(0, 80) : '';
+  const processName = typeof body.process_name === 'string' ? body.process_name.trim().slice(0, 64) : undefined;
+  const imageBase64 = typeof body.image_base64 === 'string' ? body.image_base64.trim() : '';
+  const imageMime =
+    body.image_mime === 'image/png' || body.image_mime === 'image/webp' ? body.image_mime : 'image/jpeg';
+
+  if (!gameName || !imageBase64 || imageBase64.length > 4_000_000) {
+    return c.json({ ok: false, error: 'Missing or oversized game_name / image_base64' }, 400);
+  }
+
+  const geminiSvc = new GeminiService(c.env);
+  const res = await geminiSvc.autoCalibrateGameRois({
+    gameName,
+    processName,
+    imageBase64,
+    imageMime,
+  });
+  return c.json(res);
+});
+
+app.post('/v1/pet/atlas/identify', async (c) => {
+  let body: Record<string, unknown> = {};
+  try {
+    body = await c.req.json<Record<string, unknown>>();
+  } catch {
+    return c.json({ ok: false, error: 'Invalid JSON body' }, 400);
+  }
+  const gameName = typeof body.game_name === 'string' ? body.game_name.trim().slice(0, 80) : '';
+  const slot = typeof body.slot === 'string' ? body.slot.trim().slice(0, 24) : undefined;
+  const cropBase64 = typeof body.crop_base64 === 'string' ? body.crop_base64.trim() : '';
+  const contextBase64 = typeof body.context_base64 === 'string' ? body.context_base64.trim() : '';
+  const ocrHint = typeof body.ocr_hint === 'string' ? body.ocr_hint.trim().slice(0, 120) : undefined;
+  const existingNames = Array.isArray(body.existing_names)
+    ? body.existing_names
+        .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+        .map((n) => n.trim().slice(0, 60))
+        .slice(0, 30)
+    : undefined;
+
+  if (!gameName || (!cropBase64 && !contextBase64)) {
+    return c.json({ ok: false, error: 'Missing game_name or image payload' }, 400);
+  }
+  if (cropBase64.length > 1_500_000 || contextBase64.length > 3_500_000) {
+    return c.json({ ok: false, error: 'Image payload too large' }, 400);
+  }
+
+  const geminiSvc = new GeminiService(c.env);
+  const res = await geminiSvc.identifyGameEntity({
+    gameName,
+    slot,
+    cropBase64: cropBase64 || undefined,
+    contextBase64: contextBase64 || undefined,
+    ocrHint,
+    existingNames,
+  });
+  return c.json(res);
 });
 
 app.post('/v1/pet/whatsapp/event', async (c) => {
