@@ -970,7 +970,7 @@ export class GeminiService {
       'Given a gameplay screenshot, locate the exact normalized 0..1000 bounding boxes of ONLY the HUD regions that are CLEARLY VISIBLE in this screenshot.',
       'COORDINATE FORMAT (CRITICAL): Return each box as an object {"x1": left, "y1": top, "x2": right, "y2": bottom} where x1,x2 are horizontal percentages * 10 (0=left edge, 1000=right edge) and y1,y2 are vertical percentages * 10 (0=top edge, 1000=bottom edge).',
       'Supported HUD slots (omit any slot not clearly visible on screen):',
-      '- ACTIVE_CHAR: Tight portrait/avatar icon of the currently controlled character (or bottom/side active character portrait). MUST be a tight icon box, NOT the 3D character body!',
+      '- ACTIVE_CHAR: ONLY include if the game displays a SEPARATE dedicated active-character portrait box distinct from the squad bar! If the active character is simply one of SQUAD_1..4 highlighted in the party list (like Neverness to Everness / Genshin / WuWa), OMIT ACTIVE_CHAR and only return SQUAD_1..4.',
       '- SQUAD_1, SQUAD_2, SQUAD_3, SQUAD_4: Tight character portrait/avatar boxes in the party/squad switch bar (e.g. right-side or bottom squad icons in action RPGs like Neverness to Everness / Genshin / WuWa). Order top-to-bottom or left-to-right.',
       '- BOSS: Top-center or prominent Boss name & HP bar region (only if a boss bar is currently shown).',
       '- ZONE: Minimap header / zone name / active quest objective text box.',
