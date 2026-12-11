@@ -10,7 +10,7 @@ import {
 } from './plugins/proactive-messages';
 import { getBotStickerById, getStickerById, getUserStickers, STICKER_PACK_VERSION, toStickerPayload } from './plugins/stickers';
 import { handlePetInteract, handlePetInteractResume } from './routes/pet-interact';
-import { GeminiService, StateService } from './services';
+import { GameVisionService, GeminiService, StateService } from './services';
 import type { Env, PetState } from './types';
 import { CHAT_HTML } from './ui';
 
@@ -295,8 +295,8 @@ app.post('/v1/pet/atlas/auto-calibrate', async (c) => {
     return c.json({ ok: false, error: 'Missing or oversized game_name / image_base64' }, 400);
   }
 
-  const geminiSvc = new GeminiService(c.env);
-  const res = await geminiSvc.autoCalibrateGameRois({
+  const visionSvc = new GameVisionService(c.env);
+  const res = await visionSvc.autoCalibrateGameRois({
     gameName,
     processName,
     imageBase64,
@@ -316,12 +316,12 @@ app.post('/v1/pet/atlas/identify', async (c) => {
   const slot = typeof body.slot === 'string' ? body.slot.trim().slice(0, 24) : undefined;
   const cropBase64 = typeof body.crop_base64 === 'string' ? body.crop_base64.trim() : '';
   const contextBase64 = typeof body.context_base64 === 'string' ? body.context_base64.trim() : '';
-  const ocrHint = typeof body.ocr_hint === 'string' ? body.ocr_hint.trim().slice(0, 120) : undefined;
+  const ocrHint = typeof body.ocr_hint === 'string' ? body.ocr_hint.trim().slice(0, 200) : undefined;
   const existingNames = Array.isArray(body.existing_names)
     ? body.existing_names
         .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
         .map((n) => n.trim().slice(0, 60))
-        .slice(0, 30)
+        .slice(0, 40)
     : undefined;
 
   if (!gameName || (!cropBase64 && !contextBase64)) {
@@ -331,8 +331,8 @@ app.post('/v1/pet/atlas/identify', async (c) => {
     return c.json({ ok: false, error: 'Image payload too large' }, 400);
   }
 
-  const geminiSvc = new GeminiService(c.env);
-  const res = await geminiSvc.identifyGameEntity({
+  const visionSvc = new GameVisionService(c.env);
+  const res = await visionSvc.identifyGameEntity({
     gameName,
     slot,
     cropBase64: cropBase64 || undefined,
@@ -363,8 +363,8 @@ app.post('/v1/pet/samples/teacher-label', async (c) => {
     return c.json({ ok: false, error: 'Missing or oversized game_id / image_base64' }, 400);
   }
 
-  const geminiSvc = new GeminiService(c.env);
-  const res = await geminiSvc.teacherLabelGameFrame({
+  const visionSvc = new GameVisionService(c.env);
+  const res = await visionSvc.teacherLabelGameFrame({
     gameId,
     gameName,
     imageBase64,
