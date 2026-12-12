@@ -242,14 +242,16 @@ app.post('/v1/pet/screen-react', async (c) => {
 
   const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
   const geminiSvc = new GeminiService(c.env);
-  const [state, dreamProfile] = await Promise.all([
+  const [state, dreamProfile, recentChatHistory] = await Promise.all([
     stateSvc.getPetState(userId),
     stateSvc.getDreamProfile(userId),
+    stateSvc.getRecentHistory(userId),
   ]);
 
   const reaction = await geminiSvc.generateScreenReaction({
     state,
     dreamProfile,
+    recentChatHistory,
     appTitle,
     appIdentity,
     processName,
