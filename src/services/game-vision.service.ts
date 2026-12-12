@@ -38,12 +38,16 @@ export interface IdentifyGameEntityResult {
   error?: string;
 }
 
+export type TeacherThinkingLevel = 'LOW' | 'MEDIUM' | 'HIGH';
+
 export interface TeacherLabelGameFrameResult {
   ok: boolean;
   label: Record<string, unknown>;
   scene_type: string;
   confidence: number;
   correction_note: string;
+  thinking_level?: TeacherThinkingLevel;
+  elapsed_ms?: number;
   model_used?: string;
   error?: string;
 }
@@ -81,10 +85,14 @@ export class GameVisionService {
     return `${host}/v1/projects/${this.projectId}/locations/${this.location}/publishers/google/models/${model}:generateContent?${keyParam}`;
   }
 
-  private buildGenerationConfig(model: string, forceJson: boolean): Record<string, unknown> {
+  private buildGenerationConfig(
+    model: string,
+    forceJson: boolean,
+    thinkingLevel: TeacherThinkingLevel = 'MEDIUM'
+  ): Record<string, unknown> {
     if (model.startsWith('gemini-4')) {
       return {
-        thinkingConfig: { thinkingLevel: 'MEDIUM' },
+        thinkingConfig: { thinkingLevel },
         ...(forceJson ? { responseMimeType: 'application/json' } : {}),
       };
     }
@@ -437,7 +445,12 @@ export class GameVisionService {
     isWow?: boolean;
     groundTruthHints?: string;
     studentDraft?: string;
+    thinkingLevel?: TeacherThinkingLevel;
   }): Promise<TeacherLabelGameFrameResult> {
+    const rawLevel = String(params.thinkingLevel || 'MEDIUM').trim().toUpperCase();
+    const thinkingLevel: TeacherThinkingLevel =
+      rawLevel === 'LOW' || rawLevel === 'HIGH' ? rawLevel : 'MEDIUM';
+
     if (!this.apiKey) {
       return {
         ok: false,
@@ -445,6 +458,7 @@ export class GameVisionService {
         scene_type: 'other',
         confidence: 0,
         correction_note: '',
+        thinking_level: thinkingLevel,
         error: '找不到環境變數 GOOGLE_CLOUD_API_KEY',
       };
     }
@@ -455,8 +469,9 @@ export class GameVisionService {
           'You are a gold-standard Teacher Vision Annotator generating high-precision training labels for a local 9B Vision-Language Model watching World of Warcraft.',
           'LANGUAGE RULE: Write zone_name, visual_scene, highlight_event, and summary STRICTLY in Traditional Chinese (繁體中文). NEVER use Simplified Chinese.',
           'GROUND TRUTH RULE: If VERIFIED IN-GAME TELEMETRY (GeminiPetBridge) is provided, NEVER contradict those numbers/names. Focus your main visual intelligence on writing a rich, accurate `visual_scene` (15-65 chars describing mounts, combat pose, mob pack count, ground AoE/spell effects, scenery, or open UI panels) and fusing both into a concise 1-sentence `summary`.',
+          'KEYWORDS RULE: Always populate 2-5 concise lowercase keywords in label.keywords (e.g. ["wow", "暮色森林", "迪菲亞夜行者", "combat"]).',
           'Return ONLY valid JSON:',
-          '{"label": {"scene_mode": "combat|dungeon_raid|city_idle|open_world_travel|auction_house|dead_ghost|loot_roll|menu_bag|loading_or_charselect|other", "zone_name": "", "player_self": {"name": "", "hp_pct": -1, "resource_pct": -1, "status": "normal|low_hp|casting|dead_ghost|drinking_eating|mounted|afk_idle|unknown"}, "pet": {"present": false, "hp_pct": -1, "status": "none|normal|low_hp|dead"}, "target_entity": {"name": "", "kind": "none|boss|elite|rare|mob|friendly_npc|player", "hp_pct": -1, "target_of_target": ""}, "group_mode": "solo|party_5|raid|unknown", "highlight_event": "", "visual_scene": "具體3D畫面或開啟介面描述", "summary": "融合數據與畫面的繁中一句摘要", "mood_hint": "idle|happy|caring|thinking|excited|surprised|teasing"}, "scene_type": "combat|exploration|boss|city|ui|other", "confidence": 0.92, "correction_note": "簡短說明修正了本地模型什麼誤判或遺漏（無則留空）"}',
+          '{"label": {"scene_mode": "combat|dungeon_raid|city_idle|open_world_travel|auction_house|dead_ghost|loot_roll|menu_bag|loading_or_charselect|other", "zone_name": "", "player_self": {"name": "", "hp_pct": -1, "resource_pct": -1, "status": "normal|low_hp|casting|dead_ghost|drinking_eating|mounted|afk_idle|unknown"}, "pet": {"present": false, "hp_pct": -1, "status": "none|normal|low_hp|dead"}, "target_entity": {"name": "", "kind": "none|boss|elite|rare|mob|friendly_npc|player", "hp_pct": -1, "target_of_target": ""}, "group_mode": "solo|party_5|raid|unknown", "highlight_event": "", "visual_scene": "具體3D畫面或開啟介面描述", "summary": "融合數據與畫面的繁中一句摘要", "keywords": ["wow", "地區或目標名", "場景"], "mood_hint": "idle|happy|caring|thinking|excited|surprised|teasing"}, "scene_type": "combat|exploration|boss|city|ui|other", "confidence": 0.92, "correction_note": "簡短說明修正了本地模型什麼誤判或遺漏（無則留空）"}',
         ].join('\n')
       : [
           'You are a gold-standard Teacher Vision Annotator generating high-precision training labels for a local 9B Vision-Language Model watching gameplay screenshots.',
@@ -477,6 +492,7 @@ export class GameVisionService {
       .filter(Boolean)
       .join('\n\n');
 
+    const t0 = Date.now();
     try {
       const { modelUsed, parts } = await this.callVertex((model) => ({
         systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -489,8 +505,9 @@ export class GameVisionService {
             ],
           },
         ],
-        generationConfig: this.buildGenerationConfig(model, true),
+        generationConfig: this.buildGenerationConfig(model, true, thinkingLevel),
       }));
+      const elapsedMs = Math.max(0, Date.now() - t0);
 
       const rawJson = GameVisionService.extractRawJson(parts);
       if (!rawJson) {
@@ -500,6 +517,8 @@ export class GameVisionService {
           scene_type: 'other',
           confidence: 0,
           correction_note: '',
+          thinking_level: thinkingLevel,
+          elapsed_ms: elapsedMs,
           model_used: modelUsed,
           error: 'Teacher 模型未回傳合法 JSON',
         };
@@ -539,6 +558,8 @@ export class GameVisionService {
         scene_type: sceneType,
         confidence: Object.keys(labelObj).length > 0 ? confidence : 0,
         correction_note: correctionNote,
+        thinking_level: thinkingLevel,
+        elapsed_ms: elapsedMs,
         model_used: modelUsed,
       };
     } catch (err) {
@@ -548,6 +569,8 @@ export class GameVisionService {
         scene_type: 'other',
         confidence: 0,
         correction_note: '',
+        thinking_level: thinkingLevel,
+        elapsed_ms: Math.max(0, Date.now() - t0),
         error: err instanceof Error ? err.message : String(err),
       };
     }

@@ -358,6 +358,9 @@ app.post('/v1/pet/samples/teacher-label', async (c) => {
     typeof body.ground_truth_hints === 'string' ? body.ground_truth_hints.trim().slice(0, 1600) : undefined;
   const studentDraft =
     typeof body.student_draft === 'string' ? body.student_draft.trim().slice(0, 700) : undefined;
+  const rawThinking = typeof body.thinking_level === 'string' ? body.thinking_level.trim().toUpperCase() : '';
+  const thinkingLevel: 'LOW' | 'MEDIUM' | 'HIGH' | undefined =
+    rawThinking === 'LOW' || rawThinking === 'MEDIUM' || rawThinking === 'HIGH' ? rawThinking : undefined;
 
   if (!gameId || !imageBase64 || imageBase64.length > 3_500_000) {
     return c.json({ ok: false, error: 'Missing or oversized game_id / image_base64' }, 400);
@@ -371,6 +374,7 @@ app.post('/v1/pet/samples/teacher-label', async (c) => {
     isWow,
     groundTruthHints,
     studentDraft,
+    thinkingLevel,
   });
   return c.json(res);
 });

@@ -1168,7 +1168,8 @@
                   image_base64: job.image_base64 || '',
                   is_wow: Boolean(job.is_wow),
                   ground_truth_hints: job.ground_truth_hints || '',
-                  student_draft: job.student_draft || ''
+                  student_draft: job.student_draft || '',
+                  thinking_level: job.thinking_level || 'MEDIUM'
                 };
               } else {
                 await window.electronPet.completeAtlasJob(job.job_id, { ok: false, error: '不支援的自動化任務類型' });
