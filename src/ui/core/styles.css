@@ -553,6 +553,7 @@
       gap: 12px;
     }
     .msg { max-width: 84%; display: flex; flex-direction: column; gap: 4px; position: relative; }
+    .msg.menu-open { z-index: 60; }
     .msg.user { align-self: flex-end; align-items: flex-end; }
     .msg.bot { align-self: flex-start; align-items: flex-start; }
     .msg.quote-highlight .bubble {
@@ -668,6 +669,7 @@
       position: absolute;
       top: 30px;
       right: 4px;
+      left: auto;
       min-width: 148px;
       background: #181d30;
       border: 1px solid #354066;
@@ -677,19 +679,24 @@
       display: flex;
       flex-direction: column;
       gap: 2px;
-      z-index: 40;
+      z-index: 65;
       animation: msgMenuFade 0.12s ease-out;
     }
-    .msg.bot .msg-dropdown-menu {
+    .msg-dropdown-menu.align-left {
       right: auto;
       left: 4px;
     }
     .msg-dropdown-menu.flip-up {
       top: auto;
-      bottom: calc(100% - 4px);
+      bottom: calc(100% + 4px);
+      animation: msgMenuFadeUp 0.12s ease-out;
     }
     @keyframes msgMenuFade {
       from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes msgMenuFadeUp {
+      from { opacity: 0; transform: translateY(4px) scale(0.97); }
       to { opacity: 1; transform: translateY(0) scale(1); }
     }
     .msg-dropdown-item {
@@ -1821,6 +1828,16 @@
       inset: 0;
       border-radius: 16px;
       z-index: 150;
+    }
+    body.mode-desktop .desktop-chat-bubble .chat-action-toast {
+      position: absolute;
+      left: 50%;
+      bottom: 98px;
+      max-width: calc(100% - 24px);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      z-index: 120;
     }
     body.mode-desktop .desktop-chat-bubble .modal-card,
     body.mode-desktop .desktop-chat-bubble .modal-card.wide {

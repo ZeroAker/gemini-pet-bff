@@ -10,7 +10,7 @@ import {
 } from './plugins/proactive-messages';
 import { getBotStickerById, getStickerById, getUserStickers, STICKER_PACK_VERSION, toStickerPayload } from './plugins/stickers';
 import { handlePetInteract, handlePetInteractResume } from './routes/pet-interact';
-import { GameVisionService, GeminiService, MemoryService, StateService } from './services';
+import { GameVisionService, GeminiService, StateService } from './services';
 import type { Env, PetEmotion, PetState, ScreenReactionRecord } from './types';
 import { CHAT_HTML } from './ui';
 
@@ -178,45 +178,6 @@ app.get('/v1/pet/history', async (c) => {
     };
   });
   return c.json({ ok: true, count: history.length, history });
-});
-
-app.post('/v1/pet/memory/pin', async (c) => {
-  let body: Record<string, unknown> = {};
-  try {
-    body = await c.req.json<Record<string, unknown>>();
-  } catch {
-    return c.json({ ok: false, error: 'Invalid JSON body' }, 400);
-  }
-
-  const userId =
-    (typeof body.uid === 'string' && body.uid.trim()) ||
-    c.req.query('uid') ||
-    'zero_main';
-  const text = typeof body.text === 'string' ? body.text.trim().slice(0, 400) : '';
-  if (!text) {
-    return c.json({ ok: false, error: 'Missing text' }, 400);
-  }
-
-  const kind = body.kind === 'reaction' ? 'reaction' : 'message';
-  const role = body.role === 'user' ? '主人' : '桌寵';
-  const appIdentity = typeof body.app_identity === 'string' ? body.app_identity.trim().slice(0, 80) : '';
-  const summary = typeof body.summary === 'string' ? body.summary.trim().slice(0, 220) : '';
-
-  const pinnedNote =
-    kind === 'reaction'
-      ? `【主人手動釘選嘅桌面反應記憶${appIdentity ? `（${appIdentity}）` : ''}】${summary ? `當時畫面：${summary}；` : ''}桌寵反應：「${text}」`
-      : `【主人手動釘選嘅重要對話記憶（${role}說）】${text}`;
-
-  const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
-  const memorySvc = new MemoryService(c.env.MEM0_API_KEY);
-  const nowMs = Date.now();
-
-  await Promise.all([
-    stateSvc.appendDreamInbox(userId, [{ role: 'user', content: pinnedNote, ts: nowMs }]),
-    memorySvc.addMemory(userId, [{ role: 'user', content: pinnedNote }]),
-  ]);
-
-  return c.json({ ok: true, pinned: true });
 });
 
 app.post('/v1/pet/screen-react', async (c) => {

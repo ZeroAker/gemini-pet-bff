@@ -535,12 +535,27 @@
     var chatToastTimer = null;
     function showChatToast(msg) {
       if (!msg) return;
+      var desktopBubbleEl = document.getElementById('desktopChatBubble');
+      var isDesktopHost = Boolean(desktopBubbleEl && document.body.classList.contains('mode-desktop'));
+      var hostEl = isDesktopHost ? desktopBubbleEl : document.body;
       var toastEl = document.getElementById('chatActionToast');
       if (!toastEl) {
         toastEl = document.createElement('div');
         toastEl.id = 'chatActionToast';
         toastEl.className = 'chat-action-toast';
-        document.body.appendChild(toastEl);
+      }
+      if (toastEl.parentNode !== hostEl) {
+        hostEl.appendChild(toastEl);
+      }
+      if (chatEl) {
+        if (isDesktopHost) {
+          var desktopBottomInset = Math.max(12, hostEl.clientHeight - (chatEl.offsetTop + chatEl.offsetHeight) + 12);
+          toastEl.style.bottom = desktopBottomInset + 'px';
+        } else {
+          var chatRect = chatEl.getBoundingClientRect();
+          var webBottomInset = Math.max(12, Math.round(window.innerHeight - chatRect.bottom + 12));
+          toastEl.style.bottom = webBottomInset + 'px';
+        }
       }
       toastEl.textContent = String(msg);
       toastEl.classList.add('show');
@@ -569,43 +584,6 @@
         return Promise.resolve(Boolean(ok));
       } catch (e) {
         return Promise.resolve(false);
-      }
-    }
-
-    async function pinItemToLongTermMemory(itemMeta) {
-      var cfg = getConfig();
-      if (!cfg.token) {
-        openSettings();
-        return;
-      }
-      try {
-        var payload = {
-          uid: cfg.uid,
-          kind: itemMeta.kind === 'reaction' ? 'reaction' : 'message',
-          role: itemMeta.role === 'user' ? 'user' : 'bot',
-          text: String(itemMeta.text || '').slice(0, 400),
-          ts: itemMeta.ts || Date.now()
-        };
-        if (itemMeta.kind === 'reaction' && itemMeta.reaction) {
-          payload.app_identity = itemMeta.reaction.app_identity || '';
-          payload.summary = itemMeta.reaction.summary || '';
-        }
-        var res = await fetch('/v1/pet/memory/pin', {
-          method: 'POST',
-          headers: {
-            'Authorization': 'Bearer ' + cfg.token,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(payload)
-        });
-        var data = await res.json();
-        if (data && data.ok) {
-          showChatToast('📌 已寫入長期記憶');
-        } else {
-          showChatToast('⚠️ 寫入記憶失敗：' + ((data && data.error) || '未知錯誤'));
-        }
-      } catch (e) {
-        showChatToast('⚠️ 寫入記憶失敗');
       }
     }
 
@@ -696,10 +674,6 @@
               showChatToast(ok ? '📋 已複製文字' : '⚠️ 複製失敗');
             });
           });
-
-          addAction('📌 記住呢句', function () {
-            pinItemToLongTermMemory(itemMeta);
-          });
         }
 
         if (itemMeta.kind === 'reaction' && itemMeta.contextPanelEl) {
@@ -722,11 +696,25 @@
           });
         }
 
-        wrap.appendChild(menu);
+        bubble.appendChild(menu);
         if (chatEl) {
           var chatRect = chatEl.getBoundingClientRect();
-          var bubbleRect = bubble.getBoundingClientRect();
-          if (bubbleRect.bottom + 170 > chatRect.bottom) {
+          var triggerRect = trigger.getBoundingClientRect();
+          var menuRect = menu.getBoundingClientRect();
+
+          // 水平保護：預設靠右對齊 trigger (⌄)；若較窄的 bot 氣泡令選單超出 #chat 左邊界，改靠左對齊
+          if (menuRect.left < chatRect.left + 8) {
+            menu.classList.add('align-left');
+            menuRect = menu.getBoundingClientRect();
+            if (menuRect.right > chatRect.right - 8) {
+              menu.classList.remove('align-left');
+            }
+          }
+
+          // 垂直翻轉：以 trigger 實際位置（而非整個 bubble 底部）計算上下可用空間
+          var spaceBelow = chatRect.bottom - triggerRect.bottom - 8;
+          var spaceAbove = triggerRect.top - chatRect.top - 8;
+          if (menuRect.height > spaceBelow && spaceAbove > spaceBelow) {
             menu.classList.add('flip-up');
           }
         }
