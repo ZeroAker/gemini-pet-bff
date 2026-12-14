@@ -59,6 +59,12 @@ export interface QuotedReactionRef {
   visible_evidence?: string[];
 }
 
+export interface QuotedMessageRef {
+  role: 'user' | 'bot';
+  text: string;
+  ts?: number;
+}
+
 export interface ScreenReactionRecord {
   id: string;
   ts: number;
@@ -121,6 +127,7 @@ export interface InteractRequest {
   };
   quoted_reaction_id?: string;
   quoted_reaction?: Partial<QuotedReactionRef>;
+  quoted_message?: Partial<QuotedMessageRef>;
   screen_context?: ScreenContextPayload;
   style_override?: PetStyleOverride;
   capabilities?: {
@@ -187,6 +194,7 @@ export interface ChatTurn {
   ts?: number;
   meta?: string;
   quoted_reaction?: QuotedReactionRef;
+  quoted_message?: QuotedMessageRef;
 }
 
 export interface TodoItem {

@@ -20,6 +20,7 @@ import type {
   LocalActionResult,
   PetState,
   PetStyleOverride,
+  QuotedMessageRef,
   QuotedReactionRef,
   ScreenContextPayload,
   ScreenReactionRecord,
@@ -114,6 +115,21 @@ function resolveQuotedReaction(
   };
 }
 
+function sanitizeQuotedMessage(raw: unknown): QuotedMessageRef | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const src = raw as Record<string, unknown>;
+  const text = typeof src.text === 'string' ? src.text.trim().slice(0, 240) : '';
+  if (!text) return undefined;
+  const role: 'user' | 'bot' = src.role === 'user' ? 'user' : 'bot';
+  const rawTs = Number(src.ts);
+  const ts = Number.isFinite(rawTs) && rawTs > 0 ? Math.round(rawTs) : undefined;
+  return {
+    role,
+    text,
+    ...(ts ? { ts } : {}),
+  };
+}
+
 async function finalizePetInteractReply(params: {
   c: Context<{ Bindings: Env }>;
   userId: string;
@@ -121,6 +137,7 @@ async function finalizePetInteractReply(params: {
   rawContent: string;
   userStickerId?: string;
   quotedReaction?: QuotedReactionRef;
+  quotedMessage?: QuotedMessageRef;
   state: PetState;
   outcome: Extract<AgentTurnOutcome, { kind: 'completed' }>;
   stateSvc: StateService;
@@ -133,6 +150,7 @@ async function finalizePetInteractReply(params: {
     rawContent,
     userStickerId,
     quotedReaction,
+    quotedMessage,
     state,
     outcome,
     stateSvc,
@@ -180,6 +198,7 @@ async function finalizePetInteractReply(params: {
         reply: quotedReaction.reply,
       }
     : undefined;
+  const storedQuotedMsg: QuotedMessageRef | undefined = !storedQuote && quotedMessage ? quotedMessage : undefined;
 
   const newTurns = [
     {
@@ -188,6 +207,7 @@ async function finalizePetInteractReply(params: {
       sticker: userStickerId,
       ts: nowMs,
       ...(storedQuote ? { quoted_reaction: storedQuote } : {}),
+      ...(storedQuotedMsg ? { quoted_message: storedQuotedMsg } : {}),
     },
     {
       role: 'assistant' as const,
@@ -202,7 +222,9 @@ async function finalizePetInteractReply(params: {
   const botReadableTurn = `${botStickerItem ? `[傳送貼圖：${botStickerItem.label}] ` : ''}${outcome.reply}`.trim();
   const dreamUserTurn = quotedReaction
     ? `[引用桌面反應 @${formatHongKongHm(quotedReaction.ts)}｜${quotedReaction.app_identity}${quotedReaction.summary ? `：${quotedReaction.summary.slice(0, 90)}` : ''}｜桌寵當時講過：「${quotedReaction.reply}」] 主人回覆：${userReadableTurn}`
-    : userReadableTurn;
+    : storedQuotedMsg
+      ? `[引用${storedQuotedMsg.role === 'user' ? '主人之前' : '桌寵之前'}說過：「${storedQuotedMsg.text.slice(0, 100)}」] 主人回覆：${userReadableTurn}`
+      : userReadableTurn;
 
   const backgroundTasks: Promise<unknown>[] = [
     stateSvc.registerActiveUser(userId),
@@ -229,6 +251,7 @@ async function finalizePetInteractReply(params: {
     action: { emotion: outcome.emotion },
     pet_state: nextState,
     quoted_reaction: storedQuote || null,
+    quoted_message: storedQuotedMsg || null,
     meta: outcome.meta,
   });
 }
@@ -285,6 +308,7 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
     ]);
 
     const quotedReaction = resolveQuotedReaction(body, recentReactions);
+    const quotedMessage = quotedReaction ? undefined : sanitizeQuotedMessage(body.quoted_message);
     const dailyReactionSummary = buildDailyReactionSummaryForPrompt(recentReactions);
     const screenContext = isDesktopClient ? sanitizeScreenContext(body.screen_context) : undefined;
     const styleOverride = isDesktopClient ? sanitizeStyleOverride(body.style_override) : undefined;
@@ -303,6 +327,7 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
       dreamProfile,
       skills,
       quotedReaction,
+      quotedMessage,
       dailyReactionSummary,
       screenContext,
       styleOverride,
@@ -328,6 +353,7 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
       rawContent,
       userStickerId,
       quotedReaction,
+      quotedMessage,
       state,
       outcome,
       stateSvc,

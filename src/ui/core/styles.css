@@ -552,11 +552,16 @@
       flex-direction: column;
       gap: 12px;
     }
-    .msg { max-width: 84%; display: flex; flex-direction: column; gap: 4px; }
+    .msg { max-width: 84%; display: flex; flex-direction: column; gap: 4px; position: relative; }
     .msg.user { align-self: flex-end; align-items: flex-end; }
     .msg.bot { align-self: flex-start; align-items: flex-start; }
+    .msg.quote-highlight .bubble {
+      box-shadow: 0 0 0 2px #a29bfe, 0 0 18px rgba(162, 155, 254, 0.55) !important;
+      transition: box-shadow 0.25s ease;
+    }
     .bubble {
-      padding: 10px 14px;
+      position: relative;
+      padding: 10px 28px 10px 14px;
       border-radius: 16px;
       font-size: 15px;
       line-height: 1.5;
@@ -565,6 +570,167 @@
       flex-direction: column;
       gap: 4px;
       min-width: 60px;
+    }
+    .msg.reaction .bubble {
+      background: linear-gradient(135deg, rgba(28, 34, 58, 0.96), rgba(21, 28, 48, 0.96));
+      border: 1px solid rgba(138, 128, 255, 0.45);
+      box-shadow: 0 4px 14px rgba(15, 20, 40, 0.35);
+    }
+    .reaction-bubble-header {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: #a9b4dc;
+      margin-bottom: 2px;
+      padding-right: 4px;
+    }
+    .reaction-bubble-tag {
+      background: rgba(138, 128, 255, 0.2);
+      color: #c9c3ff;
+      padding: 1px 7px;
+      border-radius: 99px;
+      font-weight: 600;
+      font-size: 10.5px;
+    }
+    .reaction-bubble-engaged {
+      background: rgba(0, 184, 148, 0.18);
+      color: #55efc4;
+      padding: 1px 6px;
+      border-radius: 99px;
+      font-size: 10px;
+    }
+    .reaction-context-panel {
+      margin-top: 4px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: rgba(10, 13, 24, 0.55);
+      border: 1px solid rgba(138, 128, 255, 0.25);
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: #b7c2e6;
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .reaction-context-panel.open {
+      display: flex;
+    }
+    .reaction-context-kws {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .reaction-context-kw {
+      background: rgba(255, 255, 255, 0.08);
+      color: #d6dcf5;
+      padding: 1px 6px;
+      border-radius: 99px;
+      font-size: 10px;
+    }
+    .msg-menu-trigger {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 22px;
+      height: 22px;
+      border: none;
+      border-radius: 99px;
+      background: rgba(12, 15, 26, 0.42);
+      color: rgba(255, 255, 255, 0.85);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 12px;
+      line-height: 1;
+      opacity: 0;
+      transition: opacity 0.14s ease, background 0.14s ease, transform 0.14s ease;
+      z-index: 3;
+      padding: 0;
+    }
+    .msg:hover .msg-menu-trigger,
+    .msg.menu-open .msg-menu-trigger,
+    .msg-menu-trigger:focus-visible {
+      opacity: 1;
+    }
+    .msg-menu-trigger:hover {
+      background: rgba(108, 92, 231, 0.78);
+      color: #ffffff;
+    }
+    @media (hover: none) {
+      .msg-menu-trigger {
+        opacity: 0.65;
+      }
+    }
+    .msg-dropdown-menu {
+      position: absolute;
+      top: 30px;
+      right: 4px;
+      min-width: 148px;
+      background: #181d30;
+      border: 1px solid #354066;
+      border-radius: 11px;
+      padding: 4px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      z-index: 40;
+      animation: msgMenuFade 0.12s ease-out;
+    }
+    .msg.bot .msg-dropdown-menu {
+      right: auto;
+      left: 4px;
+    }
+    .msg-dropdown-menu.flip-up {
+      top: auto;
+      bottom: calc(100% - 4px);
+    }
+    @keyframes msgMenuFade {
+      from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .msg-dropdown-item {
+      border: none;
+      background: transparent;
+      color: #e6ebff;
+      font-size: 12.5px;
+      text-align: left;
+      padding: 7px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+      transition: background 0.12s ease, color 0.12s ease;
+    }
+    .msg-dropdown-item:hover {
+      background: rgba(124, 111, 247, 0.24);
+      color: #ffffff;
+    }
+    .chat-action-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 84px;
+      transform: translateX(-50%) translateY(8px);
+      background: rgba(20, 25, 42, 0.96);
+      border: 1px solid rgba(162, 155, 254, 0.55);
+      color: #f4f6ff;
+      padding: 7px 14px;
+      border-radius: 99px;
+      font-size: 12.5px;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      z-index: 9999;
+    }
+    .chat-action-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
     }
     .bubble.has-time { padding-bottom: 7px; }
     .bubble-text {
@@ -756,6 +922,12 @@
       opacity: 0.55;
       cursor: not-allowed;
     }
+    .quick-action-btn.screen-qa-btn.active {
+      border-color: #38bdf8;
+      background: rgba(56, 189, 248, 0.22);
+      color: #bae6fd;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+    }
     .quick-action-btn.refresh {
       margin-left: auto;
       border-color: #2f435a;
@@ -903,6 +1075,7 @@
     }
     .btn-sm.danger { color: #ff7675; border-color: #5c2b33; }
     .sticker-toggle-btn,
+    .reaction-toggle-btn,
     .screen-toggle-btn {
       width: 40px;
       height: 40px;
@@ -914,7 +1087,8 @@
       justify-content: center;
       flex-shrink: 0;
     }
-    .sticker-toggle-btn {
+    .sticker-toggle-btn,
+    .reaction-toggle-btn {
       display: inline-flex;
     }
     .reaction-quote-bar {
@@ -1052,6 +1226,12 @@
       margin-bottom: 6px;
       font-size: 11.5px;
       line-height: 1.38;
+    }
+    .bubble-quote-box.clickable {
+      cursor: pointer;
+    }
+    .bubble-quote-box.clickable:hover {
+      background: rgba(0, 0, 0, 0.32);
     }
     .msg.bot .bubble-quote-box {
       border-left-color: #a29bfe;
@@ -1268,6 +1448,8 @@
     body.mode-desktop .sticker-attach-bar,
     body.mode-desktop .reaction-drawer,
     body.mode-desktop .reaction-quote-bar,
+    body.mode-desktop .msg-menu-trigger,
+    body.mode-desktop .msg-dropdown-menu,
     body.mode-desktop .header-actions,
     body.mode-desktop .pet-bars-row,
     body.mode-desktop .pet-activity-badge,
@@ -1533,7 +1715,7 @@
       max-width: 88%;
     }
     body.mode-desktop .desktop-chat-bubble .bubble {
-      padding: 8px 12px;
+      padding: 8px 26px 8px 12px;
       font-size: 14px;
     }
     body.mode-desktop .desktop-chat-bubble .chat-sticker-img {
@@ -1549,8 +1731,11 @@
       flex: 1 1 0;
       min-width: 0;
       justify-content: center;
-      padding: 4px 6px;
-      font-size: 11.5px;
+      padding: 4px 4px;
+      font-size: 11px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     body.mode-desktop .desktop-chat-bubble .quick-action-btn .qa-text-full {
       display: none;
@@ -1578,6 +1763,7 @@
       font-size: 13.5px;
     }
     body.mode-desktop .desktop-chat-bubble .sticker-toggle-btn,
+    body.mode-desktop .desktop-chat-bubble .reaction-toggle-btn,
     body.mode-desktop .desktop-chat-bubble .screen-toggle-btn {
       width: 36px;
       height: 36px;
@@ -1589,7 +1775,8 @@
       justify-content: center;
       flex-shrink: 0;
     }
-    body.mode-desktop .screen-toggle-btn.active {
+    body.mode-desktop .screen-toggle-btn.active,
+    body.mode-desktop .quick-action-btn.screen-qa-btn.active {
       border-color: #38bdf8;
       background: rgba(56, 189, 248, 0.22);
       color: #bae6fd;

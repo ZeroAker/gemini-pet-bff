@@ -532,15 +532,346 @@
       return resultParts.join('');
     }
 
-    function renderMessage(role, text, metaText, timestamp, stickerObj, quotedReaction) {
+    var chatToastTimer = null;
+    function showChatToast(msg) {
+      if (!msg) return;
+      var toastEl = document.getElementById('chatActionToast');
+      if (!toastEl) {
+        toastEl = document.createElement('div');
+        toastEl.id = 'chatActionToast';
+        toastEl.className = 'chat-action-toast';
+        document.body.appendChild(toastEl);
+      }
+      toastEl.textContent = String(msg);
+      toastEl.classList.add('show');
+      if (chatToastTimer) clearTimeout(chatToastTimer);
+      chatToastTimer = setTimeout(function () {
+        toastEl.classList.remove('show');
+      }, 1900);
+    }
+
+    function copyTextToClipboard(text) {
+      var val = String(text || '');
+      if (!val) return Promise.resolve(false);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        return navigator.clipboard.writeText(val).then(function () { return true; }).catch(function () { return false; });
+      }
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = val;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return Promise.resolve(Boolean(ok));
+      } catch (e) {
+        return Promise.resolve(false);
+      }
+    }
+
+    async function pinItemToLongTermMemory(itemMeta) {
+      var cfg = getConfig();
+      if (!cfg.token) {
+        openSettings();
+        return;
+      }
+      try {
+        var payload = {
+          uid: cfg.uid,
+          kind: itemMeta.kind === 'reaction' ? 'reaction' : 'message',
+          role: itemMeta.role === 'user' ? 'user' : 'bot',
+          text: String(itemMeta.text || '').slice(0, 400),
+          ts: itemMeta.ts || Date.now()
+        };
+        if (itemMeta.kind === 'reaction' && itemMeta.reaction) {
+          payload.app_identity = itemMeta.reaction.app_identity || '';
+          payload.summary = itemMeta.reaction.summary || '';
+        }
+        var res = await fetch('/v1/pet/memory/pin', {
+          method: 'POST',
+          headers: {
+            'Authorization': 'Bearer ' + cfg.token,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(payload)
+        });
+        var data = await res.json();
+        if (data && data.ok) {
+          showChatToast('📌 已寫入長期記憶');
+        } else {
+          showChatToast('⚠️ 寫入記憶失敗：' + ((data && data.error) || '未知錯誤'));
+        }
+      } catch (e) {
+        showChatToast('⚠️ 寫入記憶失敗');
+      }
+    }
+
+    function closeAllMsgDropdowns() {
+      var openMenus = document.querySelectorAll('.msg-dropdown-menu');
+      for (var i = 0; i < openMenus.length; i++) {
+        openMenus[i].remove();
+      }
+      var openMsgs = document.querySelectorAll('.msg.menu-open');
+      for (var j = 0; j < openMsgs.length; j++) {
+        openMsgs[j].classList.remove('menu-open');
+      }
+    }
+
+    function scrollToQuotedTarget(reactionId, msgTs) {
+      if (!chatEl) return;
+      var target = null;
+      if (reactionId) {
+        target = chatEl.querySelector('.msg[data-reaction-id="' + String(reactionId).replace(/"/g, '') + '"]');
+      }
+      if (!target && msgTs) {
+        target = chatEl.querySelector('.msg[data-msg-ts="' + String(msgTs).replace(/"/g, '') + '"]');
+      }
+      if (!target) return;
+      try {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch (e) {
+        target.scrollIntoView();
+      }
+      target.classList.remove('quote-highlight');
+      void target.offsetWidth;
+      target.classList.add('quote-highlight');
+      setTimeout(function () {
+        target.classList.remove('quote-highlight');
+      }, 1700);
+    }
+
+    function attachBubbleDropdownMenu(wrap, bubble, itemMeta) {
+      if (!wrap || !bubble || !itemMeta) return;
+      var trigger = document.createElement('button');
+      trigger.type = 'button';
+      trigger.className = 'msg-menu-trigger';
+      trigger.title = '訊息選單';
+      trigger.setAttribute('aria-label', '訊息選單');
+      trigger.textContent = '⌄';
+
+      trigger.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var alreadyOpen = wrap.classList.contains('menu-open');
+        closeAllMsgDropdowns();
+        if (alreadyOpen) return;
+
+        wrap.classList.add('menu-open');
+        var menu = document.createElement('div');
+        menu.className = 'msg-dropdown-menu';
+        menu.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+        });
+
+        var addAction = function (label, handler) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'msg-dropdown-item';
+          btn.textContent = label;
+          btn.onclick = function () {
+            closeAllMsgDropdowns();
+            handler();
+          };
+          menu.appendChild(btn);
+        };
+
+        addAction('↩️ 回覆', function () {
+          markUserActivity();
+          if (itemMeta.kind === 'reaction' && itemMeta.reaction) {
+            setPendingQuotedReaction(itemMeta.reaction);
+          } else {
+            setPendingQuotedMessage({
+              role: itemMeta.role === 'user' ? 'user' : 'bot',
+              text: itemMeta.text || '',
+              ts: itemMeta.ts || Date.now()
+            });
+          }
+        });
+
+        if (itemMeta.text) {
+          addAction('📋 複製文字', function () {
+            copyTextToClipboard(itemMeta.text).then(function (ok) {
+              showChatToast(ok ? '📋 已複製文字' : '⚠️ 複製失敗');
+            });
+          });
+
+          addAction('📌 記住呢句', function () {
+            pinItemToLongTermMemory(itemMeta);
+          });
+        }
+
+        if (itemMeta.kind === 'reaction' && itemMeta.contextPanelEl) {
+          var isCtxOpen = itemMeta.contextPanelEl.classList.contains('open');
+          addAction(isCtxOpen ? '🙈 收起畫面摘要' : '🔍 睇畫面摘要', function () {
+            itemMeta.contextPanelEl.classList.toggle('open');
+          });
+        }
+
+        if (itemMeta.kind === 'message' && itemMeta.role === 'bot' && itemMeta.text && !sendBtn.disabled) {
+          addAction('🔄 講清楚啲', function () {
+            markUserActivity();
+            setPendingQuotedMessage({
+              role: 'bot',
+              text: itemMeta.text,
+              ts: itemMeta.ts || Date.now()
+            });
+            inputEl.value = '可以再講詳細啲，或者換個方式解釋下嗎？';
+            sendMessage();
+          });
+        }
+
+        wrap.appendChild(menu);
+        if (chatEl) {
+          var chatRect = chatEl.getBoundingClientRect();
+          var bubbleRect = bubble.getBoundingClientRect();
+          if (bubbleRect.bottom + 170 > chatRect.bottom) {
+            menu.classList.add('flip-up');
+          }
+        }
+      });
+
+      bubble.appendChild(trigger);
+    }
+
+    function renderReactionInChat(rx) {
+      if (!rx || typeof rx.reply !== 'string' || !rx.reply.trim()) return null;
+      var rxId = String(rx.id || ('rx_' + (rx.ts || Date.now())));
+      if (chatEl && chatEl.querySelector('.msg[data-reaction-id="' + rxId.replace(/"/g, '') + '"]')) {
+        return null;
+      }
+
+      var wrap = document.createElement('div');
+      wrap.className = 'msg bot reaction';
+      wrap.setAttribute('data-reaction-id', rxId);
+      if (rx.ts) wrap.setAttribute('data-msg-ts', String(rx.ts));
+
+      var hasSticker = Boolean(rx.sticker && rx.sticker.url);
+      if (hasSticker) {
+        wrap.appendChild(buildStickerNode(rx.sticker));
+      }
+
+      var bubble = document.createElement('div');
+      bubble.className = 'bubble';
+
+      var headerEl = document.createElement('div');
+      headerEl.className = 'reaction-bubble-header';
+      var iconSpan = document.createElement('span');
+      iconSpan.textContent = '👀 桌面反應';
+      headerEl.appendChild(iconSpan);
+
+      var tagSpan = document.createElement('span');
+      tagSpan.className = 'reaction-bubble-tag';
+      tagSpan.textContent = rx.app_identity || rx.app_title || '電腦畫面';
+      headerEl.appendChild(tagSpan);
+
+      if (rx.user_engaged) {
+        var engSpan = document.createElement('span');
+        engSpan.className = 'reaction-bubble-engaged';
+        engSpan.textContent = '已回覆' + (rx.reply_count > 1 ? (' ×' + rx.reply_count) : '');
+        headerEl.appendChild(engSpan);
+      }
+      bubble.appendChild(headerEl);
+
+      var textEl = document.createElement('div');
+      textEl.className = 'bubble-text';
+      textEl.innerHTML = renderMarkdownSafe(rx.reply);
+      bubble.appendChild(textEl);
+
+      var contextPanel = null;
+      var hasSummary = typeof rx.summary === 'string' && rx.summary.trim().length > 0;
+      var kws = Array.isArray(rx.keywords) ? rx.keywords.filter(Boolean) : [];
+      if (hasSummary || kws.length > 0) {
+        contextPanel = document.createElement('div');
+        contextPanel.className = 'reaction-context-panel';
+        if (hasSummary) {
+          var sumNode = document.createElement('div');
+          sumNode.textContent = '畫面摘要：' + rx.summary.trim();
+          contextPanel.appendChild(sumNode);
+        }
+        if (kws.length > 0) {
+          var kwRow = document.createElement('div');
+          kwRow.className = 'reaction-context-kws';
+          kws.forEach(function (kw) {
+            var pill = document.createElement('span');
+            pill.className = 'reaction-context-kw';
+            pill.textContent = '#' + kw;
+            kwRow.appendChild(pill);
+          });
+          contextPanel.appendChild(kwRow);
+        }
+        bubble.appendChild(contextPanel);
+      }
+
+      var timeStr = formatTime(rx.ts);
+      if (timeStr) {
+        bubble.classList.add('has-time');
+        var timeEl = document.createElement('div');
+        timeEl.className = 'bubble-time';
+        timeEl.textContent = timeStr;
+        bubble.appendChild(timeEl);
+      }
+
+      attachBubbleDropdownMenu(wrap, bubble, {
+        kind: 'reaction',
+        role: 'bot',
+        text: rx.reply,
+        ts: rx.ts || Date.now(),
+        reaction: rx,
+        contextPanelEl: contextPanel
+      });
+
+      wrap.appendChild(bubble);
+      chatEl.appendChild(wrap);
+      return wrap;
+    }
+
+    function appendLiveReactionToChat(rx) {
+      if (!rx || typeof rx.reply !== 'string' || !rx.reply.trim()) return;
+      var rxId = String(rx.id || ('rx_' + (rx.ts || Date.now())));
+      var existsInCache = cachedRecentReactions.some(function (item) { return item && item.id === rxId; });
+      if (!existsInCache) {
+        cachedRecentReactions.unshift({
+          id: rxId,
+          ts: Number(rx.ts) || Date.now(),
+          source: rx.source || 'local',
+          app_identity: rx.app_identity || rx.app_title || '電腦畫面',
+          app_title: rx.app_title || '',
+          summary: rx.summary || '',
+          keywords: Array.isArray(rx.keywords) ? rx.keywords : [],
+          reply: rx.reply.trim(),
+          emotion: rx.emotion || 'caring',
+          sticker: rx.sticker || null,
+          user_engaged: false,
+          reply_count: 0
+        });
+        if (cachedRecentReactions.length > 40) {
+          cachedRecentReactions = cachedRecentReactions.slice(0, 40);
+        }
+      }
+      var nearBottom = !chatEl || (chatEl.scrollHeight - chatEl.scrollTop - chatEl.clientHeight < 120);
+      var node = renderReactionInChat(rx);
+      if (node && nearBottom && chatEl) {
+        chatEl.scrollTop = chatEl.scrollHeight;
+      }
+    }
+    window.appendLiveReactionToChat = appendLiveReactionToChat;
+
+    function renderMessage(role, text, metaText, timestamp, stickerObj, quotedReaction, quotedMessage) {
       if (isProactiveTriggerPromptMessage(role, text)) {
         return null;
       }
       var wrap = document.createElement('div');
       wrap.className = 'msg ' + role;
+      if (timestamp) {
+        wrap.setAttribute('data-msg-ts', String(timestamp));
+      }
       var hasText = typeof text === 'string' && text.length > 0;
       var hasSticker = Boolean(stickerObj && stickerObj.url);
-      var hasQuote = Boolean(quotedReaction && typeof quotedReaction.reply === 'string' && quotedReaction.reply.trim());
+      var hasQuotedRx = Boolean(quotedReaction && typeof quotedReaction.reply === 'string' && quotedReaction.reply.trim());
+      var hasQuotedMsg = Boolean(!hasQuotedRx && quotedMessage && typeof quotedMessage.text === 'string' && quotedMessage.text.trim());
+      var hasQuote = hasQuotedRx || hasQuotedMsg;
       var timeStr = formatTime(timestamp);
 
       if (hasSticker) {
@@ -558,9 +889,9 @@
         var bubble = document.createElement('div');
         bubble.className = 'bubble';
 
-        if (hasQuote) {
+        if (hasQuotedRx) {
           var quoteBox = document.createElement('div');
-          quoteBox.className = 'bubble-quote-box';
+          quoteBox.className = 'bubble-quote-box clickable';
           var quoteMeta = document.createElement('div');
           quoteMeta.className = 'bubble-quote-meta';
           var quoteTimeStr = formatTime(quotedReaction.ts);
@@ -571,7 +902,27 @@
           quoteReplyEl.textContent = quotedReaction.reply;
           quoteBox.appendChild(quoteMeta);
           quoteBox.appendChild(quoteReplyEl);
+          quoteBox.onclick = function () {
+            scrollToQuotedTarget(quotedReaction.id, quotedReaction.ts);
+          };
           bubble.appendChild(quoteBox);
+        } else if (hasQuotedMsg) {
+          var msgQuoteBox = document.createElement('div');
+          msgQuoteBox.className = 'bubble-quote-box clickable';
+          var msgQuoteMeta = document.createElement('div');
+          msgQuoteMeta.className = 'bubble-quote-meta';
+          var mqTimeStr = formatTime(quotedMessage.ts);
+          var mqWho = quotedMessage.role === 'user' ? '自己' : '桌寵';
+          msgQuoteMeta.textContent = '↩️ ' + mqWho + (mqTimeStr ? (' · ' + mqTimeStr) : '');
+          var msgQuoteText = document.createElement('div');
+          msgQuoteText.className = 'bubble-quote-reply';
+          msgQuoteText.textContent = quotedMessage.text;
+          msgQuoteBox.appendChild(msgQuoteMeta);
+          msgQuoteBox.appendChild(msgQuoteText);
+          msgQuoteBox.onclick = function () {
+            scrollToQuotedTarget('', quotedMessage.ts);
+          };
+          bubble.appendChild(msgQuoteBox);
         }
 
         if (hasText || !hasSticker) {
@@ -587,6 +938,15 @@
           timeEl.className = 'bubble-time';
           timeEl.textContent = timeStr;
           bubble.appendChild(timeEl);
+        }
+
+        if (timestamp !== null && hasText) {
+          attachBubbleDropdownMenu(wrap, bubble, {
+            kind: 'message',
+            role: role === 'user' ? 'user' : 'bot',
+            text: text,
+            ts: timestamp
+          });
         }
 
         wrap.appendChild(bubble);
@@ -627,8 +987,9 @@
       modalEl.classList.remove('open');
     };
 
-    // Unified Modal UX: click backdrop or press Esc to close any open modal cleanly
+    // Unified Modal & Message Dropdown UX: click outside or press Esc to close cleanly
     document.addEventListener('click', function (e) {
+      closeAllMsgDropdowns();
       var target = e.target;
       if (target && target.classList && target.classList.contains('modal') && target.classList.contains('open')) {
         var closeBtn = target.querySelector('.modal-close-min-btn');
@@ -641,6 +1002,7 @@
     });
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;
+      closeAllMsgDropdowns();
       var openModals = document.querySelectorAll('.modal.open');
       if (!openModals || openModals.length === 0) return;
       var topModal = openModals[openModals.length - 1];
@@ -784,10 +1146,58 @@
     }
 
     var lastSyncedActiveAt = '';
+    var lastSyncedReactionTs = 0;
     var isSyncingHistory = false;
     var hasCompletedInitialHistorySync = false;
 
     var lastKnownSyncedBotKey = '';
+
+    function renderMergedChatTimeline(chatItems, reactionItems) {
+      if (!chatEl) return;
+      var timeline = [];
+      (chatItems || []).forEach(function (item, idx) {
+        timeline.push({
+          kind: 'message',
+          sortTs: Number(item.time) || idx,
+          order: idx,
+          item: item
+        });
+      });
+      var baseIdx = (chatItems || []).length;
+      (reactionItems || []).forEach(function (rx, idx) {
+        if (!rx || !rx.reply) return;
+        timeline.push({
+          kind: 'reaction',
+          sortTs: Number(rx.ts) || 0,
+          order: baseIdx + idx,
+          item: rx
+        });
+      });
+      timeline.sort(function (a, b) {
+        if (a.sortTs !== b.sortTs) return a.sortTs - b.sortTs;
+        return a.order - b.order;
+      });
+
+      chatEl.innerHTML = '';
+      if (timeline.length === 0) {
+        isInitialHistoryHydrating = true;
+        renderMessage('bot', '嗨主人！點右上角「設定」填入你的連線 Token 後，就可以正式開始聊天或點「🎮 餵食與遊戲」陪我玩囉！', '', Date.now());
+        isInitialHistoryHydrating = false;
+        return;
+      }
+
+      isInitialHistoryHydrating = true;
+      timeline.forEach(function (entry) {
+        if (entry.kind === 'reaction') {
+          renderReactionInChat(entry.item);
+        } else {
+          var m = entry.item;
+          renderMessage(m.role, m.text, m.meta, m.time, m.sticker || null, m.quoted_reaction || null, m.quoted_message || null);
+        }
+      });
+      isInitialHistoryHydrating = false;
+      chatEl.scrollTop = chatEl.scrollHeight;
+    }
 
     async function syncChatHistory() {
       var cfg = getConfig();
@@ -804,10 +1214,23 @@
         }
         var prevKey = lastKnownSyncedBotKey || (prevLastBot ? ((prevLastBot.text || '') + '|' + (prevLastBot.time || '')) : '');
 
-        var res = await fetch('/v1/pet/history?uid=' + encodeURIComponent(cfg.uid), {
-          headers: { 'Authorization': 'Bearer ' + cfg.token }
-        });
-        var data = await res.json();
+        var authHeaders = { 'Authorization': 'Bearer ' + cfg.token };
+        var results = await Promise.all([
+          fetch('/v1/pet/history?uid=' + encodeURIComponent(cfg.uid), { headers: authHeaders }),
+          fetch('/v1/pet/reactions?uid=' + encodeURIComponent(cfg.uid) + '&hours=24&limit=30', { headers: authHeaders }).catch(function () { return null; })
+        ]);
+        var data = await results[0].json();
+        var rxData = null;
+        if (results[1] && results[1].ok) {
+          try { rxData = await results[1].json(); } catch (_rxErr) {}
+        }
+        if (rxData && rxData.ok && Array.isArray(rxData.reactions)) {
+          cachedRecentReactions = rxData.reactions;
+          if (rxData.reactions.length > 0 && Number(rxData.reactions[0].ts) > lastSyncedReactionTs) {
+            lastSyncedReactionTs = Number(rxData.reactions[0].ts);
+          }
+        }
+
         if (data && data.ok && Array.isArray(data.history)) {
           var filteredHistory = filterChatHistoryItems(data.history);
           saveLocalLog(filteredHistory);
@@ -834,20 +1257,9 @@
           hasCompletedInitialHistorySync = true;
 
           if (!sendBtn.disabled) {
-            chatEl.innerHTML = '';
-            if (filteredHistory.length === 0) {
-              isInitialHistoryHydrating = true;
-              renderMessage('bot', '嗨主人！點右上角「設定」填入你的連線 Token 後，就可以正式開始聊天或點「🎮 餵食與遊戲」陪我玩囉！', '', Date.now());
-              isInitialHistoryHydrating = false;
-            } else {
-              isInitialHistoryHydrating = true;
-              filteredHistory.forEach(function (item) {
-                renderMessage(item.role, item.text, item.meta, item.time, item.sticker || null, item.quoted_reaction || null);
-              });
-              isInitialHistoryHydrating = false;
-              if (!isInitialSync && prevKey && nextKey && nextKey !== prevKey && !isSameBotContent && window.DesktopAdapter && typeof window.DesktopAdapter.notifyBotMessage === 'function') {
-                window.DesktopAdapter.notifyBotMessage(nextLastBot.text, nextLastBot.sticker || null, nextKey);
-              }
+            renderMergedChatTimeline(filteredHistory, cachedRecentReactions);
+            if (!isInitialSync && prevKey && nextKey && nextKey !== prevKey && !isSameBotContent && window.DesktopAdapter && typeof window.DesktopAdapter.notifyBotMessage === 'function') {
+              window.DesktopAdapter.notifyBotMessage(nextLastBot.text, nextLastBot.sticker || null, nextKey);
             }
           }
           return true;
@@ -868,8 +1280,17 @@
         var data = await res.json();
         if (data && data.ok && data.pet_state) {
           var serverActiveAt = data.pet_state.last_active_at || '';
-          if (withFeedback || (serverActiveAt && serverActiveAt !== lastSyncedActiveAt) || !lastSyncedActiveAt) {
+          var serverReactionTs = Number(data.last_reaction_ts) || 0;
+          if (
+            withFeedback ||
+            (serverActiveAt && serverActiveAt !== lastSyncedActiveAt) ||
+            (serverReactionTs > lastSyncedReactionTs) ||
+            !lastSyncedActiveAt
+          ) {
             lastSyncedActiveAt = serverActiveAt || 'synced';
+            if (serverReactionTs > lastSyncedReactionTs) {
+              lastSyncedReactionTs = serverReactionTs;
+            }
             syncChatHistory();
           }
           var ext = data.pet_state.extra;
@@ -921,6 +1342,7 @@
     var closeReactionDrawerBtnEl = document.getElementById('closeReactionDrawerBtn');
 
     var pendingQuotedReaction = null;
+    var pendingQuotedMessage = null;
     var cachedRecentReactions = [];
 
     function formatReactionRelativeTime(ts) {
@@ -938,6 +1360,7 @@
 
     function clearPendingQuotedReaction() {
       pendingQuotedReaction = null;
+      pendingQuotedMessage = null;
       if (reactionQuoteBarEl) {
         reactionQuoteBarEl.style.display = 'none';
       }
@@ -948,6 +1371,7 @@
         clearPendingQuotedReaction();
         return;
       }
+      pendingQuotedMessage = null;
       pendingQuotedReaction = {
         id: String(rx.id || ('rx_inline_' + (rx.ts || Date.now()))),
         ts: Number(rx.ts) || Date.now(),
@@ -971,7 +1395,36 @@
       }
     }
 
+    function setPendingQuotedMessage(msg) {
+      if (!msg || typeof msg.text !== 'string' || !msg.text.trim()) {
+        clearPendingQuotedReaction();
+        return;
+      }
+      pendingQuotedReaction = null;
+      pendingQuotedMessage = {
+        role: msg.role === 'user' ? 'user' : 'bot',
+        text: msg.text.trim().slice(0, 240),
+        ts: Number(msg.ts) || Date.now()
+      };
+      if (reactionQuoteBarEl && reactionQuoteMetaEl && reactionQuoteTextEl) {
+        var who = pendingQuotedMessage.role === 'user' ? '自己' : '桌寵';
+        var hm = formatTime(pendingQuotedMessage.ts);
+        reactionQuoteMetaEl.textContent = '↩️ 回覆' + who + (hm ? (' · ' + hm) : '');
+        reactionQuoteTextEl.textContent = '「' + pendingQuotedMessage.text + '」';
+        reactionQuoteBarEl.style.display = 'flex';
+      }
+      if (reactionDrawerEl) {
+        reactionDrawerEl.style.display = 'none';
+      }
+      if (inputEl && !isMobileTouchDevice()) {
+        setTimeout(function () {
+          try { inputEl.focus(); } catch (e) {}
+        }, 40);
+      }
+    }
+
     window.setPendingQuotedReaction = setPendingQuotedReaction;
+    window.setPendingQuotedMessage = setPendingQuotedMessage;
     window.clearPendingQuotedReaction = clearPendingQuotedReaction;
 
     function renderReactionDrawerList(items) {
@@ -1081,7 +1534,7 @@
     }
 
     // ==================== [CHAT_API] ====================
-    async function sendInteractionRequest(contentText, contextLabel, stickerId, screenContext, quotedReaction) {
+    async function sendInteractionRequest(contentText, contextLabel, stickerId, screenContext, quotedReaction, quotedMessage) {
       var cfg = getConfig();
       var inputPayload = {
         type: stickerId ? 'sticker' : 'text',
@@ -1119,6 +1572,12 @@
           app_identity: quotedReaction.app_identity,
           reply: quotedReaction.reply,
           summary: quotedReaction.summary || ''
+        };
+      } else if (quotedMessage && quotedMessage.text) {
+        requestPayload.quoted_message = {
+          role: quotedMessage.role === 'user' ? 'user' : 'bot',
+          text: quotedMessage.text,
+          ts: quotedMessage.ts
         };
       }
       if (desktopActionsCap) {
@@ -1174,6 +1633,7 @@
       var text = inputEl.value.trim();
       var chosenSticker = overrideStickerObj || pendingAttachedSticker || null;
       var chosenQuote = pendingQuotedReaction ? Object.assign({}, pendingQuotedReaction) : null;
+      var chosenQuotedMsg = (!chosenQuote && pendingQuotedMessage) ? Object.assign({}, pendingQuotedMessage) : null;
       if (!text && !chosenSticker) return;
 
       var cfg = getConfig();
@@ -1207,6 +1667,13 @@
             reply: chosenQuote.reply
           }
         : null;
+      var userQuotedMsgLog = chosenQuotedMsg
+        ? {
+            role: chosenQuotedMsg.role,
+            text: chosenQuotedMsg.text,
+            ts: chosenQuotedMsg.ts
+          }
+        : null;
       if (!isProactiveTriggerPromptMessage('user', text)) {
         var log = loadLocalLog();
         log.push({
@@ -1215,10 +1682,11 @@
           meta: '',
           time: userTime,
           sticker: userStickerLog,
-          quoted_reaction: userQuoteLog
+          quoted_reaction: userQuoteLog,
+          quoted_message: userQuotedMsgLog
         });
         saveLocalLog(log);
-        renderMessage('user', text, '', userTime, userStickerLog, userQuoteLog);
+        renderMessage('user', text, '', userTime, userStickerLog, userQuoteLog, userQuotedMsgLog);
       }
 
       var loadingEl = renderMessage('bot', '思考中...', '', null);
@@ -1260,7 +1728,8 @@
           'PWA 專屬介面',
           chosenSticker ? chosenSticker.id : '',
           attachedScreenContext,
-          chosenQuote
+          chosenQuote,
+          chosenQuotedMsg
         );
 
         var resumeRound = 0;
@@ -1653,7 +2122,7 @@
     } else {
       isInitialHistoryHydrating = true;
       initialLog.forEach(function (item) {
-        renderMessage(item.role, item.text, item.meta, item.time, item.sticker || null, item.quoted_reaction || null);
+        renderMessage(item.role, item.text, item.meta, item.time, item.sticker || null, item.quoted_reaction || null, item.quoted_message || null);
       });
       isInitialHistoryHydrating = false;
     }

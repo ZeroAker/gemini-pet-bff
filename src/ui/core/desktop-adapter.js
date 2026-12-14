@@ -857,6 +857,10 @@
         if (!screenAttachBtnEl) return;
         var activeModel = (cachedVisionConfig && cachedVisionConfig.model) || 'qwen3.5:9b';
         screenAttachBtnEl.classList.toggle('active', screenAttachActive);
+        var fullLabel = screenAttachBtnEl.querySelector('.qa-text-full');
+        var compactLabel = screenAttachBtnEl.querySelector('.qa-text-compact');
+        if (fullLabel) fullLabel.textContent = screenAttachActive ? ' 睇畫面中' : ' 睇畫面';
+        if (compactLabel) compactLabel.textContent = screenAttachActive ? ' 畫面中' : ' 睇畫面';
         screenAttachBtnEl.title = screenAttachActive
           ? '已啟用：下一則訊息將附帶目前電腦畫面（點擊取消）'
           : '附帶目前電腦畫面（本機 Ollama ' + activeModel + ' 轉文字）';
@@ -1118,10 +1122,19 @@
             var bubbleReactionMeta = {
               id: reactionId,
               ts: reactionTs,
+              source: chosenReactionModel === 'local' ? 'local' : 'cloud',
               app_identity: reactionAppIdentity,
+              app_title: String(candidate.app_title || '').slice(0, 120),
               summary: reactionSummary,
-              reply: String(data.reply || '').slice(0, 140)
+              keywords: Array.isArray(candidate.keywords) ? candidate.keywords.slice(0, 5) : [],
+              reply: String(data.reply || '').slice(0, 140),
+              emotion: data.emotion || 'caring',
+              sticker: data.sticker || null
             };
+
+            if (typeof window.appendLiveReactionToChat === 'function') {
+              window.appendLiveReactionToChat(bubbleReactionMeta);
+            }
 
             recentScreenMemoryLog.push({
               ts: reactionTs,

@@ -20,6 +20,7 @@ import type {
   PetStyleOverride,
   PetEmotion,
   PetStructuredReply,
+  QuotedMessageRef,
   QuotedReactionRef,
   RouteDecision,
   ScreenContextPayload,
@@ -346,6 +347,7 @@ export class GeminiService {
     skills?: Record<string, PetSkill>;
     userStickerId?: string;
     quotedReaction?: QuotedReactionRef;
+    quotedMessage?: QuotedMessageRef;
     dailyReactionSummary?: string;
     screenContext?: ScreenContextPayload;
     styleOverride?: PetStyleOverride;
@@ -466,7 +468,9 @@ export class GeminiService {
       const stTag = st ? `[傳送貼圖「${st.label}」] ` : '';
       const quoteTag = t.quoted_reaction
         ? `[引用反應「${t.quoted_reaction.reply.slice(0, 40)}」] `
-        : '';
+        : t.quoted_message
+          ? `[引用${t.quoted_message.role === 'user' ? '自己' : '桌寵'}「${t.quoted_message.text.slice(0, 40)}」] `
+          : '';
       const rawContent = t.content || '';
       const content = rawContent.length > 300 ? `${rawContent.slice(0, 260)}...(已略)` : rawContent;
       return `${roleName}：${quoteTag}${stTag}${content}`.trim();
@@ -500,6 +504,18 @@ export class GeminiService {
         `時間：${hmLabel}（${ageLabel}）｜來源：${qr.app_identity}`,
         `你當時講過：「${qr.reply}」${sumPart}${evPart}`,
         `語境提示：${temporalRule}`,
+        '',
+        '',
+      ].join('\n');
+    } else if (params.quotedMessage) {
+      const qm = params.quotedMessage;
+      const speaker = qm.role === 'user' ? '主人自己之前講過' : '你（桌寵）之前講過';
+      const timeHint = typeof qm.ts === 'number' && qm.ts > 0 ? `（${formatHongKongHm(qm.ts)}）` : '';
+      quotedReactionBlock = [
+        '【主人引用咗對話中嘅特定一句訊息嚟回覆】',
+        `來源：${speaker}${timeHint}`,
+        `被引用原文：「${qm.text}」`,
+        '請直接針對被引用嗰句嘅上下文回覆主人。',
         '',
         '',
       ].join('\n');
