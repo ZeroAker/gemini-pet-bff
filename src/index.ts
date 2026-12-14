@@ -11,7 +11,7 @@ import {
 import { getBotStickerById, getStickerById, getUserStickers, STICKER_PACK_VERSION, toStickerPayload } from './plugins/stickers';
 import { handlePetInteract, handlePetInteractResume } from './routes/pet-interact';
 import { GameVisionService, GeminiService, StateService } from './services';
-import type { Env, PetState } from './types';
+import type { Env, PetEmotion, PetState, ScreenReactionRecord } from './types';
 import { CHAT_HTML } from './ui';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -132,6 +132,7 @@ app.use('/v1/pet/*', requireBffAuth);
 // 桌面專屬端點強制鎖定只限授權 Desktop Client
 app.use('/v1/pet/interact/resume', requireDesktopClient);
 app.use('/v1/pet/screen-react', requireDesktopClient);
+app.use('/v1/pet/reactions/log', requireDesktopClient);
 app.use('/v1/pet/atlas/*', requireDesktopClient);
 app.use('/v1/pet/samples/*', requireDesktopClient);
 app.use('/v1/pet/whatsapp/*', requireDesktopClient);
@@ -155,6 +156,14 @@ app.get('/v1/pet/history', async (c) => {
       meta: t.meta || '',
       time: typeof t.ts === 'number' ? t.ts : null,
       sticker: st ? toStickerPayload(st) : null,
+      quoted_reaction: t.quoted_reaction
+        ? {
+            id: t.quoted_reaction.id,
+            ts: t.quoted_reaction.ts,
+            app_identity: t.quoted_reaction.app_identity,
+            reply: t.quoted_reaction.reply,
+          }
+        : null,
     };
   });
   return c.json({ ok: true, count: history.length, history });
@@ -271,12 +280,157 @@ app.post('/v1/pet/screen-react', async (c) => {
   });
 
   const stickerItem = getBotStickerById(reaction.sticker);
+  let reactionId: string | null = null;
+  let reactionTs: number | null = null;
+  if (reaction.should_react && reaction.reply.trim()) {
+    const nowTs = Date.now();
+    reactionId = `rx_${nowTs}_${crypto.randomUUID().slice(0, 8)}`;
+    reactionTs = nowTs;
+    const record: ScreenReactionRecord = {
+      id: reactionId,
+      ts: nowTs,
+      source: 'cloud',
+      app_identity: (appIdentity || appTitle || processName || '電腦畫面').slice(0, 80),
+      ...(appTitle ? { app_title: appTitle } : {}),
+      ...(processName ? { process_name: processName } : {}),
+      summary: summary.slice(0, 220),
+      ...(visibleEvidence && visibleEvidence.length > 0 ? { visible_evidence: visibleEvidence } : {}),
+      ...(keywords && keywords.length > 0 ? { keywords } : {}),
+      ...(typeof staySec === 'number' ? { stay_sec: staySec } : {}),
+      reply: reaction.reply.trim().slice(0, 140),
+      emotion: reaction.emotion,
+      sticker: stickerItem ? stickerItem.id : null,
+      user_engaged: false,
+      reply_count: 0,
+    };
+    c.executionCtx.waitUntil(
+      Promise.all([
+        stateSvc.registerActiveUser(userId),
+        stateSvc.appendScreenReaction(userId, record),
+      ])
+    );
+  }
   return c.json({
     ok: true,
     should_react: reaction.should_react,
     reply: reaction.reply,
     emotion: reaction.emotion,
     sticker: stickerItem ? toStickerPayload(stickerItem) : null,
+    reaction_id: reactionId,
+    reaction_ts: reactionTs,
+  });
+});
+
+app.post('/v1/pet/reactions/log', async (c) => {
+  let body: Record<string, unknown> = {};
+  try {
+    body = await c.req.json<Record<string, unknown>>();
+  } catch {
+    return c.json({ ok: false, error: 'Invalid JSON body' }, 400);
+  }
+
+  const userId =
+    (typeof body.uid === 'string' && body.uid.trim()) ||
+    c.req.query('uid') ||
+    'zero_main';
+  const reply = typeof body.reply === 'string' ? body.reply.trim().slice(0, 140) : '';
+  const summary = typeof body.summary === 'string' ? body.summary.trim().slice(0, 220) : '';
+  if (!reply) {
+    return c.json({ ok: false, error: 'Missing reply' }, 400);
+  }
+
+  const validEmotions = new Set<PetEmotion>(['idle', 'happy', 'thinking', 'sleepy', 'caring']);
+  const rawEmotion = typeof body.emotion === 'string' ? body.emotion.trim() : 'caring';
+  const emotion: PetEmotion = validEmotions.has(rawEmotion as PetEmotion) ? (rawEmotion as PetEmotion) : 'caring';
+  const appIdentity = typeof body.app_identity === 'string' ? body.app_identity.trim().slice(0, 80) : '';
+  const appTitle = typeof body.app_title === 'string' ? body.app_title.trim().slice(0, 120) : '';
+  const processName = typeof body.process_name === 'string' ? body.process_name.trim().slice(0, 64) : '';
+  const visibleEvidence = Array.isArray(body.visible_evidence)
+    ? body.visible_evidence
+        .filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
+        .map((e) => e.trim().slice(0, 90))
+        .slice(0, 4)
+    : undefined;
+  const keywords = Array.isArray(body.keywords)
+    ? body.keywords
+        .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+        .map((k) => k.trim().toLowerCase().slice(0, 32))
+        .slice(0, 5)
+    : undefined;
+  const rawStaySec = Number(body.stay_sec);
+  const staySec = Number.isFinite(rawStaySec) && rawStaySec >= 0 ? Math.min(86400, Math.round(rawStaySec)) : undefined;
+  const rawTs = Number(body.ts);
+  const nowTs = Number.isFinite(rawTs) && rawTs > 0 && Math.abs(Date.now() - rawTs) < 86_400_000
+    ? Math.round(rawTs)
+    : Date.now();
+  const id =
+    typeof body.id === 'string' && /^rx_[a-zA-Z0-9_-]{4,40}$/.test(body.id.trim())
+      ? body.id.trim()
+      : `rx_${nowTs}_${crypto.randomUUID().slice(0, 8)}`;
+
+  const record: ScreenReactionRecord = {
+    id,
+    ts: nowTs,
+    source: body.source === 'cloud' ? 'cloud' : 'local',
+    app_identity: appIdentity || appTitle || processName || '電腦畫面',
+    ...(appTitle ? { app_title: appTitle } : {}),
+    ...(processName ? { process_name: processName } : {}),
+    summary: summary || reply,
+    ...(visibleEvidence && visibleEvidence.length > 0 ? { visible_evidence: visibleEvidence } : {}),
+    ...(keywords && keywords.length > 0 ? { keywords } : {}),
+    ...(typeof staySec === 'number' ? { stay_sec: staySec } : {}),
+    reply,
+    emotion,
+    sticker: typeof body.sticker === 'string' && body.sticker.trim() ? body.sticker.trim().slice(0, 40) : null,
+    user_engaged: false,
+    reply_count: 0,
+  };
+
+  const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
+  await stateSvc.registerActiveUser(userId);
+  const saved = await stateSvc.appendScreenReaction(userId, record);
+
+  return c.json({
+    ok: true,
+    reaction_id: saved.id,
+    reaction_ts: saved.ts,
+  });
+});
+
+// Method A：跨裝置同步（凡持有 BFF_ACCESS_TOKEN 嘅裝置皆可檢視最近 24h 反應並 Quote 回覆）
+app.get('/v1/pet/reactions', async (c) => {
+  const userId = c.req.query('uid') || 'zero_main';
+  const rawHours = Number(c.req.query('hours') || 24);
+  const hours = Number.isFinite(rawHours) ? Math.max(1, Math.min(48, Math.round(rawHours))) : 24;
+  const rawLimit = Number(c.req.query('limit') || 30);
+  const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(60, Math.round(rawLimit))) : 30;
+  const sinceTs = Date.now() - hours * 3_600_000;
+
+  const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
+  const items = await stateSvc.getScreenReactions(userId, { sinceTs, limit });
+  const reactions = [...items].reverse().map((item) => {
+    const st = item.sticker ? getStickerById(item.sticker) : undefined;
+    return {
+      id: item.id,
+      ts: item.ts,
+      source: item.source,
+      app_identity: item.app_identity,
+      app_title: item.app_title || '',
+      summary: item.summary,
+      keywords: item.keywords || [],
+      reply: item.reply,
+      emotion: item.emotion,
+      sticker: st ? toStickerPayload(st) : null,
+      user_engaged: Boolean(item.user_engaged),
+      reply_count: item.reply_count || 0,
+    };
+  });
+
+  return c.json({
+    ok: true,
+    hours,
+    count: reactions.length,
+    reactions,
   });
 });
 

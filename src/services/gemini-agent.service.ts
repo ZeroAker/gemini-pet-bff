@@ -20,9 +20,11 @@ import type {
   PetStyleOverride,
   PetEmotion,
   PetStructuredReply,
+  QuotedReactionRef,
   RouteDecision,
   ScreenContextPayload,
 } from '../types';
+import { formatHongKongHm, formatRelativeAgeCantonese } from './reaction-distiller.service';
 import type { StateService } from './redis-state.service';
 
 interface GeminiPart {
@@ -343,6 +345,8 @@ export class GeminiService {
     dreamProfile?: DreamProfile;
     skills?: Record<string, PetSkill>;
     userStickerId?: string;
+    quotedReaction?: QuotedReactionRef;
+    dailyReactionSummary?: string;
     screenContext?: ScreenContextPayload;
     styleOverride?: PetStyleOverride;
     hasDesktopCapabilities?: boolean;
@@ -397,6 +401,9 @@ export class GeminiService {
     const snapshotLine = params.dreamProfile?.recent_snapshot
       ? `主人近期近況快照：${params.dreamProfile.recent_snapshot.slice(0, 280)}`
       : '';
+    const dailyActivityLine = params.dailyReactionSummary
+      ? `今日電腦桌面活動與反應摘要（只供自然參考，主人問起今日玩過／做過咩先提及，切勿主動洗版播報）：\n${params.dailyReactionSummary}`
+      : '';
 
     const stickerCatalog = formatStickerPromptCatalog();
     const recentBotTurns = params.history.filter((t) => t.role === 'assistant').slice(-2);
@@ -441,6 +448,7 @@ export class GeminiService {
       `目前狀態：好感度 ${params.state.affection}/100，活力 ${params.state.energy}/100，當前心情：${params.state.mood}（${params.state.status_note}）。`,
       ...personaLines,
       snapshotLine,
+      dailyActivityLine,
       hoursAway >= 12
         ? `備註：主人已經有約 ${hoursAway} 小時無搵你，回覆時可以自然帶出少少掛住或關心嘅語氣。`
         : '',
@@ -456,9 +464,12 @@ export class GeminiService {
       const roleName = t.role === 'user' ? '主人' : '桌寵';
       const st = getStickerById(t.sticker);
       const stTag = st ? `[傳送貼圖「${st.label}」] ` : '';
+      const quoteTag = t.quoted_reaction
+        ? `[引用反應「${t.quoted_reaction.reply.slice(0, 40)}」] `
+        : '';
       const rawContent = t.content || '';
       const content = rawContent.length > 300 ? `${rawContent.slice(0, 260)}...(已略)` : rawContent;
-      return `${roleName}：${stTag}${content}`.trim();
+      return `${roleName}：${quoteTag}${stTag}${content}`.trim();
     };
 
     const conversationLog = params.history.slice(-12).map(formatTurnLine).join('\n');
@@ -466,6 +477,33 @@ export class GeminiService {
     const incomingStickerTag = incomingSticker
       ? `[傳送貼圖「${incomingSticker.label}」（含義：${incomingSticker.meaning}）] `
       : '';
+
+    let quotedReactionBlock = '';
+    if (params.quotedReaction) {
+      const qr = params.quotedReaction;
+      const ageSec = Math.max(0, Math.round((Date.now() - qr.ts) / 1000));
+      const ageLabel = formatRelativeAgeCantonese(ageSec);
+      const hmLabel = formatHongKongHm(qr.ts);
+      const temporalRule =
+        ageSec < 180
+          ? '呢句係啱啱先彈出嘅即時反應，可以自然即時承接。'
+          : ageSec <= 7200
+            ? `呢句係 ${ageLabel}（${hmLabel}）嘅畫面反應，請用回顧口吻自然接話，切勿假設畫面而家仲停留喺當時嗰一刻！`
+            : `呢句係今日較早時間（${hmLabel}，${ageLabel}）嘅畫面反應，請當作重提舊話題自然回應，切勿當成而家發生緊！`;
+      const evPart =
+        Array.isArray(qr.visible_evidence) && qr.visible_evidence.length > 0
+          ? `\n當時畫面實證：${qr.visible_evidence.slice(0, 3).join('；')}`
+          : '';
+      const sumPart = qr.summary ? `\n當時畫面摘要：${qr.summary.slice(0, 200)}` : '';
+      quotedReactionBlock = [
+        '【主人引用咗你之前嘅一條桌面反應嚟回覆】',
+        `時間：${hmLabel}（${ageLabel}）｜來源：${qr.app_identity}`,
+        `你當時講過：「${qr.reply}」${sumPart}${evPart}`,
+        `語境提示：${temporalRule}`,
+        '',
+        '',
+      ].join('\n');
+    }
 
     const screenSummaryLines: string[] = [];
     if (params.screenContext?.app_title || params.screenContext?.summary) {
@@ -484,7 +522,7 @@ export class GeminiService {
 
     const userParts: GeminiPart[] = [
       {
-        text: `${conversationLog ? `近期對話：\n${conversationLog}\n\n` : ''}${screenSummaryBlock}主人：${incomingStickerTag}${params.userMessage}`.trim(),
+        text: `${conversationLog ? `近期對話：\n${conversationLog}\n\n` : ''}${quotedReactionBlock}${screenSummaryBlock}主人：${incomingStickerTag}${params.userMessage}`.trim(),
       },
     ];
     if (params.screenContext?.image_base64 && params.screenContext?.image_mime) {

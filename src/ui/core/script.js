@@ -532,7 +532,7 @@
       return resultParts.join('');
     }
 
-    function renderMessage(role, text, metaText, timestamp, stickerObj) {
+    function renderMessage(role, text, metaText, timestamp, stickerObj, quotedReaction) {
       if (isProactiveTriggerPromptMessage(role, text)) {
         return null;
       }
@@ -540,11 +540,12 @@
       wrap.className = 'msg ' + role;
       var hasText = typeof text === 'string' && text.length > 0;
       var hasSticker = Boolean(stickerObj && stickerObj.url);
+      var hasQuote = Boolean(quotedReaction && typeof quotedReaction.reply === 'string' && quotedReaction.reply.trim());
       var timeStr = formatTime(timestamp);
 
       if (hasSticker) {
         var stickerNode = buildStickerNode(stickerObj);
-        if (!hasText && timeStr) {
+        if (!hasText && !hasQuote && timeStr) {
           var stTimeEl = document.createElement('div');
           stTimeEl.className = 'sticker-only-time';
           stTimeEl.textContent = timeStr;
@@ -553,14 +554,32 @@
         wrap.appendChild(stickerNode);
       }
 
-      if (hasText || !hasSticker) {
+      if (hasText || hasQuote || !hasSticker) {
         var bubble = document.createElement('div');
         bubble.className = 'bubble';
 
-        var textEl = document.createElement('div');
-        textEl.className = 'bubble-text';
-        textEl.innerHTML = renderMarkdownSafe(text || '');
-        bubble.appendChild(textEl);
+        if (hasQuote) {
+          var quoteBox = document.createElement('div');
+          quoteBox.className = 'bubble-quote-box';
+          var quoteMeta = document.createElement('div');
+          quoteMeta.className = 'bubble-quote-meta';
+          var quoteTimeStr = formatTime(quotedReaction.ts);
+          var quoteApp = quotedReaction.app_identity || '桌面反應';
+          quoteMeta.textContent = '↩️ ' + quoteApp + (quoteTimeStr ? (' · ' + quoteTimeStr) : '');
+          var quoteReplyEl = document.createElement('div');
+          quoteReplyEl.className = 'bubble-quote-reply';
+          quoteReplyEl.textContent = quotedReaction.reply;
+          quoteBox.appendChild(quoteMeta);
+          quoteBox.appendChild(quoteReplyEl);
+          bubble.appendChild(quoteBox);
+        }
+
+        if (hasText || !hasSticker) {
+          var textEl = document.createElement('div');
+          textEl.className = 'bubble-text';
+          textEl.innerHTML = renderMarkdownSafe(text || '');
+          bubble.appendChild(textEl);
+        }
 
         if (timeStr) {
           bubble.classList.add('has-time');
@@ -823,7 +842,7 @@
             } else {
               isInitialHistoryHydrating = true;
               filteredHistory.forEach(function (item) {
-                renderMessage(item.role, item.text, item.meta, item.time, item.sticker || null);
+                renderMessage(item.role, item.text, item.meta, item.time, item.sticker || null, item.quoted_reaction || null);
               });
               isInitialHistoryHydrating = false;
               if (!isInitialSync && prevKey && nextKey && nextKey !== prevKey && !isSameBotContent && window.DesktopAdapter && typeof window.DesktopAdapter.notifyBotMessage === 'function') {
@@ -890,6 +909,144 @@
     var activeStickerCategory = '全部';
     var pendingAttachedSticker = null;
 
+    // ==================== [REACTION_QUOTE] ====================
+    var reactionQuoteBtnEl = document.getElementById('reactionQuoteBtn');
+    var reactionQuoteBarEl = document.getElementById('reactionQuoteBar');
+    var reactionQuoteMetaEl = document.getElementById('reactionQuoteMeta');
+    var reactionQuoteTextEl = document.getElementById('reactionQuoteText');
+    var clearReactionQuoteBtnEl = document.getElementById('clearReactionQuoteBtn');
+    var reactionDrawerEl = document.getElementById('reactionDrawer');
+    var reactionDrawerListEl = document.getElementById('reactionDrawerList');
+    var refreshReactionsBtnEl = document.getElementById('refreshReactionsBtn');
+    var closeReactionDrawerBtnEl = document.getElementById('closeReactionDrawerBtn');
+
+    var pendingQuotedReaction = null;
+    var cachedRecentReactions = [];
+
+    function formatReactionRelativeTime(ts) {
+      var n = Number(ts);
+      if (!n || isNaN(n)) return '';
+      var diffSec = Math.max(0, Math.round((Date.now() - n) / 1000));
+      var hm = formatTime(n);
+      if (diffSec < 60) return '啱啱' + (hm ? (' · ' + hm) : '');
+      var mins = Math.floor(diffSec / 60);
+      if (mins < 60) return mins + ' 分鐘前' + (hm ? (' · ' + hm) : '');
+      var hrs = Math.floor(mins / 60);
+      if (hrs < 24) return hrs + ' 小時前' + (hm ? (' · ' + hm) : '');
+      return hm || '較早前';
+    }
+
+    function clearPendingQuotedReaction() {
+      pendingQuotedReaction = null;
+      if (reactionQuoteBarEl) {
+        reactionQuoteBarEl.style.display = 'none';
+      }
+    }
+
+    function setPendingQuotedReaction(rx) {
+      if (!rx || typeof rx.reply !== 'string' || !rx.reply.trim()) {
+        clearPendingQuotedReaction();
+        return;
+      }
+      pendingQuotedReaction = {
+        id: String(rx.id || ('rx_inline_' + (rx.ts || Date.now()))),
+        ts: Number(rx.ts) || Date.now(),
+        app_identity: String(rx.app_identity || rx.app_title || '桌面反應').slice(0, 80),
+        reply: rx.reply.trim().slice(0, 140),
+        summary: typeof rx.summary === 'string' ? rx.summary.trim().slice(0, 220) : ''
+      };
+      if (reactionQuoteBarEl && reactionQuoteMetaEl && reactionQuoteTextEl) {
+        var ageText = formatReactionRelativeTime(pendingQuotedReaction.ts);
+        reactionQuoteMetaEl.textContent = '↩️ 回覆反應 · ' + pendingQuotedReaction.app_identity + (ageText ? ('（' + ageText + '）') : '');
+        reactionQuoteTextEl.textContent = '「' + pendingQuotedReaction.reply + '」';
+        reactionQuoteBarEl.style.display = 'flex';
+      }
+      if (reactionDrawerEl) {
+        reactionDrawerEl.style.display = 'none';
+      }
+      if (inputEl && !isMobileTouchDevice()) {
+        setTimeout(function () {
+          try { inputEl.focus(); } catch (e) {}
+        }, 40);
+      }
+    }
+
+    window.setPendingQuotedReaction = setPendingQuotedReaction;
+    window.clearPendingQuotedReaction = clearPendingQuotedReaction;
+
+    function renderReactionDrawerList(items) {
+      if (!reactionDrawerListEl) return;
+      reactionDrawerListEl.innerHTML = '';
+      if (!Array.isArray(items) || items.length === 0) {
+        var emptyEl = document.createElement('div');
+        emptyEl.className = 'reaction-empty';
+        emptyEl.textContent = '最近 24 小時未有桌面反應紀錄（電腦開啟畫面感知後會自動同步到所有裝置）';
+        reactionDrawerListEl.appendChild(emptyEl);
+        return;
+      }
+      items.forEach(function (rx) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'reaction-item';
+        var topRow = document.createElement('div');
+        topRow.className = 'reaction-item-top';
+
+        var appPill = document.createElement('span');
+        appPill.className = 'reaction-app-pill';
+        appPill.textContent = rx.app_identity || rx.app_title || '電腦畫面';
+        topRow.appendChild(appPill);
+
+        var timeLabel = document.createElement('span');
+        timeLabel.className = 'reaction-time-label';
+        timeLabel.textContent = formatReactionRelativeTime(rx.ts);
+        topRow.appendChild(timeLabel);
+
+        if (rx.user_engaged) {
+          var engaged = document.createElement('span');
+          engaged.className = 'reaction-engaged-badge';
+          engaged.textContent = '已回覆' + (rx.reply_count > 1 ? (' ×' + rx.reply_count) : '');
+          topRow.appendChild(engaged);
+        }
+
+        var replyNode = document.createElement('div');
+        replyNode.className = 'reaction-item-reply';
+        replyNode.textContent = rx.reply || '';
+
+        btn.appendChild(topRow);
+        btn.appendChild(replyNode);
+        btn.onclick = function () {
+          markUserActivity();
+          setPendingQuotedReaction(rx);
+        };
+        reactionDrawerListEl.appendChild(btn);
+      });
+    }
+
+    async function loadRecentReactions() {
+      var cfg = getConfig();
+      if (!cfg.token) {
+        renderReactionDrawerList([]);
+        return;
+      }
+      if (reactionDrawerListEl && cachedRecentReactions.length === 0) {
+        reactionDrawerListEl.innerHTML = '<div class="reaction-empty">載入近期桌面反應中...</div>';
+      }
+      try {
+        var res = await fetch('/v1/pet/reactions?uid=' + encodeURIComponent(cfg.uid) + '&hours=24&limit=30', {
+          headers: { 'Authorization': 'Bearer ' + cfg.token }
+        });
+        var data = await res.json();
+        if (data && data.ok && Array.isArray(data.reactions)) {
+          cachedRecentReactions = data.reactions;
+          renderReactionDrawerList(cachedRecentReactions);
+        } else {
+          renderReactionDrawerList(cachedRecentReactions);
+        }
+      } catch (e) {
+        renderReactionDrawerList(cachedRecentReactions);
+      }
+    }
+
     function clearPendingSticker() {
       pendingAttachedSticker = null;
       if (stickerAttachBarEl) {
@@ -924,7 +1081,7 @@
     }
 
     // ==================== [CHAT_API] ====================
-    async function sendInteractionRequest(contentText, contextLabel, stickerId, screenContext) {
+    async function sendInteractionRequest(contentText, contextLabel, stickerId, screenContext, quotedReaction) {
       var cfg = getConfig();
       var inputPayload = {
         type: stickerId ? 'sticker' : 'text',
@@ -952,6 +1109,18 @@
         },
         input: inputPayload
       };
+      if (quotedReaction && quotedReaction.reply) {
+        if (quotedReaction.id) {
+          requestPayload.quoted_reaction_id = quotedReaction.id;
+        }
+        requestPayload.quoted_reaction = {
+          id: quotedReaction.id,
+          ts: quotedReaction.ts,
+          app_identity: quotedReaction.app_identity,
+          reply: quotedReaction.reply,
+          summary: quotedReaction.summary || ''
+        };
+      }
       if (desktopActionsCap) {
         requestPayload.capabilities = {
           desktop_actions: true,
@@ -1004,6 +1173,7 @@
     async function sendMessage(overrideStickerObj) {
       var text = inputEl.value.trim();
       var chosenSticker = overrideStickerObj || pendingAttachedSticker || null;
+      var chosenQuote = pendingQuotedReaction ? Object.assign({}, pendingQuotedReaction) : null;
       if (!text && !chosenSticker) return;
 
       var cfg = getConfig();
@@ -1016,7 +1186,9 @@
       inputEl.value = '';
       inputEl.style.height = 'auto';
       clearPendingSticker();
+      clearPendingQuotedReaction();
       if (stickerDrawerEl) stickerDrawerEl.style.display = 'none';
+      if (reactionDrawerEl) reactionDrawerEl.style.display = 'none';
       sendBtn.disabled = true;
 
       if (chosenSticker && chosenSticker.id) {
@@ -1027,11 +1199,26 @@
       var userStickerLog = chosenSticker
         ? { id: chosenSticker.id, url: chosenSticker.url, label: chosenSticker.label }
         : null;
+      var userQuoteLog = chosenQuote
+        ? {
+            id: chosenQuote.id,
+            ts: chosenQuote.ts,
+            app_identity: chosenQuote.app_identity,
+            reply: chosenQuote.reply
+          }
+        : null;
       if (!isProactiveTriggerPromptMessage('user', text)) {
         var log = loadLocalLog();
-        log.push({ role: 'user', text: text, meta: '', time: userTime, sticker: userStickerLog });
+        log.push({
+          role: 'user',
+          text: text,
+          meta: '',
+          time: userTime,
+          sticker: userStickerLog,
+          quoted_reaction: userQuoteLog
+        });
         saveLocalLog(log);
-        renderMessage('user', text, '', userTime, userStickerLog);
+        renderMessage('user', text, '', userTime, userStickerLog, userQuoteLog);
       }
 
       var loadingEl = renderMessage('bot', '思考中...', '', null);
@@ -1068,7 +1255,13 @@
           }
         }
 
-        var data = await sendInteractionRequest(text, 'PWA 專屬介面', chosenSticker ? chosenSticker.id : '', attachedScreenContext);
+        var data = await sendInteractionRequest(
+          text,
+          'PWA 專屬介面',
+          chosenSticker ? chosenSticker.id : '',
+          attachedScreenContext,
+          chosenQuote
+        );
 
         var resumeRound = 0;
         var toolLabelMap = {
@@ -1315,6 +1508,7 @@
       stickerBtnEl.onclick = function () {
         if (!stickerDrawerEl) return;
         var willOpen = stickerDrawerEl.style.display === 'none';
+        if (willOpen && reactionDrawerEl) reactionDrawerEl.style.display = 'none';
         stickerDrawerEl.style.display = willOpen ? 'flex' : 'none';
         if (willOpen) {
           inputEl.blur();
@@ -1331,6 +1525,31 @@
     }
     if (clearAttachedStickerBtnEl) {
       clearAttachedStickerBtnEl.onclick = clearPendingSticker;
+    }
+    if (reactionQuoteBtnEl) {
+      reactionQuoteBtnEl.onclick = function () {
+        if (!reactionDrawerEl) return;
+        var willOpen = reactionDrawerEl.style.display === 'none';
+        if (willOpen && stickerDrawerEl) stickerDrawerEl.style.display = 'none';
+        reactionDrawerEl.style.display = willOpen ? 'flex' : 'none';
+        if (willOpen) {
+          inputEl.blur();
+          loadRecentReactions();
+        }
+      };
+    }
+    if (closeReactionDrawerBtnEl) {
+      closeReactionDrawerBtnEl.onclick = function () {
+        if (reactionDrawerEl) reactionDrawerEl.style.display = 'none';
+      };
+    }
+    if (refreshReactionsBtnEl) {
+      refreshReactionsBtnEl.onclick = function () {
+        loadRecentReactions();
+      };
+    }
+    if (clearReactionQuoteBtnEl) {
+      clearReactionQuoteBtnEl.onclick = clearPendingQuotedReaction;
     }
 
     function triggerQuickInteract(promptText, reactEmoji, tempMood) {
@@ -1434,7 +1653,7 @@
     } else {
       isInitialHistoryHydrating = true;
       initialLog.forEach(function (item) {
-        renderMessage(item.role, item.text, item.meta, item.time, item.sticker || null);
+        renderMessage(item.role, item.text, item.meta, item.time, item.sticker || null, item.quoted_reaction || null);
       });
       isInitialHistoryHydrating = false;
     }

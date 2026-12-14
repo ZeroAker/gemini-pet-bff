@@ -5,7 +5,13 @@ import {
   getStickerById,
   toStickerPayload,
 } from '../plugins/stickers';
-import { GeminiService, MemoryService, StateService } from '../services';
+import {
+  buildDailyReactionSummaryForPrompt,
+  formatHongKongHm,
+  GeminiService,
+  MemoryService,
+  StateService,
+} from '../services';
 import type { AgentTurnOutcome } from '../services/gemini-agent.service';
 import type {
   Env,
@@ -14,7 +20,9 @@ import type {
   LocalActionResult,
   PetState,
   PetStyleOverride,
+  QuotedReactionRef,
   ScreenContextPayload,
+  ScreenReactionRecord,
 } from '../types';
 
 // 暫時停用電腦操控權限（含工具與 resume 入口）；待功能完善後改回 true 即可重新啟用
@@ -64,18 +72,72 @@ function sanitizeScreenContext(raw: unknown): ScreenContextPayload | undefined {
   };
 }
 
+function resolveQuotedReaction(
+  body: InteractRequest,
+  recentReactions: ScreenReactionRecord[]
+): QuotedReactionRef | undefined {
+  const targetId =
+    (typeof body.quoted_reaction_id === 'string' && body.quoted_reaction_id.trim()) ||
+    (typeof body.quoted_reaction?.id === 'string' && body.quoted_reaction.id.trim()) ||
+    '';
+
+  if (targetId) {
+    const matched = recentReactions.find((r) => r.id === targetId);
+    if (matched) {
+      return {
+        id: matched.id,
+        ts: matched.ts,
+        app_identity: matched.app_identity,
+        reply: matched.reply,
+        summary: matched.summary,
+        visible_evidence: matched.visible_evidence,
+      };
+    }
+  }
+
+  const raw = body.quoted_reaction;
+  if (!raw || typeof raw !== 'object') return undefined;
+  const reply = typeof raw.reply === 'string' ? raw.reply.trim().slice(0, 140) : '';
+  if (!reply) return undefined;
+  const appIdentity = typeof raw.app_identity === 'string' ? raw.app_identity.trim().slice(0, 80) : '電腦畫面';
+  const ts =
+    typeof raw.ts === 'number' && Number.isFinite(raw.ts) && raw.ts > 0
+      ? Math.round(raw.ts)
+      : Date.now();
+  const summary = typeof raw.summary === 'string' ? raw.summary.trim().slice(0, 220) : undefined;
+  return {
+    id: targetId || `rx_inline_${ts}`,
+    ts,
+    app_identity: appIdentity || '電腦畫面',
+    reply,
+    ...(summary ? { summary } : {}),
+  };
+}
+
 async function finalizePetInteractReply(params: {
   c: Context<{ Bindings: Env }>;
   userId: string;
   devicePlatform: string;
   rawContent: string;
   userStickerId?: string;
+  quotedReaction?: QuotedReactionRef;
   state: PetState;
   outcome: Extract<AgentTurnOutcome, { kind: 'completed' }>;
   stateSvc: StateService;
   memorySvc: MemoryService;
 }) {
-  const { c, userId, devicePlatform, rawContent, userStickerId, state, outcome, stateSvc, memorySvc } = params;
+  const {
+    c,
+    userId,
+    devicePlatform,
+    rawContent,
+    userStickerId,
+    quotedReaction,
+    state,
+    outcome,
+    stateSvc,
+    memorySvc,
+  } = params;
   const userStickerItem = getStickerById(userStickerId);
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
@@ -110,8 +172,23 @@ async function finalizePetInteractReply(params: {
   }
   const botMetaStr = botMetaParts.join(' · ');
 
+  const storedQuote: QuotedReactionRef | undefined = quotedReaction
+    ? {
+        id: quotedReaction.id,
+        ts: quotedReaction.ts,
+        app_identity: quotedReaction.app_identity,
+        reply: quotedReaction.reply,
+      }
+    : undefined;
+
   const newTurns = [
-    { role: 'user' as const, content: rawContent, sticker: userStickerId, ts: nowMs },
+    {
+      role: 'user' as const,
+      content: rawContent,
+      sticker: userStickerId,
+      ts: nowMs,
+      ...(storedQuote ? { quoted_reaction: storedQuote } : {}),
+    },
     {
       role: 'assistant' as const,
       content: outcome.reply,
@@ -123,28 +200,35 @@ async function finalizePetInteractReply(params: {
 
   const userReadableTurn = `${userStickerItem ? `[傳送貼圖：${userStickerItem.label}] ` : ''}${rawContent}`.trim();
   const botReadableTurn = `${botStickerItem ? `[傳送貼圖：${botStickerItem.label}] ` : ''}${outcome.reply}`.trim();
+  const dreamUserTurn = quotedReaction
+    ? `[引用桌面反應 @${formatHongKongHm(quotedReaction.ts)}｜${quotedReaction.app_identity}${quotedReaction.summary ? `：${quotedReaction.summary.slice(0, 90)}` : ''}｜桌寵當時講過：「${quotedReaction.reply}」] 主人回覆：${userReadableTurn}`
+    : userReadableTurn;
 
-  c.executionCtx.waitUntil(
-    Promise.all([
-      stateSvc.registerActiveUser(userId),
-      stateSvc.savePetState(userId, nextState),
-      stateSvc.appendHistory(userId, newTurns),
-      stateSvc.appendDreamInbox(userId, [
-        { role: 'user', content: userReadableTurn, ts: nowMs },
-        { role: 'assistant', content: botReadableTurn, ts: nowMs + 1 },
-      ]),
-      memorySvc.addMemory(userId, [
-        { role: 'user', content: userReadableTurn },
-        { role: 'assistant', content: botReadableTurn },
-      ]),
-    ])
-  );
+  const backgroundTasks: Promise<unknown>[] = [
+    stateSvc.registerActiveUser(userId),
+    stateSvc.savePetState(userId, nextState),
+    stateSvc.appendHistory(userId, newTurns),
+    stateSvc.appendDreamInbox(userId, [
+      { role: 'user', content: dreamUserTurn, ts: nowMs },
+      { role: 'assistant', content: botReadableTurn, ts: nowMs + 1 },
+    ]),
+    memorySvc.addMemory(userId, [
+      { role: 'user', content: dreamUserTurn },
+      { role: 'assistant', content: botReadableTurn },
+    ]),
+  ];
+  if (quotedReaction?.id && !quotedReaction.id.startsWith('rx_inline_')) {
+    backgroundTasks.push(stateSvc.markScreenReactionEngaged(userId, quotedReaction.id));
+  }
+
+  c.executionCtx.waitUntil(Promise.all(backgroundTasks));
 
   return c.json({
     reply: outcome.reply,
     sticker: botStickerPayload,
     action: { emotion: outcome.emotion },
     pet_state: nextState,
+    quoted_reaction: storedQuote || null,
     meta: outcome.meta,
   });
 }
@@ -191,14 +275,17 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
   }
 
   try {
-    const [state, history, memories, dreamProfile, skills] = await Promise.all([
+    const [state, history, memories, dreamProfile, skills, recentReactions] = await Promise.all([
       stateSvc.getPetState(userId),
       stateSvc.getRecentHistory(userId),
       memorySvc.searchMemories(userId, searchableText),
       stateSvc.getDreamProfile(userId),
       stateSvc.getSkills(userId),
+      stateSvc.getScreenReactions(userId, { sinceTs: Date.now() - 48 * 3_600_000, limit: 80 }),
     ]);
 
+    const quotedReaction = resolveQuotedReaction(body, recentReactions);
+    const dailyReactionSummary = buildDailyReactionSummaryForPrompt(recentReactions);
     const screenContext = isDesktopClient ? sanitizeScreenContext(body.screen_context) : undefined;
     const styleOverride = isDesktopClient ? sanitizeStyleOverride(body.style_override) : undefined;
     const hasDesktopCapabilities = Boolean(DESKTOP_CONTROL_ENABLED && isDesktopClient && body.capabilities?.desktop_actions);
@@ -215,6 +302,8 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
       history,
       dreamProfile,
       skills,
+      quotedReaction,
+      dailyReactionSummary,
       screenContext,
       styleOverride,
       hasDesktopCapabilities,
@@ -238,6 +327,7 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
       devicePlatform: body.device.platform,
       rawContent,
       userStickerId,
+      quotedReaction,
       state,
       outcome,
       stateSvc,

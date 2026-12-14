@@ -95,6 +95,7 @@
       var lastShownComicBubbleSignature = '';
       var lastShownComicBubbleAt = 0;
       var recentComicBubbleDedupMap = {};
+      var currentComicBubbleReaction = null;
       var isPollingWaAlerts = false;
       var supportsClickThrough = Boolean(
         typeof window !== 'undefined' &&
@@ -368,11 +369,13 @@
           }
         };
         if (immediate) {
+          currentComicBubbleReaction = null;
           avatarComicBubbleEl.classList.remove('show', 'hiding');
           shouldRestoreCollapsedWindow();
           return;
         }
         if (avatarComicBubbleEl.classList.contains('show')) {
+          currentComicBubbleReaction = null;
           avatarComicBubbleEl.classList.remove('show');
           avatarComicBubbleEl.classList.add('hiding');
           comicBubbleRemoveTimer = setTimeout(function () {
@@ -398,7 +401,7 @@
         }, typeof delayMs === 'number' ? delayMs : 12000);
       }
 
-      function showAvatarComicBubble(text, stickerObj, dedupId) {
+      function showAvatarComicBubble(text, stickerObj, dedupId, reactionMeta) {
         if (!desktopModeActive || !avatarComicBubbleEl || !avatarComicBubbleContentEl) return;
         if (!isDesktopChatBubbleClosed()) return;
 
@@ -455,6 +458,13 @@
           txtNode.innerHTML = typeof renderMarkdownSafe === 'function' ? renderMarkdownSafe(cleanText) : cleanText;
           avatarComicBubbleContentEl.appendChild(txtNode);
         }
+
+        currentComicBubbleReaction = (reactionMeta && typeof reactionMeta === 'object' && reactionMeta.reply)
+          ? reactionMeta
+          : null;
+        avatarComicBubbleEl.title = currentComicBubbleReaction
+          ? '點擊展開對話並引用此反應回覆'
+          : '點擊展開對話面板';
 
         avatarComicBubbleEl.classList.remove('hiding', 'show');
         void avatarComicBubbleEl.offsetWidth;
@@ -597,8 +607,13 @@
           }
           avatarComicBubbleEl.addEventListener('click', function (e) {
             e.stopPropagation();
+            var clickedReaction = currentComicBubbleReaction;
+            currentComicBubbleReaction = null;
             hideAvatarComicBubble(true);
             setChatPanelCollapsed(false);
+            if (clickedReaction && typeof window.setPendingQuotedReaction === 'function') {
+              window.setPendingQuotedReaction(clickedReaction);
+            }
           });
         }
 
@@ -1066,8 +1081,50 @@
             data = await res.json();
           }
           if (data && data.ok && data.should_react && data.reply) {
+            var reactionTs = Number(data.reaction_ts) || Date.now();
+            var reactionId =
+              (typeof data.reaction_id === 'string' && data.reaction_id.trim())
+                ? data.reaction_id.trim()
+                : ('rx_' + reactionTs + '_' + Math.random().toString(36).slice(2, 10));
+            var reactionAppIdentity = String(candidate.app_identity || candidate.app_title || candidate.process_name || '電腦畫面').slice(0, 80);
+            var reactionSummary = String(candidate.summary || '').slice(0, 220);
+
+            if (chosenReactionModel === 'local') {
+              fetch('/v1/pet/reactions/log', {
+                method: 'POST',
+                headers: {
+                  'Authorization': 'Bearer ' + cfg.token,
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                  uid: cfg.uid,
+                  id: reactionId,
+                  ts: reactionTs,
+                  source: 'local',
+                  app_identity: reactionAppIdentity,
+                  app_title: String(candidate.app_title || '').slice(0, 120),
+                  process_name: String(candidate.process_name || '').slice(0, 64),
+                  summary: reactionSummary,
+                  visible_evidence: Array.isArray(candidate.visible_evidence) ? candidate.visible_evidence.slice(0, 4) : undefined,
+                  keywords: Array.isArray(candidate.keywords) ? candidate.keywords.slice(0, 5) : undefined,
+                  stay_sec: typeof candidate.stay_sec === 'number' ? candidate.stay_sec : undefined,
+                  reply: String(data.reply || '').slice(0, 140),
+                  emotion: data.emotion || 'caring',
+                  sticker: (data.sticker && data.sticker.id) ? data.sticker.id : null
+                })
+              }).catch(function () {});
+            }
+
+            var bubbleReactionMeta = {
+              id: reactionId,
+              ts: reactionTs,
+              app_identity: reactionAppIdentity,
+              summary: reactionSummary,
+              reply: String(data.reply || '').slice(0, 140)
+            };
+
             recentScreenMemoryLog.push({
-              ts: Date.now(),
+              ts: reactionTs,
               app_title: String(candidate.app_title || '').slice(0, 100),
               summary: String(candidate.summary || '').slice(0, 180),
               keywords: Array.isArray(candidate.keywords) ? candidate.keywords.slice(0, 5) : [],
@@ -1089,12 +1146,12 @@
               if (settingsModalEl) settingsModalEl.classList.remove('open');
               setChatPanelCollapsed(true);
               setTimeout(function () {
-                showAvatarComicBubble(data.reply, data.sticker || null, 'screen-test:' + Date.now());
+                showAvatarComicBubble(data.reply, data.sticker || null, 'screen-test:' + reactionTs, bubbleReactionMeta);
               }, 240);
             } else if (isDesktopChatBubbleClosed()) {
-              showAvatarComicBubble(data.reply, data.sticker || null, 'screen:' + Date.now());
+              showAvatarComicBubble(data.reply, data.sticker || null, 'screen:' + reactionTs, bubbleReactionMeta);
             }
-            return { shown: true, reply: data.reply };
+            return { shown: true, reply: data.reply, reaction_id: reactionId };
           }
           return { shown: false, skippedByAi: true };
         } catch (e) {

@@ -917,6 +917,156 @@
     .sticker-toggle-btn {
       display: inline-flex;
     }
+    .reaction-quote-bar {
+      background: #171b2d;
+      border-top: 1px solid #323b5e;
+      padding: 6px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .reaction-quote-body {
+      flex: 1;
+      min-width: 0;
+      border-left: 3px solid #a29bfe;
+      padding-left: 8px;
+    }
+    .reaction-quote-meta {
+      font-size: 11px;
+      color: #a29bfe;
+      font-weight: 600;
+      margin-bottom: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .reaction-quote-text {
+      font-size: 12px;
+      color: #e2e6f5;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .reaction-drawer {
+      background: #141827;
+      border-top: 1px solid #2b3147;
+      padding: 10px 12px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 240px;
+    }
+    .reaction-drawer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .reaction-drawer-title {
+      font-size: 12px;
+      color: #cfd6f0;
+      font-weight: 600;
+    }
+    .reaction-drawer-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .reaction-drawer-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      overflow-y: auto;
+      max-height: 185px;
+      padding-right: 2px;
+    }
+    .reaction-item {
+      text-align: left;
+      background: #1c2237;
+      border: 1px solid #2e3754;
+      border-radius: 10px;
+      padding: 7px 10px;
+      cursor: pointer;
+      color: #eef1fc;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: border-color 0.16s ease, background 0.16s ease;
+    }
+    .reaction-item:hover {
+      background: #242c47;
+      border-color: #7c6cf0;
+    }
+    .reaction-item-top {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11px;
+    }
+    .reaction-app-pill {
+      background: rgba(162, 155, 254, 0.18);
+      color: #c7c2ff;
+      padding: 1px 7px;
+      border-radius: 99px;
+      font-weight: 600;
+      max-width: 150px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .reaction-time-label {
+      color: #8f99ba;
+    }
+    .reaction-engaged-badge {
+      background: rgba(0, 184, 148, 0.18);
+      color: #55efc4;
+      padding: 1px 6px;
+      border-radius: 99px;
+      font-size: 10px;
+      margin-left: auto;
+    }
+    .reaction-item-reply {
+      font-size: 12.5px;
+      line-height: 1.4;
+      color: #f3f5ff;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .reaction-empty {
+      font-size: 12px;
+      color: #8f99ba;
+      text-align: center;
+      padding: 14px 8px;
+    }
+    .bubble-quote-box {
+      background: rgba(0, 0, 0, 0.22);
+      border-left: 3px solid rgba(255, 255, 255, 0.55);
+      border-radius: 6px;
+      padding: 5px 8px;
+      margin-bottom: 6px;
+      font-size: 11.5px;
+      line-height: 1.38;
+    }
+    .msg.bot .bubble-quote-box {
+      border-left-color: #a29bfe;
+      background: rgba(162, 155, 254, 0.1);
+    }
+    .bubble-quote-meta {
+      font-size: 10.5px;
+      opacity: 0.85;
+      margin-bottom: 2px;
+      font-weight: 600;
+    }
+    .bubble-quote-reply {
+      opacity: 0.95;
+      word-break: break-word;
+    }
     .sticker-attach-bar {
       background: #171b2d;
       border-top: 1px solid #323b5e;
@@ -1116,6 +1266,8 @@
     body.mode-desktop .quick-actions-bar,
     body.mode-desktop .sticker-drawer,
     body.mode-desktop .sticker-attach-bar,
+    body.mode-desktop .reaction-drawer,
+    body.mode-desktop .reaction-quote-bar,
     body.mode-desktop .header-actions,
     body.mode-desktop .pet-bars-row,
     body.mode-desktop .pet-activity-badge,

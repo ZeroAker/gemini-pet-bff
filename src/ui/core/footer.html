@@ -5,6 +5,14 @@
     <button class="quick-action-btn refresh" id="quickRefreshBtn" type="button" title="刷新狀態"><span aria-hidden="true">🔄</span><span class="qa-text-full"> 刷新狀態</span></button>
   </div>
 
+  <div class="reaction-quote-bar" id="reactionQuoteBar" style="display:none;">
+    <div class="reaction-quote-body">
+      <div class="reaction-quote-meta" id="reactionQuoteMeta">↩️ 回覆桌面反應</div>
+      <div class="reaction-quote-text" id="reactionQuoteText"></div>
+    </div>
+    <button class="btn-sm" id="clearReactionQuoteBtn" type="button">✕ 取消</button>
+  </div>
+
   <div class="sticker-attach-bar" id="stickerAttachBar" style="display:none;">
     <img class="sticker-attach-thumb" id="stickerAttachThumb" alt="" />
     <span class="sticker-attach-label" id="stickerAttachLabel">已附加貼圖</span>
@@ -20,8 +28,20 @@
     <div class="sticker-grid" id="stickerGrid"></div>
   </div>
 
+  <div class="reaction-drawer" id="reactionDrawer" style="display:none;">
+    <div class="reaction-drawer-header">
+      <span class="reaction-drawer-title">💬 近期桌面反應（24小時內 · 點選引用回覆）</span>
+      <div class="reaction-drawer-actions">
+        <button class="btn-sm" id="refreshReactionsBtn" type="button" title="重新整理">🔄</button>
+        <button class="btn-icon modal-close-min-btn" id="closeReactionDrawerBtn" type="button" title="收起近期反應" aria-label="收起近期反應"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      </div>
+    </div>
+    <div class="reaction-drawer-list" id="reactionDrawerList"></div>
+  </div>
+
   <footer>
     <button class="btn-icon sticker-toggle-btn" id="stickerBtn" type="button" title="傳送貼圖">😊</button>
+    <button class="btn-icon reaction-toggle-btn" id="reactionQuoteBtn" type="button" title="引用近期桌面反應並回覆">💬</button>
     <button class="btn-icon screen-toggle-btn" id="screenAttachBtn" type="button" style="display:none;" title="附帶目前電腦畫面（本機 Ollama 視覺模型轉文字）">👁️</button>
     <textarea id="msgInput" rows="1" placeholder="跟桌寵說點什麼..."></textarea>
     <button id="sendBtn">傳送</button>

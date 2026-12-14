@@ -50,6 +50,64 @@ export interface PetStyleOverride {
   chat_extra_rule?: string;
 }
 
+export interface QuotedReactionRef {
+  id: string;
+  ts: number;
+  app_identity: string;
+  reply: string;
+  summary?: string;
+  visible_evidence?: string[];
+}
+
+export interface ScreenReactionRecord {
+  id: string;
+  ts: number;
+  source: 'cloud' | 'local';
+  app_identity: string;
+  app_title?: string;
+  process_name?: string;
+  summary: string;
+  visible_evidence?: string[];
+  keywords?: string[];
+  stay_sec?: number;
+  reply: string;
+  emotion: PetEmotion;
+  sticker?: string | null;
+  user_engaged: boolean;
+  reply_count: number;
+}
+
+export interface TopicLedgerEntry {
+  key: string;
+  label: string;
+  category: 'game' | 'app' | 'entity' | 'topic';
+  dates: string[];
+  engaged_count: number;
+  total_reactions: number;
+  promoted_to_mem0?: boolean;
+  promoted_at?: string;
+  last_seen_at: string;
+}
+
+export interface ReactionSessionDigest {
+  app_identity: string;
+  start_ts: number;
+  end_ts: number;
+  start_hm: string;
+  end_hm: string;
+  duration_min: number;
+  reaction_count: number;
+  engaged_count: number;
+  verified_entities: string[];
+  consensus_keywords: string[];
+  highlights: Array<{
+    hm: string;
+    summary: string;
+    engaged: boolean;
+    pet_reply?: string;
+  }>;
+}
+
 export interface InteractRequest {
   user_id: string;
   device: {
@@ -61,6 +119,8 @@ export interface InteractRequest {
     content: string;
     sticker_id?: string;
   };
+  quoted_reaction_id?: string;
+  quoted_reaction?: Partial<QuotedReactionRef>;
   screen_context?: ScreenContextPayload;
   style_override?: PetStyleOverride;
   capabilities?: {
@@ -126,6 +186,7 @@ export interface ChatTurn {
   sticker?: string;
   ts?: number;
   meta?: string;
+  quoted_reaction?: QuotedReactionRef;
 }
 
 export interface TodoItem {
@@ -195,6 +256,7 @@ export interface DreamProfile {
   recent_snapshot: string;
   last_dream_date?: string;
   last_processed_ts: number;
+  last_reaction_processed_ts?: number;
   updated_at: string;
 }
 

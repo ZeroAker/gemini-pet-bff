@@ -7,7 +7,9 @@ import type {
   PetPersona,
   PetSkill,
   PetState,
+  ScreenReactionRecord,
   TodoItem,
+  TopicLedgerEntry,
   UpgradeStatus,
   WhatsAppAlert,
 } from '../types';
@@ -537,5 +539,110 @@ export class StateService {
   async setCachedJson<T>(key: string, value: T, ttlSec: number): Promise<void> {
     const safeTtl = Math.max(10, Math.min(86400, Math.round(ttlSec)));
     await this.command(['SET', key, JSON.stringify(value), 'EX', safeTtl]);
+  }
+
+  async getScreenReactions(
+    userId: string,
+    options: { sinceTs?: number; limit?: number } = {}
+  ): Promise<ScreenReactionRecord[]> {
+    const raw = await this.command<string | null>(['GET', `reactions:${userId}`]);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as ScreenReactionRecord[];
+      if (!Array.isArray(parsed)) return [];
+      const cutoff = Date.now() - 48 * 3_600_000;
+      const sinceTs = typeof options.sinceTs === 'number' && Number.isFinite(options.sinceTs)
+        ? Math.max(cutoff, options.sinceTs)
+        : cutoff;
+      const filtered = parsed.filter(
+        (item) =>
+          item &&
+          typeof item.id === 'string' &&
+          typeof item.ts === 'number' &&
+          item.ts >= sinceTs &&
+          typeof item.reply === 'string' &&
+          item.reply.trim().length > 0
+      );
+      const limit = typeof options.limit === 'number' && options.limit > 0
+        ? Math.min(120, Math.round(options.limit))
+        : 120;
+      return filtered.slice(-limit);
+    } catch {
+      return [];
+    }
+  }
+
+  async appendScreenReaction(
+    userId: string,
+    record: ScreenReactionRecord
+  ): Promise<ScreenReactionRecord> {
+    const current = await this.getScreenReactions(userId, { limit: 120 });
+    const existingIdx = current.findIndex((item) => item.id === record.id);
+    if (existingIdx >= 0) {
+      return current[existingIdx];
+    }
+    // Near-duplicate guard: avoid double-logging same reply within 10s
+    const dup = current.find(
+      (item) => Math.abs(item.ts - record.ts) <= 10_000 && item.reply === record.reply
+    );
+    if (dup) {
+      return dup;
+    }
+    const next = [...current, record].slice(-120);
+    await this.command(['SET', `reactions:${userId}`, JSON.stringify(next), 'EX', 172800]);
+    return record;
+  }
+
+  async findScreenReactionById(
+    userId: string,
+    reactionId: string
+  ): Promise<ScreenReactionRecord | null> {
+    const id = String(reactionId || '').trim();
+    if (!id) return null;
+    const list = await this.getScreenReactions(userId, { limit: 120 });
+    return list.find((item) => item.id === id) ?? null;
+  }
+
+  async markScreenReactionEngaged(
+    userId: string,
+    reactionId: string
+  ): Promise<ScreenReactionRecord | null> {
+    const id = String(reactionId || '').trim();
+    if (!id) return null;
+    const list = await this.getScreenReactions(userId, { limit: 120 });
+    const idx = list.findIndex((item) => item.id === id);
+    if (idx < 0) return null;
+    const target = list[idx];
+    const updated: ScreenReactionRecord = {
+      ...target,
+      user_engaged: true,
+      reply_count: (target.reply_count || 0) + 1,
+    };
+    list[idx] = updated;
+    await this.command(['SET', `reactions:${userId}`, JSON.stringify(list), 'EX', 172800]);
+    return updated;
+  }
+
+  async getTopicLedger(userId: string): Promise<Record<string, TopicLedgerEntry>> {
+    const raw = await this.command<string | null>(['GET', `topic_ledger:${userId}`]);
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw) as Record<string, TopicLedgerEntry>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      return parsed;
+    } catch {
+      return {};
+    }
+  }
+
+  async saveTopicLedger(
+    userId: string,
+    ledger: Record<string, TopicLedgerEntry>
+  ): Promise<void> {
+    const entries = Object.entries(ledger)
+      .sort((a, b) => Date.parse(b[1].last_seen_at || '') - Date.parse(a[1].last_seen_at || ''))
+      .slice(0, 80);
+    const trimmed = Object.fromEntries(entries);
+    await this.command(['SET', `topic_ledger:${userId}`, JSON.stringify(trimmed), 'EX', 1209600]);
   }
 }
