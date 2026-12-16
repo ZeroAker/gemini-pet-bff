@@ -23,7 +23,7 @@ on:
       model_upgrader:
         description: 'Primary upgrader model'
         required: false
-        default: 'gemini-4-argon'
+        default: 'gemini-4-neon'
         type: string
 
 permissions:

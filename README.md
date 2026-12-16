@@ -14,7 +14,7 @@
 - **三級自動模型切換**：根據訊息複雜度與意圖自動分派模型，並內建跨世代參數相容與自動降級備援鏈：
   - `simple`（閒聊 / 路由器）：`gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemini-4-hydrogen`
   - `medium`（工具呼叫 / 整理）：`gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash-lite`
-  - `complex`（深度分析 / 程式架構）：`gemini-4-argon` → `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash-lite`
+  - `complex`（深度分析 / 程式架構）：`gemini-4-neon` → `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash-lite`
 - **多輪 Function Calling（最多 4 輪）**：完整保留 Gemini 3 / 4 工具呼叫所需的 `thoughtSignature`，並支援桌面端本機動作中斷續傳（`/v1/pet/interact/resume`）。
 - **工具宣告與執行解耦**：`src/tools.ts` 專責工具 Schema 宣告與按意圖動態掛載，內建核心工具實作獨立於 `src/tools/builtin-handlers.ts`，自訂插件則由 `src/plugins/registry.ts` 統一註冊。
 

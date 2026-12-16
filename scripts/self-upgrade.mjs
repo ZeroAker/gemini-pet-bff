@@ -7,7 +7,7 @@ import ts from 'typescript';
 
 // ============================================================================
 // 方案 B：薄型安全外殼 + @google/gemini-cli 原生 Coding Agent
-// - 前置確定性安全閘門 + 模型選配（一般任務用 hydrogen，複雜／高風險或修復自動升檔 argon）
+// - 前置確定性安全閘門 + 模型選配（一般任務用 hydrogen，複雜／高風險或修復自動升檔 neon）
 // - 以隔離環境變數啟動 Gemini CLI（移除 GH_TOKEN / REDIS 等機密），透過 stream-json 回寫即時心跳
 // - 執行後外殼強制執行確定性最終閘門（Tier 0/1 保護、核心合約、防大量刪碼、UI 沙盒、tsc、wrangler dry-run）
 // - 失敗自動帶錯誤回饋給高階模型修復（最多 2 輪），全通過才自動開 PR 並合併
@@ -94,7 +94,7 @@ const instruction = (process.env.INPUT_INSTRUCTION || '').trim();
 const apiKey = (process.env.GOOGLE_CLOUD_API_KEY || '').trim();
 const projectId = (process.env.INPUT_GCP_PROJECT_ID || '').trim();
 const location = (process.env.INPUT_GCP_LOCATION || 'global').trim();
-const deepModel = (process.env.INPUT_MODEL_UPGRADER || 'gemini-4-argon').trim();
+const deepModel = (process.env.INPUT_MODEL_UPGRADER || 'gemini-4-neon').trim();
 const balancedModel = 'gemini-4-hydrogen';
 const fallbackFastModel = 'gemini-3.8-flash';
 const baseBranch = (process.env.BASE_BRANCH || 'main').trim();
@@ -273,7 +273,7 @@ function checkDeterministicForbiddenIntent(rawInstruction) {
   return null;
 }
 
-// 輕量啟發式判斷首輪應使用的模型：高風險／跨層複雜任務直接由 deepModel (argon) 開局，一般任務用 balancedModel (hydrogen) 提速
+// 輕量啟發式判斷首輪應使用的模型：高風險／跨層複雜任務直接由 deepModel (neon) 開局，一般任務用 balancedModel (hydrogen) 提速
 function pickInitialModelOrder(rawInstruction) {
   const text = String(rawInstruction || '');
   const mentionsTier1 = Array.from(TIER1_CRITICAL_FILES).some((p) => text.includes(p));
@@ -1050,7 +1050,7 @@ async function main() {
 
   prepareGeminiUserConfig();
 
-  // 步驟 1：依任務特徵決定起始模型鏈（一般任務由 hydrogen 提速，複雜／核心由 argon 開局）
+  // 步驟 1：依任務特徵決定起始模型鏈（一般任務由 hydrogen 提速，複雜／核心由 neon 開局）
   const initialPlan = pickInitialModelOrder(instruction);
   let activeModelUsed = initialPlan.models[0];
   let totalToolCalls = 0;
