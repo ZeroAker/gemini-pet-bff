@@ -147,6 +147,8 @@ export interface AtlasAutomationJob {
   is_wow?: boolean;
   ground_truth_hints?: string;
   student_draft?: string;
+  manual_hint?: string;
+  thinking_level?: 'LOW' | 'MEDIUM' | 'HIGH';
 }
 
 export interface ElectronPetBridge {

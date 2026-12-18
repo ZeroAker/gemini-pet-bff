@@ -1239,6 +1239,7 @@
                   is_wow: Boolean(job.is_wow),
                   ground_truth_hints: job.ground_truth_hints || '',
                   student_draft: job.student_draft || '',
+                  manual_hint: job.manual_hint || '',
                   thinking_level: job.thinking_level || 'MEDIUM'
                 };
               } else {
