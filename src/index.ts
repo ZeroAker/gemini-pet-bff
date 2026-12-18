@@ -10,7 +10,17 @@ import {
 } from './plugins/proactive-messages';
 import { getBotStickerById, getStickerById, getUserStickers, STICKER_PACK_VERSION, toStickerPayload } from './plugins/stickers';
 import { handlePetInteract, handlePetInteractResume } from './routes/pet-interact';
-import { GameVisionService, GeminiService, StateService } from './services';
+import {
+  GameVisionService,
+  GeminiService,
+  getDefaultModelConfig,
+  mergeEffectiveModelConfig,
+  RECOMMENDED_MODEL_PRESETS,
+  resolveEffectiveEnvForUser,
+  sanitizeModelConfigOverrides,
+  sanitizeModelId,
+  StateService,
+} from './services';
 import type { Env, PetEmotion, PetState, ScreenReactionRecord } from './types';
 import { CHAT_HTML } from './ui';
 
@@ -261,7 +271,8 @@ app.post('/v1/pet/screen-react', async (c) => {
   }
 
   const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
-  const geminiSvc = new GeminiService(c.env);
+  const effectiveEnv = await resolveEffectiveEnvForUser(c.env, stateSvc, userId);
+  const geminiSvc = new GeminiService(effectiveEnv);
   const [state, dreamProfile, recentChatHistory] = await Promise.all([
     stateSvc.getPetState(userId),
     stateSvc.getDreamProfile(userId),
@@ -462,7 +473,13 @@ app.post('/v1/pet/atlas/auto-calibrate', async (c) => {
     return c.json({ ok: false, error: 'Missing or oversized game_name / image_base64' }, 400);
   }
 
-  const visionSvc = new GameVisionService(c.env);
+  const userId =
+    (typeof body.uid === 'string' && body.uid.trim()) ||
+    c.req.query('uid') ||
+    'zero_main';
+  const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
+  const effectiveEnv = await resolveEffectiveEnvForUser(c.env, stateSvc, userId);
+  const visionSvc = new GameVisionService(effectiveEnv);
   const res = await visionSvc.autoCalibrateGameRois({
     gameName,
     processName,
@@ -498,7 +515,13 @@ app.post('/v1/pet/atlas/identify', async (c) => {
     return c.json({ ok: false, error: 'Image payload too large' }, 400);
   }
 
-  const visionSvc = new GameVisionService(c.env);
+  const userId =
+    (typeof body.uid === 'string' && body.uid.trim()) ||
+    c.req.query('uid') ||
+    'zero_main';
+  const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
+  const effectiveEnv = await resolveEffectiveEnvForUser(c.env, stateSvc, userId);
+  const visionSvc = new GameVisionService(effectiveEnv);
   const res = await visionSvc.identifyGameEntity({
     gameName,
     slot,
@@ -533,7 +556,13 @@ app.post('/v1/pet/samples/teacher-label', async (c) => {
     return c.json({ ok: false, error: 'Missing or oversized game_id / image_base64' }, 400);
   }
 
-  const visionSvc = new GameVisionService(c.env);
+  const userId =
+    (typeof body.uid === 'string' && body.uid.trim()) ||
+    c.req.query('uid') ||
+    'zero_main';
+  const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
+  const effectiveEnv = await resolveEffectiveEnvForUser(c.env, stateSvc, userId);
+  const visionSvc = new GameVisionService(effectiveEnv);
   const res = await visionSvc.teacherLabelGameFrame({
     gameId,
     gameName,
@@ -688,7 +717,8 @@ app.post('/v1/pet/dream/trigger', async (c) => {
   const userId = c.req.query('uid') || 'zero_main';
   const force = c.req.query('force') === 'true';
   const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
-  const dreamSvc = new DreamService(c.env);
+  const effectiveEnv = await resolveEffectiveEnvForUser(c.env, stateSvc, userId);
+  const dreamSvc = new DreamService(effectiveEnv);
 
   try {
     const result = await dreamSvc.processUser(userId, stateSvc, { force });
@@ -702,6 +732,113 @@ app.post('/v1/pet/dream/trigger', async (c) => {
     });
   } catch (err) {
     return c.json({ ok: false, error: err instanceof Error ? err.message : String(err) }, 500);
+  }
+});
+
+app.get('/v1/pet/models/config', async (c) => {
+  const userId = c.req.query('uid') || 'zero_main';
+  const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
+  const defaults = getDefaultModelConfig(c.env);
+  const overrides = (await stateSvc.getModelConfig(userId)) || {};
+  const effective = mergeEffectiveModelConfig(c.env, overrides);
+  return c.json({
+    ok: true,
+    uid: userId,
+    defaults,
+    overrides,
+    effective,
+    presets: RECOMMENDED_MODEL_PRESETS,
+  });
+});
+
+app.put('/v1/pet/models/config', async (c) => {
+  let body: Record<string, unknown> = {};
+  try {
+    body = await c.req.json<Record<string, unknown>>();
+  } catch {
+    return c.json({ ok: false, error: 'Invalid JSON body' }, 400);
+  }
+
+  const userId =
+    (typeof body.uid === 'string' && body.uid.trim()) ||
+    c.req.query('uid') ||
+    'zero_main';
+  const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
+  const defaults = getDefaultModelConfig(c.env);
+
+  if (body.reset === true) {
+    await stateSvc.resetModelConfig(userId);
+    return c.json({
+      ok: true,
+      reset: true,
+      uid: userId,
+      defaults,
+      overrides: {},
+      effective: defaults,
+    });
+  }
+
+  const rawOverrides =
+    body.overrides && typeof body.overrides === 'object' ? body.overrides : body;
+  const cleanOverrides = sanitizeModelConfigOverrides(rawOverrides);
+  // 若使用者填入的值與系統預設相同，則不存為多餘覆寫，保持設定精簡
+  const prunedOverrides = {
+    ...(cleanOverrides.fast && cleanOverrides.fast !== defaults.fast ? { fast: cleanOverrides.fast } : {}),
+    ...(cleanOverrides.balanced && cleanOverrides.balanced !== defaults.balanced
+      ? { balanced: cleanOverrides.balanced }
+      : {}),
+    ...(cleanOverrides.deep && cleanOverrides.deep !== defaults.deep ? { deep: cleanOverrides.deep } : {}),
+    ...(cleanOverrides.upgrader && cleanOverrides.upgrader !== defaults.upgrader
+      ? { upgrader: cleanOverrides.upgrader }
+      : {}),
+    ...(cleanOverrides.dreamer && cleanOverrides.dreamer !== defaults.dreamer
+      ? { dreamer: cleanOverrides.dreamer }
+      : {}),
+  };
+
+  const saved = await stateSvc.saveModelConfig(userId, prunedOverrides);
+  const effective = mergeEffectiveModelConfig(c.env, saved);
+  return c.json({
+    ok: true,
+    uid: userId,
+    defaults,
+    overrides: saved,
+    effective,
+  });
+});
+
+app.post('/v1/pet/models/probe', async (c) => {
+  let body: Record<string, unknown> = {};
+  try {
+    body = await c.req.json<Record<string, unknown>>();
+  } catch {
+    body = {};
+  }
+
+  const userId =
+    (typeof body.uid === 'string' && body.uid.trim()) ||
+    c.req.query('uid') ||
+    'zero_main';
+  const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
+  const effectiveEnv = await resolveEffectiveEnvForUser(c.env, stateSvc, userId);
+  const geminiSvc = new GeminiService(effectiveEnv);
+
+  const requestedModels = Array.isArray(body.models)
+    ? body.models.map((item) => sanitizeModelId(item)).filter((m): m is string => Boolean(m))
+    : undefined;
+
+  try {
+    const results = await geminiSvc.probeModels(requestedModels);
+    return c.json({
+      ok: true,
+      location: effectiveEnv.GCP_LOCATION || 'global',
+      results,
+    });
+  } catch (err) {
+    return c.json(
+      { ok: false, error: err instanceof Error ? err.message : String(err) },
+      500
+    );
   }
 });
 
@@ -848,10 +985,15 @@ export default {
       const targets = users.length > 0 ? users : ['zero_main'];
       await Promise.all(targets.map((uid) => runLifecycleTick(uid, stateSvc)));
 
-      // 每日香港時間 03:00 自動執行深夜「發夢」記憶整理與性格演化
+      // 每日香港時間 03:00 自動執行深夜「發夢」記憶整理與性格演化（支援各用戶自訂模型覆寫）
       if (hkHour === 3) {
-        const dreamSvc = new DreamService(env);
-        const dreamResults = await dreamSvc.runForAllUsers(stateSvc, { force: false });
+        const dreamResults = await Promise.all(
+          targets.map(async (uid) => {
+            const effectiveEnv = await resolveEffectiveEnvForUser(env, stateSvc, uid);
+            const dreamSvc = new DreamService(effectiveEnv);
+            return dreamSvc.processUser(uid, stateSvc, { force: false });
+          })
+        );
         console.log('[Cron:NightlyDream]', JSON.stringify(dreamResults));
       }
     })();

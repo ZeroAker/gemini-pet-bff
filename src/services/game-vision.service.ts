@@ -1,4 +1,5 @@
 import type { Env } from '../types';
+import { isThinkingModel } from './model-config.service';
 
 interface VisionGeminiPart {
   text?: string;
@@ -69,8 +70,8 @@ export class GameVisionService {
     this.location = (env.GCP_LOCATION || 'global').trim();
 
     const fast = (env.MODEL_FAST || 'gemini-3.5-flash-lite').trim();
-    const balanced = (env.MODEL_BALANCED || 'gemini-4-hydrogen').trim();
-    this.mediumModels = Array.from(new Set([balanced, 'gemini-3.8-flash', fast]));
+    const balanced = (env.MODEL_BALANCED || 'gemini-helium').trim();
+    this.mediumModels = Array.from(new Set([balanced, 'gemini-helium', 'gemini-4-hydrogen', fast]));
   }
 
   private buildEndpoint(model: string): string {
@@ -90,7 +91,7 @@ export class GameVisionService {
     forceJson: boolean,
     thinkingLevel: TeacherThinkingLevel = 'MEDIUM'
   ): Record<string, unknown> {
-    if (model.startsWith('gemini-4')) {
+    if (isThinkingModel(model)) {
       return {
         thinkingConfig: { thinkingLevel },
         ...(forceJson ? { responseMimeType: 'application/json' } : {}),

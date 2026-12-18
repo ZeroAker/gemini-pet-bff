@@ -833,16 +833,35 @@ async function generateAiCareSentence(
   const timer = setTimeout(() => controller.abort(), 6000);
 
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const projectId = extractEnvString(ctx, ['GCP_PROJECT_ID']);
+    const location = extractEnvString(ctx, ['GCP_LOCATION']) || 'global';
+    const model = extractEnvString(ctx, ['MODEL_FAST']) || 'gemini-3.5-flash-lite';
+    const keyParam = `key=${encodeURIComponent(apiKey)}`;
+    const host =
+      location === 'global'
+        ? 'https://aiplatform.googleapis.com'
+        : `https://${location}-aiplatform.googleapis.com`;
+    const endpoint = projectId
+      ? `${host}/v1/projects/${projectId}/locations/${location}/publishers/google/models/${model}:generateContent?${keyParam}`
+      : `https://aiplatform.googleapis.com/v1/publishers/google/models/${model}:generateContent?${keyParam}`;
+
+    const isThinking =
+      model.startsWith('gemini-4') || model.startsWith('gemini-5') || model === 'gemini-helium';
+    const generationConfig: Record<string, unknown> = isThinking
+      ? {
+          thinkingConfig: { thinkingLevel: model === 'gemini-helium' ? 'MINIMAL' : 'LOW' },
+        }
+      : {
+          temperature: 0.9,
+          maxOutputTokens: 150,
+        };
+
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.9,
-          maxOutputTokens: 150,
-        },
+        generationConfig,
       }),
       signal: controller.signal,
     });

@@ -1,5 +1,6 @@
 import type { StateService } from './redis-state.service';
 import type { Env } from '../types';
+import { isThinkingModel, resolveThinkingLevel } from './model-config.service';
 
 export type SearchFreshness = 'realtime' | 'recent' | 'any';
 
@@ -77,8 +78,8 @@ export class WebSearchService {
     this.location = (env.GCP_LOCATION || 'global').trim();
 
     const fast = (env.MODEL_FAST || 'gemini-3.5-flash-lite').trim();
-    const balanced = (env.MODEL_BALANCED || 'gemini-4-hydrogen').trim();
-    this.candidateModels = Array.from(new Set([fast, 'gemini-3.8-flash', balanced]));
+    const balanced = (env.MODEL_BALANCED || 'gemini-helium').trim();
+    this.candidateModels = Array.from(new Set([fast, balanced, 'gemini-helium', 'gemini-4-hydrogen']));
   }
 
   private buildEndpoint(model: string): string {
@@ -94,9 +95,9 @@ export class WebSearchService {
   }
 
   private buildGenerationConfig(model: string): Record<string, unknown> {
-    if (model.startsWith('gemini-4')) {
+    if (isThinkingModel(model)) {
       return {
-        thinkingConfig: { thinkingLevel: 'LOW' },
+        thinkingConfig: { thinkingLevel: resolveThinkingLevel(model, 'MINIMAL') },
       };
     }
     return {

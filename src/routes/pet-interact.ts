@@ -10,6 +10,7 @@ import {
   formatHongKongHm,
   GeminiService,
   MemoryService,
+  resolveEffectiveEnvForUser,
   StateService,
 } from '../services';
 import type { AgentTurnOutcome } from '../services/gemini-agent.service';
@@ -267,7 +268,8 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
   const userId = body.user_id || 'default_user';
   const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
   const memorySvc = new MemoryService(c.env.MEM0_API_KEY);
-  const geminiSvc = new GeminiService(c.env);
+  const effectiveEnv = await resolveEffectiveEnvForUser(c.env, stateSvc, userId);
+  const geminiSvc = new GeminiService(effectiveEnv);
 
   const locked = await stateSvc.acquireLock(userId);
   if (!locked) {
@@ -385,7 +387,8 @@ export async function handlePetInteractResume(c: Context<{ Bindings: Env }>) {
 
   const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
   const memorySvc = new MemoryService(c.env.MEM0_API_KEY);
-  const geminiSvc = new GeminiService(c.env);
+  const effectiveEnv = await resolveEffectiveEnvForUser(c.env, stateSvc, userId);
+  const geminiSvc = new GeminiService(effectiveEnv);
 
   const locked = await stateSvc.acquireLock(userId);
   if (!locked) {

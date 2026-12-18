@@ -25,6 +25,7 @@ import type {
   RouteDecision,
   ScreenContextPayload,
 } from '../types';
+import { isThinkingModel, resolveThinkingLevel } from './model-config.service';
 import { formatHongKongHm, formatRelativeAgeCantonese } from './reaction-distiller.service';
 import type { StateService } from './redis-state.service';
 
@@ -103,14 +104,14 @@ export class GeminiService {
     this.location = (env.GCP_LOCATION || 'global').trim();
 
     const fast = (env.MODEL_FAST || 'gemini-3.5-flash-lite').trim();
-    const balanced = (env.MODEL_BALANCED || 'gemini-4-hydrogen').trim();
+    const balanced = (env.MODEL_BALANCED || 'gemini-helium').trim();
     const deep = (env.MODEL_DEEP || 'gemini-4-neon').trim();
 
-    // 全面改用 3.5 / 3.8 / 4 現役模型作為主路徑與自動備援鏈
+    // 採用 Gemini 3.5 Flash-Lite / Helium / 4 Neon 現役分層主路徑與自動備援鏈
     this.models = {
-      simple: Array.from(new Set([fast, 'gemini-3.8-flash', balanced])),
-      medium: Array.from(new Set([balanced, 'gemini-3.8-flash', fast])),
-      complex: Array.from(new Set([deep, 'gemini-4-neon', balanced, 'gemini-3.8-flash', fast])),
+      simple: Array.from(new Set([fast, balanced, 'gemini-helium', 'gemini-4-hydrogen'])),
+      medium: Array.from(new Set([balanced, 'gemini-helium', 'gemini-4-hydrogen', fast])),
+      complex: Array.from(new Set([deep, 'gemini-4-neon', balanced, 'gemini-helium', 'gemini-4-hydrogen', fast])),
     };
   }
 
@@ -126,20 +127,21 @@ export class GeminiService {
     return `${host}/v1/projects/${this.projectId}/locations/${this.location}/publishers/google/models/${model}:generateContent?${keyParam}`;
   }
 
-  // 依模型世代自動產生合規的 generationConfig（避免 Gemini 4 與 3.x 參數衝突）
+  // 依模型世代自動產生合規的 generationConfig（相容 Gemini Helium、Gemini 4 與 3.5）
   private buildGenerationConfig(
     model: string,
-    options: { tier: ComplexityTier; forceJson: boolean; isRouter?: boolean }
+    options: { tier: ComplexityTier; forceJson: boolean; isRouter?: boolean; preferMinimal?: boolean }
   ): Record<string, unknown> {
-    const isGemini4 = model.startsWith('gemini-4');
-
-    if (isGemini4) {
-      const thinkingLevel =
-        options.isRouter || options.tier === 'simple'
-          ? 'LOW'
-          : options.tier === 'medium'
-            ? 'MEDIUM'
-            : 'HIGH';
+    if (isThinkingModel(model)) {
+      const preferred =
+        options.isRouter || options.preferMinimal
+          ? 'MINIMAL'
+          : options.tier === 'simple'
+            ? 'LOW'
+            : options.tier === 'medium'
+              ? 'MEDIUM'
+              : 'HIGH';
+      const thinkingLevel = resolveThinkingLevel(model, preferred);
 
       return {
         thinkingConfig: { thinkingLevel },
@@ -147,7 +149,7 @@ export class GeminiService {
       };
     }
 
-    // Gemini 3.5 / 3.8 系列
+    // Gemini 3.5 等輕量系列
     return {
       temperature: options.isRouter ? 0 : options.tier === 'complex' ? 0.4 : 0.7,
       ...(options.isRouter ? { maxOutputTokens: 120 } : {}),
@@ -302,34 +304,59 @@ export class GeminiService {
     };
   }
 
-  async probeModels(): Promise<Array<{ model: string; ok: boolean; status: number; detail?: string }>> {
+  async probeModels(
+    customModels?: string[]
+  ): Promise<Array<{ model: string; ok: boolean; status: number; latency_ms: number; detail?: string }>> {
     if (!this.apiKey) throw new Error('找不到環境變數 GOOGLE_CLOUD_API_KEY');
     const upgrader = (this.env.MODEL_UPGRADER || 'gemini-4-neon').trim();
-    const allModels = Array.from(
-      new Set([
-        ...this.models.simple,
-        ...this.models.medium,
-        ...this.models.complex,
-        upgrader,
-      ])
-    );
+    const dreamer = (this.env.MODEL_DREAMER || 'gemini-helium').trim();
+    const allModels =
+      Array.isArray(customModels) && customModels.length > 0
+        ? Array.from(new Set(customModels.map((m) => m.trim()).filter(Boolean))).slice(0, 8)
+        : Array.from(
+            new Set([
+              ...this.models.simple,
+              ...this.models.medium,
+              ...this.models.complex,
+              upgrader,
+              dreamer,
+            ])
+          );
 
     return Promise.all(
       allModels.map(async (model) => {
-        const res = await fetch(this.buildEndpoint(model), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-            generationConfig: this.buildGenerationConfig(model, {
-              tier: 'simple',
-              forceJson: false,
-              isRouter: true,
+        const startedAt = Date.now();
+        try {
+          const res = await fetch(this.buildEndpoint(model), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+              generationConfig: this.buildGenerationConfig(model, {
+                tier: 'simple',
+                forceJson: false,
+                isRouter: true,
+              }),
             }),
-          }),
-        });
-        if (res.ok) return { model, ok: true, status: res.status };
-        return { model, ok: false, status: res.status, detail: (await res.text()).slice(0, 180) };
+          });
+          const latencyMs = Math.max(0, Date.now() - startedAt);
+          if (res.ok) return { model, ok: true, status: res.status, latency_ms: latencyMs };
+          return {
+            model,
+            ok: false,
+            status: res.status,
+            latency_ms: latencyMs,
+            detail: (await res.text()).slice(0, 180),
+          };
+        } catch (err) {
+          return {
+            model,
+            ok: false,
+            status: 0,
+            latency_ms: Math.max(0, Date.now() - startedAt),
+            detail: err instanceof Error ? err.message : String(err),
+          };
+        }
       })
     );
   }
@@ -988,7 +1015,7 @@ export class GeminiService {
       .join('\n\n');
 
     try {
-      // 依設定選擇反應模型：fast (Flash-Lite 極速) 或 balanced (Gemini 4 Hydrogen 最自然香港廣東話)
+      // 依設定選擇反應模型：fast (Flash-Lite 極速) 或 balanced (Gemini Helium MINIMAL 最自然低延遲廣東話)
       const targetModels = params.reactionModel === 'fast' ? this.models.simple : this.models.medium;
       const { parts } = await this.callVertex(targetModels, (model) => ({
         systemInstruction: { parts: [{ text: systemPrompt }] },
@@ -996,6 +1023,7 @@ export class GeminiService {
         generationConfig: this.buildGenerationConfig(model, {
           tier: 'simple',
           forceJson: true,
+          preferMinimal: true,
         }),
       }));
 

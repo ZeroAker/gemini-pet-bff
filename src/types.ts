@@ -319,3 +319,23 @@ export interface WhatsAppAlert {
   ts: number;
 }
 
+export type ModelSlotKey = 'fast' | 'balanced' | 'deep' | 'upgrader' | 'dreamer';
+
+export interface ModelConfigOverrides {
+  fast?: string;
+  balanced?: string;
+  deep?: string;
+  upgrader?: string;
+  dreamer?: string;
+  updated_at?: string;
+}
+
+export interface EffectiveModelConfig {
+  fast: string;
+  balanced: string;
+  deep: string;
+  upgrader: string;
+  dreamer: string;
+}
+
+

@@ -95,8 +95,8 @@ const apiKey = (process.env.GOOGLE_CLOUD_API_KEY || '').trim();
 const projectId = (process.env.INPUT_GCP_PROJECT_ID || '').trim();
 const location = (process.env.INPUT_GCP_LOCATION || 'global').trim();
 const deepModel = (process.env.INPUT_MODEL_UPGRADER || 'gemini-4-neon').trim();
-const balancedModel = 'gemini-4-hydrogen';
-const fallbackFastModel = 'gemini-3.8-flash';
+const balancedModel = 'gemini-helium';
+const fallbackModel = 'gemini-4-hydrogen';
 const baseBranch = (process.env.BASE_BRANCH || 'main').trim();
 const redisUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim();
 const redisToken = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
@@ -287,12 +287,12 @@ function pickInitialModelOrder(rawInstruction) {
   if (looksComplex) {
     return {
       tier: 'deep',
-      models: Array.from(new Set([deepModel, balancedModel, fallbackFastModel].filter(Boolean))),
+      models: Array.from(new Set([deepModel, balancedModel, 'gemini-4-carbon', fallbackModel].filter(Boolean))),
     };
   }
   return {
     tier: 'balanced',
-    models: Array.from(new Set([balancedModel, deepModel, fallbackFastModel].filter(Boolean))),
+    models: Array.from(new Set([balancedModel, deepModel, fallbackModel].filter(Boolean))),
   };
 }
 

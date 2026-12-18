@@ -2,6 +2,7 @@ import type {
   ChatTurn,
   DreamInboxItem,
   DreamProfile,
+  ModelConfigOverrides,
   PetCareMeta,
   PetDiaryEntry,
   PetPersona,
@@ -13,6 +14,7 @@ import type {
   UpgradeStatus,
   WhatsAppAlert,
 } from '../types';
+import { sanitizeModelConfigOverrides } from './model-config.service';
 
 const SKILL_NAME_PATTERN = /^[a-z0-9-]{2,40}$/;
 const MAX_SKILLS_PER_USER = 30;
@@ -644,5 +646,41 @@ export class StateService {
       .slice(0, 80);
     const trimmed = Object.fromEntries(entries);
     await this.command(['SET', `topic_ledger:${userId}`, JSON.stringify(trimmed), 'EX', 1209600]);
+  }
+
+  async getModelConfig(userId: string): Promise<ModelConfigOverrides | null> {
+    const raw = await this.command<string | null>(['GET', `model_config:${userId}`]);
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      const sanitized = sanitizeModelConfigOverrides(parsed);
+      return Object.keys(sanitized).length > 0 ? sanitized : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveModelConfig(
+    userId: string,
+    overrides: ModelConfigOverrides
+  ): Promise<ModelConfigOverrides> {
+    const clean = sanitizeModelConfigOverrides(overrides);
+    const hasAnyOverride = Boolean(
+      clean.fast || clean.balanced || clean.deep || clean.upgrader || clean.dreamer
+    );
+    if (!hasAnyOverride) {
+      await this.resetModelConfig(userId);
+      return {};
+    }
+    const next: ModelConfigOverrides = {
+      ...clean,
+      updated_at: new Date().toISOString(),
+    };
+    await this.command(['SET', `model_config:${userId}`, JSON.stringify(next)]);
+    return next;
+  }
+
+  async resetModelConfig(userId: string): Promise<void> {
+    await this.command(['DEL', `model_config:${userId}`]);
   }
 }

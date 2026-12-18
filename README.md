@@ -11,10 +11,10 @@
 ## ✨ 核心功能亮點
 
 ### 1. 動態複雜度路由與 Agent 工具鏈
-- **三級自動模型切換**：根據訊息複雜度與意圖自動分派模型，並內建跨世代參數相容與自動降級備援鏈：
-  - `simple`（閒聊 / 路由器）：`gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemini-4-hydrogen`
-  - `medium`（工具呼叫 / 整理）：`gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash-lite`
-  - `complex`（深度分析 / 程式架構）：`gemini-4-neon` → `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash-lite`
+- **三級自動模型切換（支援於設定面板動態覆寫）**：根據訊息複雜度與意圖自動分派模型，並內建跨世代參數相容與自動降級備援鏈：
+  - `simple`（路由器 / 網頁搜尋 / 主動關懷）：`gemini-3.5-flash-lite` → `gemini-helium` (`MINIMAL`) → `gemini-4-hydrogen`
+  - `medium`（日常對話 / 工具呼叫 / 桌面反應 / 遊戲視覺）：`gemini-helium` → `gemini-4-hydrogen` → `gemini-3.5-flash-lite`
+  - `complex`（深度分析 / Self-Upgrade 修復）：`gemini-4-neon` → `gemini-helium` → `gemini-4-hydrogen` → `gemini-3.5-flash-lite`
 - **多輪 Function Calling（最多 4 輪）**：完整保留 Gemini 3 / 4 工具呼叫所需的 `thoughtSignature`，並支援桌面端本機動作中斷續傳（`/v1/pet/interact/resume`）。
 - **工具宣告與執行解耦**：`src/tools.ts` 專責工具 Schema 宣告與按意圖動態掛載，內建核心工具實作獨立於 `src/tools/builtin-handlers.ts`，自訂插件則由 `src/plugins/registry.ts` 統一註冊。
 

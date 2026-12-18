@@ -2,6 +2,7 @@ import {
   clusterReactionsToSessions,
   updateTopicLedgerAndSelectPromotions,
 } from './services';
+import { isThinkingModel } from './services/model-config.service';
 import type { StateService } from './services';
 import type {
   DreamInboxItem,
@@ -110,14 +111,14 @@ export class DreamService {
     this.location = (env.GCP_LOCATION || 'global').trim();
     this.mem0ApiKey = (env.MEM0_API_KEY || '').trim();
 
-    const primary = (env.MODEL_DREAMER || 'gemini-4-hydrogen').trim();
+    const primary = (env.MODEL_DREAMER || 'gemini-helium').trim();
     this.candidateModels = Array.from(
       new Set(
         [
           primary,
+          'gemini-helium',
           'gemini-4-hydrogen',
           'gemini-4-neon',
-          'gemini-3.8-flash',
           'gemini-3.5-flash-lite',
         ].filter(Boolean)
       )
@@ -222,7 +223,7 @@ export class DreamService {
     const errors: string[] = [];
 
     for (const model of this.candidateModels) {
-      const generationConfig = model.startsWith('gemini-4')
+      const generationConfig = isThinkingModel(model)
         ? {
             responseMimeType: 'application/json',
             thinkingConfig: { thinkingLevel: 'MEDIUM' },

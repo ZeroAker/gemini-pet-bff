@@ -8,7 +8,7 @@ const VALID_MOODS = new Set(['idle', 'happy', 'thinking', 'sleepy', 'caring']);
 const apiKey = (process.env.GOOGLE_CLOUD_API_KEY || '').trim();
 const projectId = (process.env.GCP_PROJECT_ID || '').trim();
 const location = (process.env.GCP_LOCATION || 'global').trim();
-const primaryModel = (process.env.MODEL_DREAMER || 'gemini-4-hydrogen').trim();
+const primaryModel = (process.env.MODEL_DREAMER || 'gemini-helium').trim();
 const redisUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim();
 const redisToken = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
 const mem0ApiKey = (process.env.MEM0_API_KEY || '').trim();
@@ -19,9 +19,9 @@ const candidateModels = Array.from(
   new Set(
     [
       primaryModel,
-      'gemini-4-neon',
+      'gemini-helium',
       'gemini-4-hydrogen',
-      'gemini-3.8-flash',
+      'gemini-4-neon',
       'gemini-3.5-flash-lite',
     ].filter(Boolean)
   )
@@ -230,7 +230,9 @@ async function generateDreamOutput(contextPayload) {
 
   for (const model of candidateModels) {
     console.log(`嘗試呼叫 ${model} 進行深宵發夢反思...`);
-    const generationConfig = model.startsWith('gemini-4')
+    const isThinking =
+      model.startsWith('gemini-4') || model.startsWith('gemini-5') || model === 'gemini-helium';
+    const generationConfig = isThinking
       ? {
           responseMimeType: 'application/json',
           thinkingConfig: { thinkingLevel: 'MEDIUM' },

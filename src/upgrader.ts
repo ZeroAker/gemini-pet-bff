@@ -53,12 +53,22 @@ export class SelfUpgradeService {
     const actionsUrl = `https://github.com/${this.owner}/${this.repo}/actions/workflows/self-upgrade-runner.yml`;
     const now = new Date().toISOString();
 
+    let effectiveModel = this.upgraderModel;
+    try {
+      const overrides = await stateSvc.getModelConfig(userId);
+      if (overrides?.upgrader) {
+        effectiveModel = overrides.upgrader;
+      }
+    } catch {
+      // 忽略讀取模型覆寫失敗，沿用預設模型
+    }
+
     const record: UpgradeStatus = {
       status: 'running',
       step: 'dispatching',
       request: instruction,
       actions_url: actionsUrl,
-      logs: [`[${this.formatTime()}] 正在派發任務至 GitHub Actions 遠端升級引擎...`],
+      logs: [`[${this.formatTime()}] 正在派發任務至 GitHub Actions 遠端升級引擎（${effectiveModel}）...`],
       started_at: now,
       updated_at: now,
     };
@@ -82,7 +92,7 @@ export class SelfUpgradeService {
           instruction,
           gcp_project_id: this.projectId,
           gcp_location: this.location,
-          model_upgrader: this.upgraderModel,
+          model_upgrader: effectiveModel,
         },
       }),
     });
@@ -108,7 +118,7 @@ export class SelfUpgradeService {
 
     return {
       status: 'dispatched',
-      engine: `GitHub Actions (${this.upgraderModel} + 自動備援鏈)`,
+      engine: `GitHub Actions (${effectiveModel} + 自動備援鏈)`,
       actions_url: actionsUrl,
       message: '已成功派發至 GitHub Actions 執行深度思考、型別檢查與自動合併上線，可點擊上方「升級進度」即時追蹤。',
     };

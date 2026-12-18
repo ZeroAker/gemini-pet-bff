@@ -13,6 +13,51 @@
         <label>User ID（跨裝置記憶識別碼）</label>
         <input id="uidInput" type="text" placeholder="例如 zero_main" />
       </div>
+      <details id="modelSettingsSection" class="wa-settings-section settings-accordion">
+        <summary class="wa-settings-header settings-accordion-summary">
+          <span>🤖 雲端 AI 模型設定</span>
+          <span id="modelConfigBadge" class="wa-status-badge">預設</span>
+        </summary>
+        <div class="settings-accordion-body">
+          <div class="wa-status-detail">免重部署即時覆寫雲端 Gemini 模型（支援輸入未來新 Model ID），Web 與桌面端同步生效。</div>
+          <div class="model-slot-field">
+            <label for="modelBalancedSelect">主力模型（對話 / 工具 / 桌面反應 / 遊戲視覺）</label>
+            <select id="modelBalancedSelect" data-model-slot="balanced"></select>
+            <input id="modelBalancedCustom" class="model-custom-input" type="text" placeholder="輸入自訂 Model ID（例如 gemini-helium）" style="display:none;" />
+          </div>
+          <div class="model-slot-field">
+            <label for="modelDeepSelect">深度模型（複雜推演）</label>
+            <select id="modelDeepSelect" data-model-slot="deep"></select>
+            <input id="modelDeepCustom" class="model-custom-input" type="text" placeholder="輸入自訂 Model ID（例如 gemini-4-neon）" style="display:none;" />
+          </div>
+          <div class="model-slot-field">
+            <label for="modelUpgraderSelect">自我升級模型（Self-Upgrade 引擎）</label>
+            <select id="modelUpgraderSelect" data-model-slot="upgrader"></select>
+            <input id="modelUpgraderCustom" class="model-custom-input" type="text" placeholder="輸入自訂 Model ID（例如 gemini-4-neon）" style="display:none;" />
+          </div>
+          <details class="model-advanced-details">
+            <summary class="model-advanced-summary">⚙️ 進階槽位（極速路由／每日發夢）</summary>
+            <div class="model-advanced-body">
+              <div class="model-slot-field">
+                <label for="modelFastSelect">極速模型（意圖路由 / 搜尋 / 主動關懷）</label>
+                <select id="modelFastSelect" data-model-slot="fast"></select>
+                <input id="modelFastCustom" class="model-custom-input" type="text" placeholder="輸入自訂 Model ID（例如 gemini-3.5-flash-lite）" style="display:none;" />
+              </div>
+              <div class="model-slot-field">
+                <label for="modelDreamerSelect">發夢模型（每日日記 / 性格演化）</label>
+                <select id="modelDreamerSelect" data-model-slot="dreamer"></select>
+                <input id="modelDreamerCustom" class="model-custom-input" type="text" placeholder="輸入自訂 Model ID（例如 gemini-helium）" style="display:none;" />
+              </div>
+            </div>
+          </details>
+          <div id="modelConfigStatus" class="model-config-status">展開後自動讀取目前雲端模型配置</div>
+          <div class="wa-actions">
+            <button type="button" class="btn-icon" id="modelSaveBtn">💾 套用模型</button>
+            <button type="button" class="btn-icon" id="modelProbeBtn">🧪 測試連線</button>
+            <button type="button" class="btn-icon" id="modelResetBtn">↩️ 還原預設</button>
+          </div>
+        </div>
+      </details>
       <!-- [DESKTOP-ADAPTER-ONLY] Do not modify during standard Web Self-Upgrade -->
       <div id="windowLayerField" style="display:none;">
         <label for="windowLayerSelect">📌 桌寵視窗層級（Window Layer / 置頂設定）</label>
