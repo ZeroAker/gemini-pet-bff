@@ -14,6 +14,8 @@ export const UI_EVENTS = {
   UPGRADE_STATUS_SYNCED: 'pet:upgrade-status-synced',
   /** 主動關懷或系統氣泡通知觸發 */
   PROACTIVE_BUBBLE_SHOWN: 'pet:proactive-bubble-shown',
+  /** 主動關懷或鬧鐘排程由對話工具更新 */
+  PROACTIVE_RULES_UPDATED: 'pet:proactive-rules-updated',
   /** 照護餵食或小遊戲互動完成 */
   CARE_ACTION_COMPLETED: 'pet:care-action-completed',
 } as const;

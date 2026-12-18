@@ -2108,6 +2108,14 @@
               detail: { promptText: text, startedAt: Date.now() }
             }));
           }
+          if (data.meta.tools_used.indexOf('manage_proactive_messages') >= 0) {
+            if (typeof window.refreshProactiveScheduleFromCloud === 'function') {
+              window.refreshProactiveScheduleFromCloud(true);
+            }
+            window.dispatchEvent(new CustomEvent('pet:proactive-rules-updated', {
+              detail: { at: Date.now() }
+            }));
+          }
         }
         var metaStr = metaParts.join(' · ');
 

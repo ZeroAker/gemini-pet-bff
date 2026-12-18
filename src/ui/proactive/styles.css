@@ -11,6 +11,25 @@
       box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
     }
     #proactiveBubble.show { display: flex; }
+    #proactiveBubble.alarm-ringing {
+      background: linear-gradient(135deg, #2b1e3e, #352754);
+      border-bottom-color: #ff9f43;
+      box-shadow: 0 4px 16px rgba(255, 159, 67, 0.25);
+    }
+    .alarm-stop-btn {
+      background: #e17055 !important;
+      border-color: #ff9f43 !important;
+      color: #ffffff !important;
+      font-weight: 600;
+      animation: alarmBtnPulse 1.2s ease-in-out infinite;
+    }
+    .alarm-stop-btn:hover {
+      background: #d63031 !important;
+    }
+    @keyframes alarmBtnPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(255, 159, 67, 0.55); }
+      50% { box-shadow: 0 0 0 6px rgba(255, 159, 67, 0); }
+    }
     .proactive-bubble-body { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
     .proactive-bubble-icon {
       width: 32px; height: 32px; border-radius: 50%;
@@ -112,6 +131,17 @@
       color: #ffeaa7;
       border-color: #6c5ce7;
     }
+    .rule-badge.once-badge {
+      background: rgba(255, 159, 67, 0.16);
+      color: #ffd180;
+      border-color: rgba(255, 159, 67, 0.55);
+    }
+    .rule-badge.done-badge {
+      background: rgba(0, 184, 148, 0.16);
+      color: #81ecec;
+      border-color: rgba(0, 184, 148, 0.45);
+    }
+    #ruleDateInput { color-scheme: dark; }
     .rule-msg { font-size: 12px; color: #9aa3bd; word-break: break-word; }
     .rule-actions { display: flex; gap: 5px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
     .rule-item.editing { border-color: #6c5ce7; background: #191e33; }

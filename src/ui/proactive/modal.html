@@ -12,6 +12,8 @@
           <div style="font-size:11px;color:#9aa3bd;" id="proactiveIdleInfo">每 30 秒自動檢查到期排程與閒置狀態</div>
         </div>
         <div class="proactive-top-actions">
+          <button class="btn-icon" id="toggleAlarmSoundBtn" type="button">🔊 提示音：開啟</button>
+          <button class="btn-icon" id="testAlarmSoundBtn" type="button" title="試聽鬧鐘提示音">🎵 試聽</button>
           <button class="btn-icon" id="toggleSysNotifyBtn">系統通知：關閉</button>
           <button class="btn-icon" id="toggleGlobalProactiveBtn">切換總開關</button>
         </div>
@@ -36,15 +38,20 @@
             <div>
               <label>類型</label>
               <select id="ruleTypeSelect">
-                <option value="daily">每日固定時間 (daily)</option>
+                <option value="once">單次鬧鐘／提醒 (once)</option>
+                <option value="daily" selected>每日固定時間 (daily)</option>
                 <option value="interval">固定間隔分鐘 (interval)</option>
                 <option value="idle">閒置觸發分鐘 (idle)</option>
               </select>
             </div>
           </div>
           <div class="proactive-form-row">
+            <div id="ruleDateWrap" style="display:none;">
+              <label>提醒日期 (YYYY-MM-DD)</label>
+              <input id="ruleDateInput" type="date" />
+            </div>
             <div id="ruleTimeWrap">
-              <label>每日時間 (HH:mm)</label>
+              <label id="ruleTimeLabel">每日時間 (HH:mm)</label>
               <input id="ruleTimeInput" type="text" value="09:00" placeholder="09:00" />
             </div>
             <div id="ruleIntervalWrap" style="display:none;">
