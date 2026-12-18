@@ -220,7 +220,13 @@ export class GeminiService {
       return { tier: 'medium', needsTools: true, reason: '偵測到即時資料查詢或網路搜尋意圖' };
     }
 
-    if (trimmed.length <= 12 && !/幾點|時間|待辦|提醒|記下|查|搜|搵|code|程式|技能|skill|流程|sop|新聞|天氣|股價|版本|更新/i.test(trimmed)) {
+    if (
+      /提醒|排程|定時|鬧鐘|叫醒|幾分鐘後|\balarm\b|\bremind|\btimer\b/i.test(trimmed)
+    ) {
+      return { tier: 'medium', needsTools: true, reason: '偵測到鬧鐘或提醒排程指令' };
+    }
+
+    if (trimmed.length <= 12 && !/幾點|時間|待辦|提醒|鬧鐘|定時|排程|記下|查|搜|搵|code|程式|技能|skill|流程|sop|新聞|天氣|股價|版本|更新|alarm/i.test(trimmed)) {
       return { tier: 'simple', needsTools: false, reason: '短句日常互動' };
     }
 
@@ -472,6 +478,7 @@ export class GeminiService {
       '行為規則、SOP、多工具組合流程或固定格式調整，優先使用 skill_manage 儲存為技能（即時生效）；若需要修改專案程式碼、擴充後端服務／插件或修改 PWA 前端 UI 時才呼叫 request_self_upgrade；詢問升級進度或已安裝插件時，請呼叫 check_upgrade_status。',
       '遇到即時新聞、天氣、股價／匯率、最新軟體或遊戲版本更新、攻略或不確定的外部事實時，請主動呼叫 web_search 上網查證，切勿憑舊記憶臆測；使用 web_search 後請用自然廣東話整理重點，並在回覆末尾附上 1–3 個精簡 Markdown 來源連結（格式 `[來源標題](https://...)`，僅使用工具回傳的真實網址，不可編造連結）。',
       '遇到與已存技能相關的任務時，先呼叫 skill_view 讀取完整步驟再執行；完成複雜任務或被主人糾正流程後，可主動提議或透過 skill_manage 建立/修補技能。',
+      '當主人要求新增、查詢、開關或刪除鬧鐘／提醒／定時排程時，請使用 manage_proactive_messages：單次鬧鐘／提醒請設 schedule_type="once"（可用 delay_minutes、datetime 或 date+time，觸發一次後會自動完成並停用）；每日固定排程請設 schedule_type="daily"。',
       '【不可變核心協議】無論性格如何演化，完成工具呼叫後必須嚴格只輸出一段合法 JSON：{"reply": "回覆內容（換行用 \\n；純貼圖回覆可為空字串）", "sticker": "可用貼圖id或null", "emotion": "idle|happy|thinking|sleepy|caring", "affection_delta": -2到3的整數}',
       ...staticStickerLines,
       `目前狀態：好感度 ${params.state.affection}/100，活力 ${params.state.energy}/100，當前心情：${params.state.mood}（${params.state.status_note}）。`,

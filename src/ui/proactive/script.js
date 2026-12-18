@@ -6,8 +6,13 @@
     var proactiveGlobalLabelEl = document.getElementById('proactiveGlobalLabel');
     var proactiveIdleInfoEl = document.getElementById('proactiveIdleInfo');
     var toggleSysNotifyBtnEl = document.getElementById('toggleSysNotifyBtn');
+    var toggleAlarmSoundBtnEl = document.getElementById('toggleAlarmSoundBtn');
+    var testAlarmSoundBtnEl = document.getElementById('testAlarmSoundBtn');
     var ruleTypeSelectEl = document.getElementById('ruleTypeSelect');
+    var ruleDateWrapEl = document.getElementById('ruleDateWrap');
+    var ruleDateInputEl = document.getElementById('ruleDateInput');
     var ruleTimeWrapEl = document.getElementById('ruleTimeWrap');
+    var ruleTimeLabelEl = document.getElementById('ruleTimeLabel');
     var ruleIntervalWrapEl = document.getElementById('ruleIntervalWrap');
     var ruleTitleInputEl = document.getElementById('ruleTitleInput');
     var ruleTimeInputEl = document.getElementById('ruleTimeInput');
@@ -18,6 +23,7 @@
     var proactiveBubbleIconEl = document.getElementById('proactiveBubbleIcon');
     var proactiveBubbleTitleEl = document.getElementById('proactiveBubbleTitle');
     var proactiveBubbleTextEl = document.getElementById('proactiveBubbleText');
+    var proactiveStopAlarmBtnEl = document.getElementById('proactiveStopAlarmBtn');
     var proactiveSyncStatusEl = document.getElementById('proactiveSyncStatus');
     var addRuleBtnEl = document.getElementById('addRuleBtn');
     var cancelEditRuleBtnEl = document.getElementById('cancelEditRuleBtn');
@@ -28,6 +34,11 @@
     var isCheckingUpgradeTrack = false;
     var upgradeWatchTimer = null;
     var recentTriggeredProactiveKeys = {};
+    var alarmAudioCtx = null;
+    var alarmLoopTimer = null;
+    var alarmAutoStopTimer = null;
+    var activeAlarmNodes = [];
+    var isAlarmRinging = false;
 
     function buildProactiveDedupKey(rule) {
       if (!rule || typeof rule !== 'object') return '';
@@ -62,11 +73,37 @@
       }
     }
 
+    function getLocalTodayDateStr() {
+      var now = new Date();
+      return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+    }
+
+    function addDaysToLocalDateStr(dateStr, days) {
+      var m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec((dateStr || '').trim());
+      if (!m) return getLocalTodayDateStr();
+      var dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + days);
+      return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+    }
+
+    function normalizeClientTime(raw, fallback) {
+      var m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec((raw || '').trim());
+      if (!m) return fallback || '09:00';
+      return String(m[1]).padStart(2, '0') + ':' + String(m[2]).padStart(2, '0');
+    }
+
+    function parseClientTimeMinutes(timeStr) {
+      var norm = normalizeClientTime(timeStr, '09:00');
+      var parts = norm.split(':');
+      return (parseInt(parts[0], 10) || 0) * 60 + (parseInt(parts[1], 10) || 0);
+    }
+
     function createDefaultProactiveStore() {
       var nowIso = new Date().toISOString();
       return {
         globalEnabled: true,
-        sysNotifyEnabled: false,
+        sysNotifyEnabled: true,
+        sysNotifyExplicit: false,
+        alarmSoundEnabled: true,
         rules: [
           {
             id: 'daily-morning',
@@ -104,7 +141,13 @@
         if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.rules)) {
           return createDefaultProactiveStore();
         }
-        parsed.sysNotifyEnabled = Boolean(parsed.sysNotifyEnabled);
+        parsed.sysNotifyExplicit = Boolean(parsed.sysNotifyExplicit);
+        if (!parsed.sysNotifyExplicit && typeof window.Notification !== 'undefined' && window.Notification.permission === 'granted') {
+          parsed.sysNotifyEnabled = true;
+        } else {
+          parsed.sysNotifyEnabled = Boolean(parsed.sysNotifyEnabled);
+        }
+        parsed.alarmSoundEnabled = parsed.alarmSoundEnabled !== false;
         parsed.rules.forEach(function (r) {
           if (r && typeof r === 'object') {
             r.aiGenerated = Boolean(r.aiGenerated);
@@ -140,8 +183,10 @@
       var nextStore = {
         globalEnabled: data.globalEnabled !== undefined ? Boolean(data.globalEnabled) : true,
         sysNotifyEnabled: Boolean(localStore.sysNotifyEnabled),
+        sysNotifyExplicit: Boolean(localStore.sysNotifyExplicit),
+        alarmSoundEnabled: localStore.alarmSoundEnabled !== false,
         rules: data.rules.map(function (r) {
-          return {
+          var mapped = {
             id: r.id,
             title: r.title,
             message: r.message,
@@ -153,6 +198,9 @@
             createdAt: r.createdAt || new Date().toISOString(),
             lastTriggeredAt: r.lastTriggeredAt || null
           };
+          if (r.date) mapped.date = r.date;
+          if (r.completedAt !== undefined) mapped.completedAt = r.completedAt || null;
+          return mapped;
         })
       };
       saveProactiveStore(nextStore);
@@ -228,13 +276,207 @@
       return false;
     }
 
-    function trySendSystemNotification(titleText, bodyText) {
+    function getOrCreateAlarmAudioCtx() {
+      var AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!alarmAudioCtx) {
+        try {
+          alarmAudioCtx = new AudioCtx();
+        } catch (e) {
+          return null;
+        }
+      }
+      return alarmAudioCtx;
+    }
+
+    function unlockAlarmAudio() {
+      var ctx = getOrCreateAlarmAudioCtx();
+      if (!ctx) return;
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        try {
+          ctx.resume().catch(function () {});
+        } catch (e) {
+          // ignore resume error
+        }
+      }
+    }
+
+    function stopAlarmSound() {
+      if (alarmLoopTimer) {
+        clearInterval(alarmLoopTimer);
+        alarmLoopTimer = null;
+      }
+      if (alarmAutoStopTimer) {
+        clearTimeout(alarmAutoStopTimer);
+        alarmAutoStopTimer = null;
+      }
+      for (var i = 0; i < activeAlarmNodes.length; i++) {
+        var entry = activeAlarmNodes[i];
+        try {
+          if (entry && entry.osc) entry.osc.stop();
+        } catch (e) {}
+        try {
+          if (entry && entry.osc) entry.osc.disconnect();
+        } catch (e) {}
+        try {
+          if (entry && entry.gain) entry.gain.disconnect();
+        } catch (e) {}
+      }
+      activeAlarmNodes = [];
+      isAlarmRinging = false;
+      if (proactiveBubbleEl) {
+        proactiveBubbleEl.classList.remove('alarm-ringing');
+      }
+      if (proactiveStopAlarmBtnEl) {
+        proactiveStopAlarmBtnEl.style.display = 'none';
+      }
+    }
+
+    function playAlarmChimeBurst(mode) {
+      var ctx = getOrCreateAlarmAudioCtx();
+      if (!ctx) return false;
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        try {
+          ctx.resume().catch(function () {});
+        } catch (e) {}
+      }
+      try {
+        var now = ctx.currentTime + 0.02;
+        var notes = mode === 'gentle'
+          ? [
+              { freq: 783.99, offset: 0, dur: 0.16, vol: 0.11, wave: 'sine' },
+              { freq: 1046.5, offset: 0.18, dur: 0.28, vol: 0.12, wave: 'sine' }
+            ]
+          : [
+              { freq: 880, offset: 0, dur: 0.13, vol: 0.16, wave: 'triangle' },
+              { freq: 1174.66, offset: 0.14, dur: 0.13, vol: 0.17, wave: 'triangle' },
+              { freq: 1318.51, offset: 0.28, dur: 0.15, vol: 0.18, wave: 'triangle' },
+              { freq: 1760, offset: 0.45, dur: 0.26, vol: 0.18, wave: 'sine' },
+              { freq: 1318.51, offset: 0.78, dur: 0.13, vol: 0.14, wave: 'triangle' },
+              { freq: 1760, offset: 0.93, dur: 0.30, vol: 0.17, wave: 'sine' }
+            ];
+
+        for (var i = 0; i < notes.length; i++) {
+          var n = notes[i];
+          var osc = ctx.createOscillator();
+          var gain = ctx.createGain();
+          osc.type = n.wave;
+          osc.frequency.setValueAtTime(n.freq, now + n.offset);
+          gain.gain.setValueAtTime(0.0001, now + n.offset);
+          gain.gain.exponentialRampToValueAtTime(n.vol, now + n.offset + 0.015);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + n.offset + n.dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + n.offset);
+          osc.stop(now + n.offset + n.dur + 0.02);
+          activeAlarmNodes.push({ osc: osc, gain: gain });
+        }
+        if (activeAlarmNodes.length > 36) {
+          activeAlarmNodes = activeAlarmNodes.slice(-24);
+        }
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function startAlarmSound(rule, isTest) {
       var store = loadProactiveStore();
-      if (!store.sysNotifyEnabled) return;
+      if (!isTest && store.alarmSoundEnabled === false) {
+        return;
+      }
+      stopAlarmSound();
+      var stype = rule && rule.scheduleType ? rule.scheduleType : 'once';
+      var isUrgentAlarm = isTest || stype === 'once' || stype === 'daily';
+      var mode = isUrgentAlarm ? 'alarm' : 'gentle';
+      playAlarmChimeBurst(mode);
+
+      if (proactiveStopAlarmBtnEl && !isTest) {
+        proactiveStopAlarmBtnEl.style.display = 'inline-block';
+      }
+      if (isUrgentAlarm) {
+        isAlarmRinging = true;
+        if (proactiveBubbleEl && !isTest) {
+          proactiveBubbleEl.classList.add('alarm-ringing');
+        }
+        var repeatCount = 0;
+        var maxRepeats = isTest ? 1 : 30;
+        alarmLoopTimer = setInterval(function () {
+          repeatCount += 1;
+          if (repeatCount >= maxRepeats) {
+            stopAlarmSound();
+            return;
+          }
+          playAlarmChimeBurst(mode);
+        }, 1800);
+        alarmAutoStopTimer = setTimeout(function () {
+          stopAlarmSound();
+        }, isTest ? 4000 : 60000);
+      } else {
+        alarmAutoStopTimer = setTimeout(function () {
+          if (!isAlarmRinging && proactiveStopAlarmBtnEl) {
+            proactiveStopAlarmBtnEl.style.display = 'none';
+          }
+        }, 12000);
+      }
+    }
+
+    async function requestNotificationPermissionIfAppropriate(forceAsk) {
+      if (typeof window.Notification === 'undefined') return 'unsupported';
+      var store = loadProactiveStore();
+      if (window.Notification.permission === 'granted') {
+        if (!store.sysNotifyExplicit && !store.sysNotifyEnabled) {
+          store.sysNotifyEnabled = true;
+          saveProactiveStore(store);
+          if (proactiveModalEl && proactiveModalEl.classList.contains('open')) {
+            renderProactivePanel();
+          }
+        }
+        return 'granted';
+      }
+      if (window.Notification.permission === 'denied') {
+        return 'denied';
+      }
+      if (!forceAsk && store.sysNotifyExplicit && !store.sysNotifyEnabled) {
+        return 'skipped';
+      }
+      try {
+        var perm = await window.Notification.requestPermission();
+        store = loadProactiveStore();
+        if (perm === 'granted') {
+          store.sysNotifyEnabled = true;
+          saveProactiveStore(store);
+        } else if (forceAsk) {
+          store.sysNotifyEnabled = false;
+          saveProactiveStore(store);
+        }
+        if (proactiveModalEl && proactiveModalEl.classList.contains('open')) {
+          renderProactivePanel();
+        }
+        return perm;
+      } catch (e) {
+        return 'error';
+      }
+    }
+
+    function trySendSystemNotification(titleText, bodyText, opts) {
+      var store = loadProactiveStore();
+      var allowedByPreference = store.sysNotifyEnabled || (!store.sysNotifyExplicit);
+      if (!allowedByPreference) return;
       if (typeof window.Notification === 'undefined') return;
       if (window.Notification.permission === 'granted') {
         try {
-          new window.Notification(titleText, { body: bodyText });
+          var notif = new window.Notification(titleText, {
+            body: bodyText,
+            icon: '/stickers/happy.webp?v=1',
+            tag: (opts && opts.tag) || 'pet-proactive',
+            requireInteraction: Boolean(opts && opts.isAlarm)
+          });
+          notif.onclick = function () {
+            try { window.focus(); } catch (e) {}
+            stopAlarmSound();
+            try { notif.close(); } catch (e) {}
+          };
         } catch (e) {
           // ignore notification error
         }
@@ -485,6 +727,9 @@
     }
 
     function formatScheduleBadge(rule) {
+      if (rule.scheduleType === 'once') {
+        return '⏰ 單次 ' + (rule.date ? rule.date + ' ' : '') + (rule.time || '09:00');
+      }
       if (rule.scheduleType === 'daily') return '每日 ' + (rule.time || '09:00');
       if (rule.scheduleType === 'interval') return '每 ' + (rule.intervalMinutes || 60) + ' 分鐘';
       return '閒置 ' + (rule.intervalMinutes || 120) + ' 分鐘';
@@ -493,11 +738,28 @@
     function renderProactivePanel() {
       var store = loadProactiveStore();
       proactiveGlobalLabelEl.textContent = '主動關懷總開關：' + (store.globalEnabled ? '🟢 啟用中' : '⚪ 已停用');
-      if (toggleSysNotifyBtnEl) {
-        toggleSysNotifyBtnEl.textContent = '系統通知：' + (store.sysNotifyEnabled ? '🟢 開啟' : '⚪ 關閉');
-        if (store.sysNotifyEnabled) {
-          toggleSysNotifyBtnEl.classList.add('active');
+      if (toggleAlarmSoundBtnEl) {
+        var soundOn = store.alarmSoundEnabled !== false;
+        toggleAlarmSoundBtnEl.textContent = soundOn ? '🔊 提示音：開啟' : '🔇 提示音：靜音';
+        if (soundOn) {
+          toggleAlarmSoundBtnEl.classList.add('active');
         } else {
+          toggleAlarmSoundBtnEl.classList.remove('active');
+        }
+      }
+      if (toggleSysNotifyBtnEl) {
+        var perm = typeof window.Notification !== 'undefined' ? window.Notification.permission : 'unsupported';
+        if (perm === 'denied') {
+          toggleSysNotifyBtnEl.textContent = '系統通知：🚫 已封鎖';
+          toggleSysNotifyBtnEl.classList.remove('active');
+        } else if (perm === 'granted' && store.sysNotifyEnabled) {
+          toggleSysNotifyBtnEl.textContent = '系統通知：🟢 開啟';
+          toggleSysNotifyBtnEl.classList.add('active');
+        } else if (store.sysNotifyEnabled) {
+          toggleSysNotifyBtnEl.textContent = '系統通知：🟡 待授權';
+          toggleSysNotifyBtnEl.classList.remove('active');
+        } else {
+          toggleSysNotifyBtnEl.textContent = '系統通知：⚪ 關閉';
           toggleSysNotifyBtnEl.classList.remove('active');
         }
       }
@@ -532,11 +794,18 @@
         nameEl.textContent = rule.title;
 
         var badgeEl = document.createElement('span');
-        badgeEl.className = 'rule-badge';
+        badgeEl.className = 'rule-badge' + (rule.scheduleType === 'once' ? ' once-badge' : '');
         badgeEl.textContent = formatScheduleBadge(rule);
 
         titleRow.appendChild(nameEl);
         titleRow.appendChild(badgeEl);
+
+        if (rule.scheduleType === 'once' && (rule.completedAt || (!rule.enabled && rule.lastTriggeredAt))) {
+          var doneBadgeEl = document.createElement('span');
+          doneBadgeEl.className = 'rule-badge done-badge';
+          doneBadgeEl.textContent = '✅ 已完成';
+          titleRow.appendChild(doneBadgeEl);
+        }
 
         if (rule.aiGenerated) {
           var aiBadgeEl = document.createElement('span');
@@ -597,10 +866,21 @@
 
     function syncRuleTypeInputVisibility() {
       var val = ruleTypeSelectEl.value;
-      if (val === 'daily') {
+      if (val === 'once') {
+        if (ruleDateWrapEl) ruleDateWrapEl.style.display = 'block';
+        if (ruleDateInputEl && !ruleDateInputEl.value) {
+          ruleDateInputEl.value = getLocalTodayDateStr();
+        }
+        if (ruleTimeLabelEl) ruleTimeLabelEl.textContent = '提醒時間 (HH:mm)';
+        ruleTimeWrapEl.style.display = 'block';
+        ruleIntervalWrapEl.style.display = 'none';
+      } else if (val === 'daily') {
+        if (ruleDateWrapEl) ruleDateWrapEl.style.display = 'none';
+        if (ruleTimeLabelEl) ruleTimeLabelEl.textContent = '每日時間 (HH:mm)';
         ruleTimeWrapEl.style.display = 'block';
         ruleIntervalWrapEl.style.display = 'none';
       } else {
+        if (ruleDateWrapEl) ruleDateWrapEl.style.display = 'none';
         ruleTimeWrapEl.style.display = 'none';
         ruleIntervalWrapEl.style.display = 'block';
       }
@@ -611,6 +891,7 @@
       ruleTitleInputEl.value = '';
       ruleMsgInputEl.value = '';
       ruleTypeSelectEl.value = 'daily';
+      if (ruleDateInputEl) ruleDateInputEl.value = getLocalTodayDateStr();
       ruleTimeInputEl.value = '09:00';
       ruleIntervalInputEl.value = '60';
       if (ruleAiGenInputEl) ruleAiGenInputEl.checked = false;
@@ -633,6 +914,7 @@
       ruleTitleInputEl.value = target.title || '';
       ruleMsgInputEl.value = target.message || '';
       ruleTypeSelectEl.value = target.scheduleType || 'daily';
+      if (ruleDateInputEl) ruleDateInputEl.value = target.date || getLocalTodayDateStr();
       ruleTimeInputEl.value = target.time || '09:00';
       ruleIntervalInputEl.value = String(target.intervalMinutes || 60);
       if (ruleAiGenInputEl) ruleAiGenInputEl.checked = Boolean(target.aiGenerated);
@@ -657,8 +939,21 @@
 
     function toggleProactiveRule(ruleId) {
       var store = loadProactiveStore();
+      var now = new Date();
+      var todayStr = getLocalTodayDateStr();
+      var nowMin = now.getHours() * 60 + now.getMinutes();
       store.rules.forEach(function (r) {
-        if (r.id === ruleId) r.enabled = !r.enabled;
+        if (r.id === ruleId) {
+          r.enabled = !r.enabled;
+          if (r.enabled && r.scheduleType === 'once') {
+            r.completedAt = null;
+            r.lastTriggeredAt = null;
+            var targetMin = parseClientTimeMinutes(r.time);
+            if (!r.date || r.date < todayStr || (r.date === todayStr && targetMin <= nowMin)) {
+              r.date = targetMin > nowMin ? todayStr : addDaysToLocalDateStr(todayStr, 1);
+            }
+          }
+        }
       });
       saveProactiveStore(store);
       renderProactivePanel();
@@ -707,18 +1002,24 @@
 
     function showProactiveNotification(rule, displayMessage, aiUsed) {
       var finalMsg = displayMessage || rule.message || '';
-      var titleText = '🔔 ' + (rule.title || '主動關懷提醒') + (rule.aiGenerated ? ' · ✨ AI 隨機生成' : '');
+      var isOnceAlarm = rule.scheduleType === 'once';
+      var titlePrefix = isOnceAlarm ? '⏰ ' : '🔔 ';
+      var titleText = titlePrefix + (rule.title || '主動關懷提醒') + (rule.aiGenerated ? ' · ✨ AI 隨機生成' : '');
       activeBubbleRule = rule;
-      proactiveBubbleIconEl.textContent = rule.icon || (rule.aiGenerated ? '✨' : '🐾');
+      proactiveBubbleIconEl.textContent = rule.icon || (isOnceAlarm ? '⏰' : (rule.aiGenerated ? '✨' : '🐾'));
       proactiveBubbleTitleEl.textContent = titleText;
       proactiveBubbleTextEl.textContent = finalMsg;
       proactiveBubbleEl.classList.add('show');
       setPetMood('caring');
       triggerAvatarBounce();
-      trySendSystemNotification(titleText, finalMsg);
+      startAlarmSound(rule, false);
+      trySendSystemNotification(titleText, finalMsg, {
+        tag: 'pet-proactive-' + (rule.id || 'alarm'),
+        isAlarm: isOnceAlarm || rule.scheduleType === 'daily'
+      });
 
       var nowTs = Date.now();
-      var metaLabel = '主動關懷 · ' + formatScheduleBadge(rule);
+      var metaLabel = (isOnceAlarm ? '鬧鐘提醒 · ' : '主動關懷 · ') + formatScheduleBadge(rule);
       if (rule.aiGenerated) {
         metaLabel += aiUsed ? ' · ✨ AI 隨機生成' : ' · 備用訊息';
       }
@@ -801,10 +1102,11 @@
         var now = new Date();
         var nowMs = now.getTime();
         var nowIso = now.toISOString();
-        var todayStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+        var todayStr = getLocalTodayDateStr();
         var nowMinutes = now.getHours() * 60 + now.getMinutes();
         var idleMinutes = (nowMs - lastUserActivityAt) / 60000;
 
+        var inGlobalCooldown = false;
         if (!forceTriggerFirst) {
           var GLOBAL_COOLDOWN_MS = 3 * 60 * 1000;
           for (var c = 0; c < store.rules.length; c++) {
@@ -812,26 +1114,40 @@
             if (prevAt) {
               var prevMs = Date.parse(prevAt);
               if (!isNaN(prevMs) && nowMs - prevMs >= 0 && nowMs - prevMs < GLOBAL_COOLDOWN_MS) {
-                return false;
+                inGlobalCooldown = true;
+                break;
               }
             }
           }
         }
 
-        var dueRules = [];
+        var dueOnceRules = [];
+        var dueOtherRules = [];
 
         for (var i = 0; i < store.rules.length; i++) {
           var rule = store.rules[i];
           if (!rule.enabled) continue;
 
           if (forceTriggerFirst) {
-            dueRules.push(rule);
+            dueOnceRules.push(rule);
             break;
           }
 
+          if (rule.scheduleType === 'once') {
+            if (!rule.lastTriggeredAt && !rule.completedAt) {
+              var onceTargetMin = parseClientTimeMinutes(rule.time);
+              var ruleDate = rule.date || todayStr;
+              if (todayStr > ruleDate || (todayStr === ruleDate && nowMinutes >= onceTargetMin)) {
+                dueOnceRules.push(rule);
+              }
+            }
+            continue;
+          }
+
+          if (inGlobalCooldown) continue;
+
           if (rule.scheduleType === 'daily') {
-            var parts = (rule.time || '09:00').split(':');
-            var targetMin = (parseInt(parts[0], 10) || 9) * 60 + (parseInt(parts[1], 10) || 0);
+            var targetMin = parseClientTimeMinutes(rule.time);
             var diff = nowMinutes - targetMin;
             var lastDateStr = '';
             if (rule.lastTriggeredAt) {
@@ -841,40 +1157,57 @@
               }
             }
             if (diff >= 0 && diff <= 120 && lastDateStr !== todayStr) {
-              dueRules.push(rule);
+              dueOtherRules.push(rule);
             }
           } else if (rule.scheduleType === 'interval') {
             var intervalMs = (rule.intervalMinutes || 60) * 60000;
             var refMs = Date.parse(rule.lastTriggeredAt || rule.createdAt || nowIso);
             if (!isNaN(refMs) && (nowMs - refMs >= intervalMs)) {
-              dueRules.push(rule);
+              dueOtherRules.push(rule);
             }
           } else if (rule.scheduleType === 'idle') {
             var needIdle = rule.intervalMinutes || 120;
             var lastTrigMs = rule.lastTriggeredAt ? Date.parse(rule.lastTriggeredAt) : 0;
             var cooldownOk = !lastTrigMs || isNaN(lastTrigMs) || (nowMs - lastTrigMs >= needIdle * 60000);
             if (idleMinutes >= needIdle && cooldownOk) {
-              dueRules.push(rule);
+              dueOtherRules.push(rule);
             }
           }
         }
 
+        var dueRules = dueOnceRules.concat(dueOtherRules);
         if (dueRules.length === 0) return false;
 
         var triggeredRule = dueRules[0];
-        var suppressRuleIds = dueRules.slice(1).map(function (r) { return r.id; });
+        var suppressRuleIds = dueRules
+          .slice(1)
+          .filter(function (r) { return r.scheduleType !== 'once'; })
+          .map(function (r) { return r.id; });
 
         var claimRes = await claimProactiveRuleOnCloud(triggeredRule.id, suppressRuleIds, forceTriggerFirst);
         if (!claimRes.claimed) {
           return false;
         }
         if (claimRes.offline) {
-          dueRules.forEach(function (r) { r.lastTriggeredAt = nowIso; });
+          dueRules.forEach(function (r) {
+            if (r.id === triggeredRule.id || r.scheduleType !== 'once') {
+              r.lastTriggeredAt = nowIso;
+            }
+            if (r.id === triggeredRule.id && r.scheduleType === 'once') {
+              r.completedAt = nowIso;
+              r.enabled = false;
+            }
+          });
           saveProactiveStore(store);
         } else if (claimRes.rule) {
           triggeredRule = claimRes.rule;
         }
         await triggerProactiveRule(triggeredRule, Boolean(forceTriggerFirst));
+        if (dueOnceRules.length > 1 && !forceTriggerFirst) {
+          setTimeout(function () {
+            checkDueProactiveRules(false);
+          }, 3500);
+        }
         return true;
       } finally {
         isCheckingDueRules = false;
@@ -884,6 +1217,8 @@
     ruleTypeSelectEl.onchange = syncRuleTypeInputVisibility;
 
     document.getElementById('proactiveBtn').onclick = function () {
+      unlockAlarmAudio();
+      requestNotificationPermissionIfAppropriate(false);
       renderProactivePanel();
       proactiveModalEl.classList.add('open');
       fetchProactiveFromCloud(false);
@@ -902,22 +1237,39 @@
       pushProactiveToCloud(store);
     };
 
+    if (toggleAlarmSoundBtnEl) {
+      toggleAlarmSoundBtnEl.onclick = function () {
+        unlockAlarmAudio();
+        var store = loadProactiveStore();
+        store.alarmSoundEnabled = store.alarmSoundEnabled === false;
+        if (!store.alarmSoundEnabled) {
+          stopAlarmSound();
+        }
+        saveProactiveStore(store);
+        renderProactivePanel();
+      };
+    }
+
+    if (testAlarmSoundBtnEl) {
+      testAlarmSoundBtnEl.onclick = function () {
+        unlockAlarmAudio();
+        startAlarmSound({ scheduleType: 'once' }, true);
+      };
+    }
+
     if (toggleSysNotifyBtnEl) {
       toggleSysNotifyBtnEl.onclick = async function () {
         var store = loadProactiveStore();
-        if (!store.sysNotifyEnabled) {
-          if (typeof window.Notification !== 'undefined' && window.Notification.permission === 'default') {
-            try {
-              await window.Notification.requestPermission();
-            } catch (e) {
-              // ignore permission request failure
-            }
-          }
+        if (!store.sysNotifyEnabled || (typeof window.Notification !== 'undefined' && window.Notification.permission === 'default')) {
           store.sysNotifyEnabled = true;
+          store.sysNotifyExplicit = true;
+          saveProactiveStore(store);
+          await requestNotificationPermissionIfAppropriate(true);
         } else {
           store.sysNotifyEnabled = false;
+          store.sysNotifyExplicit = true;
+          saveProactiveStore(store);
         }
-        saveProactiveStore(store);
         renderProactivePanel();
       };
     }
@@ -930,12 +1282,28 @@
     }
 
     document.getElementById('addRuleBtn').onclick = function () {
+      unlockAlarmAudio();
+      requestNotificationPermissionIfAppropriate(false);
+
       var stype = ruleTypeSelectEl.value || 'daily';
-      var title = ruleTitleInputEl.value.trim() || (stype === 'daily' ? '每日問候' : stype === 'interval' ? '定時提醒' : '閒置關懷');
-      var msg = ruleMsgInputEl.value.trim() || '主人～記得休息一下喝口水喔！🐾';
-      var timeVal = ruleTimeInputEl.value.trim() || '09:00';
+      var defaultTitle = stype === 'once' ? '單次鬧鐘提醒' : stype === 'daily' ? '每日問候' : stype === 'interval' ? '定時提醒' : '閒置關懷';
+      var title = ruleTitleInputEl.value.trim() || defaultTitle;
+      var msg = ruleMsgInputEl.value.trim() || (stype === 'once' ? '⏰ 主人！約定好的時間到啦！' : '主人～記得休息一下喝口水喔！🐾');
+      var timeVal = normalizeClientTime(ruleTimeInputEl.value, '09:00');
       var intervalVal = Math.max(1, parseInt(ruleIntervalInputEl.value, 10) || 60);
       var aiGenVal = Boolean(ruleAiGenInputEl && ruleAiGenInputEl.checked);
+      var dateVal = '';
+      if (stype === 'once') {
+        var rawDateVal = ruleDateInputEl ? ruleDateInputEl.value.trim() : '';
+        var todayStr = getLocalTodayDateStr();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(rawDateVal)) {
+          dateVal = rawDateVal;
+        } else {
+          var now = new Date();
+          var nowMin = now.getHours() * 60 + now.getMinutes();
+          dateVal = parseClientTimeMinutes(timeVal) > nowMin ? todayStr : addDaysToLocalDateStr(todayStr, 1);
+        }
+      }
 
       var store = loadProactiveStore();
       if (editingRuleId) {
@@ -943,23 +1311,28 @@
         store.rules = store.rules.map(function (r) {
           if (r.id === editingRuleId) {
             updated = true;
-            return {
+            var nextRule = {
               id: r.id,
               title: title,
               message: msg,
               scheduleType: stype,
               time: timeVal,
               intervalMinutes: intervalVal,
-              enabled: r.enabled,
+              enabled: stype === 'once' ? true : r.enabled,
               aiGenerated: aiGenVal,
               createdAt: r.createdAt || new Date().toISOString(),
-              lastTriggeredAt: r.lastTriggeredAt || null
+              lastTriggeredAt: stype === 'once' ? null : (r.lastTriggeredAt || null)
             };
+            if (stype === 'once') {
+              nextRule.date = dateVal;
+              nextRule.completedAt = null;
+            }
+            return nextRule;
           }
           return r;
         });
         if (!updated) {
-          store.rules.push({
+          var fallbackRule = {
             id: 'rule-' + Date.now().toString(36),
             title: title,
             message: msg,
@@ -970,10 +1343,15 @@
             aiGenerated: aiGenVal,
             createdAt: new Date().toISOString(),
             lastTriggeredAt: null
-          });
+          };
+          if (stype === 'once') {
+            fallbackRule.date = dateVal;
+            fallbackRule.completedAt = null;
+          }
+          store.rules.push(fallbackRule);
         }
       } else {
-        store.rules.push({
+        var createdRule = {
           id: 'rule-' + Date.now().toString(36),
           title: title,
           message: msg,
@@ -984,7 +1362,12 @@
           aiGenerated: aiGenVal,
           createdAt: new Date().toISOString(),
           lastTriggeredAt: null
-        });
+        };
+        if (stype === 'once') {
+          createdRule.date = dateVal;
+          createdRule.completedAt = null;
+        }
+        store.rules.push(createdRule);
       }
       saveProactiveStore(store);
       resetProactiveForm();
@@ -993,6 +1376,7 @@
     };
 
     document.getElementById('testProactiveBubbleBtn').onclick = async function () {
+      unlockAlarmAudio();
       var triggered = await checkDueProactiveRules(false);
       if (!triggered) {
         await checkDueProactiveRules(true);
@@ -1011,11 +1395,20 @@
       await pushProactiveToCloud(store);
     };
 
+    if (proactiveStopAlarmBtnEl) {
+      proactiveStopAlarmBtnEl.onclick = function () {
+        stopAlarmSound();
+        proactiveBubbleEl.classList.remove('show');
+      };
+    }
+
     document.getElementById('proactiveCloseBtn').onclick = function () {
+      stopAlarmSound();
       proactiveBubbleEl.classList.remove('show');
     };
 
     document.getElementById('proactiveReplyBtn').onclick = function () {
+      stopAlarmSound();
       proactiveBubbleEl.classList.remove('show');
       if (activeBubbleRule) {
         inputEl.value = '收到你的「' + activeBubbleRule.title + '」提醒囉！';
@@ -1023,6 +1416,17 @@
       inputEl.focus();
     };
 
+    window.refreshProactiveScheduleFromCloud = fetchProactiveFromCloud;
+    window.addEventListener('pet:proactive-rules-updated', function () {
+      requestNotificationPermissionIfAppropriate(false);
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) {
+        checkDueProactiveRules(false);
+      }
+    });
+    window.addEventListener('pointerdown', unlockAlarmAudio, { passive: true });
+    window.addEventListener('keydown', unlockAlarmAudio, { passive: true });
     window.addEventListener('pointerdown', markUserActivity);
     ensureUpgradeWatchTimer();
     fetchProactiveFromCloud(true);

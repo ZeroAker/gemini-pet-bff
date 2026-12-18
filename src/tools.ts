@@ -227,7 +227,7 @@ const UPGRADE_INTENT_PATTERN =
 const PET_CARE_INTENT_PATTERN =
   /餵|吃|食|點心|零食|小魚乾|蛋糕|咖啡|肚子|餓|活力|能量|猜拳|石頭|剪刀|布|接愛心|愛心|小遊戲|玩遊戲|\bgame\b|\bfeed\b|\bsnack\b|\brps\b/i;
 const PROACTIVE_INTENT_PATTERN =
-  /提醒|排程|定時|鬧鐘|主動訊息|主動通知|閒置|追蹤升級|追蹤進度|回報升級|proactive|schedule|remind/i;
+  /提醒|排程|定時|鬧鐘|主動訊息|主動通知|閒置|追蹤升級|追蹤進度|回報升級|叫醒|幾點叫|分鐘後|proactive|schedule|remind|alarm|timer/i;
 const SKILL_INTENT_PATTERN =
   /技能|\bskill\b|記住流程|\bsop\b|步驟|下次這樣做|照這個流程|工作流|標準流程|避坑/i;
 const CORE_ONLY_INTENT_PATTERN =
