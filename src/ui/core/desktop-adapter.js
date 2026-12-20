@@ -299,6 +299,17 @@
         return cleanText + '||' + stickerKey;
       }
 
+      function pruneComicBubbleDedupMap(now) {
+        var keys = Object.keys(recentComicBubbleDedupMap);
+        if (keys.length <= 120) return;
+        keys.forEach(function (k) {
+          var ttl = k.indexOf('id:') === 0 ? 86400000 : 180000;
+          if (!recentComicBubbleDedupMap[k] || (now - recentComicBubbleDedupMap[k] >= ttl)) {
+            delete recentComicBubbleDedupMap[k];
+          }
+        });
+      }
+
       function markComicBubbleShown(text, stickerObj, customId) {
         var now = Date.now();
         var sig = buildComicBubbleSignature(text, stickerObj);
@@ -310,23 +321,24 @@
         if (customId) {
           recentComicBubbleDedupMap['id:' + String(customId)] = now;
         }
+        pruneComicBubbleDedupMap(now);
       }
 
       function isDuplicateComicBubble(text, stickerObj, customId) {
         var now = Date.now();
         if (customId) {
           var idKey = 'id:' + String(customId);
-          if (recentComicBubbleDedupMap[idKey] && (now - recentComicBubbleDedupMap[idKey] < 180000)) {
+          if (recentComicBubbleDedupMap[idKey] && (now - recentComicBubbleDedupMap[idKey] < 86400000)) {
             return true;
           }
         }
         var sig = buildComicBubbleSignature(text, stickerObj);
         if (sig && sig !== '||') {
-          if (lastShownComicBubbleSignature === sig && (now - lastShownComicBubbleAt < 90000)) {
+          if (lastShownComicBubbleSignature === sig && (now - lastShownComicBubbleAt < 180000)) {
             return true;
           }
           var sigKey = 'sig:' + sig;
-          if (recentComicBubbleDedupMap[sigKey] && (now - recentComicBubbleDedupMap[sigKey] < 90000)) {
+          if (recentComicBubbleDedupMap[sigKey] && (now - recentComicBubbleDedupMap[sigKey] < 180000)) {
             return true;
           }
         }

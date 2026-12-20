@@ -948,14 +948,9 @@
       }
       chatEl.appendChild(wrap);
       chatEl.scrollTop = chatEl.scrollHeight;
-      if (role === 'bot') {
-        var renderedBotKey = (text || '') + '|' + (timestamp || '');
-        if (renderedBotKey && renderedBotKey !== '|') {
-          lastKnownSyncedBotKey = renderedBotKey;
-        }
-      }
-      if (role === 'bot' && !isInitialHistoryHydrating && window.DesktopAdapter && typeof window.DesktopAdapter.notifyBotMessage === 'function') {
-        window.DesktopAdapter.notifyBotMessage(text, stickerObj);
+      if (role === 'bot' && !isInitialHistoryHydrating && timestamp !== null && window.DesktopAdapter && typeof window.DesktopAdapter.notifyBotMessage === 'function') {
+        var msgDedupId = 'msg:' + String(timestamp) + ':' + String((text || '').trim().slice(0, 32));
+        window.DesktopAdapter.notifyBotMessage(text, stickerObj, msgDedupId);
       }
       return wrap;
     }
@@ -1435,7 +1430,73 @@
     var isSyncingHistory = false;
     var hasCompletedInitialHistorySync = false;
 
+    var SEEN_SERVER_BOT_KEYS_STORAGE_KEY = 'pet_seen_server_bot_keys_v1';
     var lastKnownSyncedBotKey = '';
+    var lastServerHistoryBotMsg = null;
+    var lastServerHistoryBotTs = 0;
+
+    function buildBotHistoryKey(text, ts, stickerObj) {
+      var cleanText = typeof text === 'string' ? text.trim() : '';
+      var stickerId = (stickerObj && stickerObj.id) ? String(stickerObj.id) : '';
+      var numTs = Number(ts) || 0;
+      return cleanText + '|' + stickerId + '|' + numTs;
+    }
+
+    function loadSeenServerBotKeys() {
+      try {
+        var raw = localStorage.getItem(SEEN_SERVER_BOT_KEYS_STORAGE_KEY);
+        var arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr.filter(function (k) { return typeof k === 'string' && k.length > 0; }).slice(-80) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    var seenServerBotKeysList = loadSeenServerBotKeys();
+    var seenServerBotKeySet = {};
+    seenServerBotKeysList.forEach(function (k) {
+      seenServerBotKeySet[k] = true;
+    });
+
+    function saveSeenServerBotKeys() {
+      try {
+        localStorage.setItem(SEEN_SERVER_BOT_KEYS_STORAGE_KEY, JSON.stringify(seenServerBotKeysList.slice(-80)));
+      } catch (e) {}
+    }
+
+    function markServerBotKeySeen(key) {
+      if (!key) return;
+      if (!seenServerBotKeySet[key]) {
+        seenServerBotKeySet[key] = true;
+        seenServerBotKeysList.push(key);
+        if (seenServerBotKeysList.length > 80) {
+          var removed = seenServerBotKeysList.shift();
+          if (removed) delete seenServerBotKeySet[removed];
+        }
+        saveSeenServerBotKeys();
+      }
+    }
+
+    function rememberServerBotMessage(text, stickerObj, ts) {
+      var cleanText = typeof text === 'string' ? text.trim() : '';
+      var stickerId = (stickerObj && stickerObj.id) ? String(stickerObj.id) : '';
+      var numTs = Number(ts) || Date.now();
+      if (!cleanText && !stickerId) return;
+      var key = buildBotHistoryKey(cleanText, numTs, stickerObj);
+      markServerBotKeySeen(key);
+      lastKnownSyncedBotKey = key;
+      lastServerHistoryBotMsg = {
+        text: cleanText,
+        stickerId: stickerId,
+        time: numTs,
+        key: key
+      };
+      if (numTs > lastServerHistoryBotTs) {
+        lastServerHistoryBotTs = numTs;
+      }
+    }
+
+    window.rememberServerBotMessage = rememberServerBotMessage;
 
     function renderMergedChatTimeline(chatItems, reactionItems) {
       if (!chatEl) return;
@@ -1489,15 +1550,9 @@
       if (!cfg.token || isSyncingHistory) return false;
       isSyncingHistory = true;
       try {
-        var prevLog = loadLocalLog();
-        var prevLastBot = null;
-        for (var p = prevLog.length - 1; p >= 0; p--) {
-          if (prevLog[p] && prevLog[p].role === 'bot') {
-            prevLastBot = prevLog[p];
-            break;
-          }
-        }
-        var prevKey = lastKnownSyncedBotKey || (prevLastBot ? ((prevLastBot.text || '') + '|' + (prevLastBot.time || '')) : '');
+        var prevServerBot = lastServerHistoryBotMsg;
+        var prevKey = lastKnownSyncedBotKey || (prevServerBot ? prevServerBot.key : '');
+        var prevServerTs = lastServerHistoryBotTs;
 
         var authHeaders = { 'Authorization': 'Bearer ' + cfg.token };
         var results = await Promise.all([
@@ -1526,25 +1581,55 @@
               break;
             }
           }
-          var nextKey = nextLastBot ? ((nextLastBot.text || '') + '|' + (nextLastBot.time || '')) : '';
+          var nextTs = nextLastBot ? (Number(nextLastBot.time) || 0) : 0;
+          var nextKey = nextLastBot ? buildBotHistoryKey(nextLastBot.text, nextTs, nextLastBot.sticker) : '';
+          var alreadySeen = Boolean(nextKey && seenServerBotKeySet[nextKey]);
+          var isOlderOrSameTs = Boolean(prevServerTs > 0 && nextTs > 0 && nextTs <= prevServerTs);
           var isSameBotContent = Boolean(
-            prevLastBot &&
+            prevServerBot &&
             nextLastBot &&
-            (prevLastBot.text || '').trim() === (nextLastBot.text || '').trim() &&
-            ((prevLastBot.sticker && prevLastBot.sticker.id) || '') === ((nextLastBot.sticker && nextLastBot.sticker.id) || '') &&
-            Math.abs((Number(nextLastBot.time) || 0) - (Number(prevLastBot.time) || 0)) < 120000
+            prevServerBot.text === (nextLastBot.text || '').trim() &&
+            prevServerBot.stickerId === ((nextLastBot.sticker && nextLastBot.sticker.id) || '') &&
+            (nextTs === 0 || prevServerBot.time === 0 || Math.abs(nextTs - prevServerBot.time) < 300000)
           );
-          if (nextKey) {
-            lastKnownSyncedBotKey = nextKey;
-          }
 
           var isInitialSync = !hasCompletedInitialHistorySync;
           hasCompletedInitialHistorySync = true;
 
+          // 登記所有來自伺服器歷史的 bot 訊息，避免日後倒退或重複推送
+          filteredHistory.forEach(function (item) {
+            if (item && item.role === 'bot') {
+              markServerBotKeySeen(buildBotHistoryKey(item.text, item.time, item.sticker));
+            }
+          });
+          if (nextLastBot && nextKey) {
+            lastKnownSyncedBotKey = nextKey;
+            lastServerHistoryBotMsg = {
+              text: (nextLastBot.text || '').trim(),
+              stickerId: (nextLastBot.sticker && nextLastBot.sticker.id) ? String(nextLastBot.sticker.id) : '',
+              time: nextTs,
+              key: nextKey
+            };
+            if (nextTs > lastServerHistoryBotTs) {
+              lastServerHistoryBotTs = nextTs;
+            }
+          }
+
           if (!sendBtn.disabled) {
             renderMergedChatTimeline(filteredHistory, cachedRecentReactions);
-            if (!isInitialSync && prevKey && nextKey && nextKey !== prevKey && !isSameBotContent && window.DesktopAdapter && typeof window.DesktopAdapter.notifyBotMessage === 'function') {
-              window.DesktopAdapter.notifyBotMessage(nextLastBot.text, nextLastBot.sticker || null, nextKey);
+            if (
+              !isInitialSync &&
+              nextLastBot &&
+              prevKey &&
+              nextKey &&
+              nextKey !== prevKey &&
+              !alreadySeen &&
+              !isOlderOrSameTs &&
+              !isSameBotContent &&
+              window.DesktopAdapter &&
+              typeof window.DesktopAdapter.notifyBotMessage === 'function'
+            ) {
+              window.DesktopAdapter.notifyBotMessage(nextLastBot.text, nextLastBot.sticker || null, 'srv:' + nextKey);
             }
           }
           return true;
@@ -2120,6 +2205,7 @@
         var metaStr = metaParts.join(' · ');
 
         var botTime = Date.now();
+        rememberServerBotMessage(reply, botSticker, botTime);
         var updatedLog = loadLocalLog();
         updatedLog.push({ role: 'bot', text: reply, meta: metaStr, time: botTime, sticker: botSticker });
         saveLocalLog(updatedLog);

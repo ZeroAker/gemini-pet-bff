@@ -992,7 +992,11 @@
               window.syncPetStatsFromBackend(data.pet_state.affection, data.pet_state.energy);
             }
           }
-          return { text: data.reply.trim(), aiUsed: true };
+          var aiReplyText = data.reply.trim();
+          if (typeof window.rememberServerBotMessage === 'function') {
+            window.rememberServerBotMessage(aiReplyText, null, Date.now());
+          }
+          return { text: aiReplyText, aiUsed: true };
         }
       } catch (e) {
         // AI 生成失敗時自動退回原本設定的 message
