@@ -109,7 +109,7 @@
             <select id="visionCompanionModeSelect">
               <option value="off">⏹️ 關閉主動陪伴</option>
               <option value="standard">🧠 主動畫面陪伴（低耗精準 · Gemini 反應）</option>
-              <option value="live_stream">🎥 串流主動畫面陪伴（畫面即時 Stream 俾 Qwen · 邊睇邊講）</option>
+              <option value="live_stream">🎥 串流主動畫面陪伴（Qwen 時序總結 → Gemini 反應）</option>
             </select>
           </div>
           <label class="vision-checkbox-row" for="visionProactiveChk" style="display:none;">
@@ -136,15 +136,15 @@
               <input id="visionStreamGapInput" type="number" min="8" max="180" step="2" value="18" />
             </div>
             <label class="vision-checkbox-row" for="visionStreamRelayChk">
-              <input id="visionStreamRelayChk" type="checkbox" />
-              <span>遇重要場景可選交由 Gemini 潤飾</span>
+              <input id="visionStreamRelayChk" type="checkbox" checked />
+              <span>由 Qwen 出客觀畫面總結 → 交俾 Gemini 出反應（推薦）</span>
             </label>
             <label class="vision-checkbox-row" for="visionStreamWowOnlyChk">
               <input id="visionStreamWowOnlyChk" type="checkbox" />
               <span>只喺魔獸世界前景時啟動串流</span>
             </label>
             <div class="wa-actions" style="margin-top:6px;">
-              <button type="button" class="btn-icon" id="visionLiveTestBtn">⚡ 試串流一次 Qwen 反應</button>
+              <button type="button" class="btn-icon" id="visionLiveTestBtn">⚡ 試串流一次（Qwen 總結 → Gemini）</button>
             </div>
           </div>
           <div class="vision-cooldown-row">

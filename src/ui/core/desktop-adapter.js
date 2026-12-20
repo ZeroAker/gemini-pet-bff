@@ -78,7 +78,7 @@
         proactiveSensitivity: 'balanced',
         liveStreamPreset: 'balanced',
         liveStreamMinGapSec: 18,
-        liveStreamGeminiRelay: false,
+        liveStreamGeminiRelay: true,
         liveStreamWowOnly: false,
         appHints: []
       };
@@ -502,6 +502,26 @@
 
       function upsertStreamingComicBubble(evt) {
         if (!desktopModeActive || !avatarComicBubbleEl || !avatarComicBubbleContentEl || !evt) return;
+        if (evt.phase === 'summary_ready') {
+          if (!evt.summary) return;
+          handleProactiveVisionCandidate({
+            ok: true,
+            should_react: true,
+            source: 'live_stream_summary',
+            app_title: evt.app_title || '',
+            app_identity: evt.app_identity || evt.app_title || evt.process_name || '電腦畫面',
+            process_name: evt.process_name || '',
+            summary: String(evt.summary || '').slice(0, 220),
+            visible_evidence: Array.isArray(evt.visible_evidence) ? evt.visible_evidence.slice(0, 4) : undefined,
+            keywords: Array.isArray(evt.keywords) ? evt.keywords.slice(0, 5) : undefined,
+            captured_at_ms: evt.captured_at_ms || 0,
+            frame_age_ms: evt.frame_age_ms || 0,
+            mood_hint: evt.emotion || 'caring',
+            scout_event: evt.scout_event || '',
+            sensitivity: evt.sensitivity || undefined
+          }, { force: Boolean(evt.force) });
+          return;
+        }
         if (evt.phase === 'cancel') {
           if (activeLiveStreamId && evt.stream_id === activeLiveStreamId) {
             activeLiveStreamId = '';
@@ -1282,11 +1302,13 @@
             trigger_source: candidate.source || 'standard'
           };
           var data;
-          if (
+          var forceGeminiCloud = candidate.source === 'live_stream_summary';
+          var useLocalReaction =
+            !forceGeminiCloud &&
             chosenReactionModel === 'local' &&
             window.electronPet &&
-            typeof window.electronPet.generateLocalScreenReaction === 'function'
-          ) {
+            typeof window.electronPet.generateLocalScreenReaction === 'function';
+          if (useLocalReaction) {
             data = await window.electronPet.generateLocalScreenReaction(reactPayload);
           } else {
             var res = await fetch('/v1/pet/screen-react', {
@@ -1308,7 +1330,7 @@
             var reactionAppIdentity = String(candidate.app_identity || candidate.app_title || candidate.process_name || '電腦畫面').slice(0, 80);
             var reactionSummary = String(candidate.summary || '').slice(0, 220);
 
-            if (chosenReactionModel === 'local') {
+            if (useLocalReaction) {
               fetch('/v1/pet/reactions/log', {
                 method: 'POST',
                 headers: {
@@ -1337,7 +1359,7 @@
             var bubbleReactionMeta = {
               id: reactionId,
               ts: reactionTs,
-              source: chosenReactionModel === 'local' ? 'local' : 'cloud',
+              source: useLocalReaction ? 'local' : 'cloud',
               app_identity: reactionAppIdentity,
               app_title: String(candidate.app_title || '').slice(0, 120),
               summary: reactionSummary,

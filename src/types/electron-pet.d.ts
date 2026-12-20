@@ -29,13 +29,17 @@ export type VisionCompanionMode = 'off' | 'standard' | 'live_stream';
 export type LiveStreamPreset = 'eco' | 'balanced' | 'realtime';
 
 export interface LiveStreamEventPayload {
-  phase: 'start' | 'delta' | 'done' | 'cancel';
+  phase: 'start' | 'delta' | 'done' | 'cancel' | 'summary_ready';
   stream_id: string;
   source?: string;
   emotion?: string;
   delta?: string;
   text?: string;
   summary?: string;
+  visible_evidence?: string[];
+  scout_event?: string;
+  sensitivity?: ProactiveVisionSensitivity;
+  force?: boolean;
   app_title?: string;
   app_identity?: string;
   process_name?: string;
