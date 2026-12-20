@@ -28,12 +28,6 @@
       var visionProactiveChkEl = document.getElementById('visionProactiveChk');
       var visionCompanionModeSelectEl = document.getElementById('visionCompanionModeSelect');
       var standardCompanionConfigWrapEl = document.getElementById('standardCompanionConfigWrap');
-      var liveStreamConfigWrapEl = document.getElementById('liveStreamConfigWrap');
-      var visionStreamPresetSelectEl = document.getElementById('visionStreamPresetSelect');
-      var visionStreamGapInputEl = document.getElementById('visionStreamGapInput');
-      var visionStreamRelayChkEl = document.getElementById('visionStreamRelayChk');
-      var visionStreamWowOnlyChkEl = document.getElementById('visionStreamWowOnlyChk');
-      var visionLiveTestBtnEl = document.getElementById('visionLiveTestBtn');
       var visionCooldownInputEl = document.getElementById('visionCooldownInput');
       var visionSensitivitySelectEl = document.getElementById('visionSensitivitySelect');
       var visionResolutionSelectEl = document.getElementById('visionResolutionSelect');
@@ -76,14 +70,8 @@
         proactiveEnabled: false,
         proactiveCooldownSec: 120,
         proactiveSensitivity: 'balanced',
-        liveStreamPreset: 'balanced',
-        liveStreamMinGapSec: 18,
-        liveStreamGeminiRelay: true,
-        liveStreamWowOnly: false,
         appHints: []
       };
-      var activeLiveStreamId = '';
-      var activeLiveStreamNode = null;
       var SCREEN_INTENT_PATTERN = /睇下我畫面|睇下個畫面|睇下螢幕|睇下個螢幕|睇下電腦畫面|睇畫面|畫面有咩|畫面發生咩|畫面做緊咩|螢幕有咩|螢幕發生咩|呢個error|呢個報錯|幫我睇畫面|look at my screen|what'?s on my screen/i;
       var CLOUD_DETAIL_PATTERN = /原圖|細字|精準睇圖|高清睇/i;
 
@@ -500,179 +488,6 @@
         scheduleComicBubbleAutoHide(12000);
       }
 
-      function upsertStreamingComicBubble(evt) {
-        if (!desktopModeActive || !avatarComicBubbleEl || !avatarComicBubbleContentEl || !evt) return;
-        if (evt.phase === 'summary_ready') {
-          if (!evt.summary) return;
-          handleProactiveVisionCandidate({
-            ok: true,
-            should_react: true,
-            source: 'live_stream_summary',
-            app_title: evt.app_title || '',
-            app_identity: evt.app_identity || evt.app_title || evt.process_name || '電腦畫面',
-            process_name: evt.process_name || '',
-            summary: String(evt.summary || '').slice(0, 220),
-            visible_evidence: Array.isArray(evt.visible_evidence) ? evt.visible_evidence.slice(0, 4) : undefined,
-            keywords: Array.isArray(evt.keywords) ? evt.keywords.slice(0, 5) : undefined,
-            captured_at_ms: evt.captured_at_ms || 0,
-            frame_age_ms: evt.frame_age_ms || 0,
-            mood_hint: evt.emotion || 'caring',
-            scout_event: evt.scout_event || '',
-            sensitivity: evt.sensitivity || undefined
-          }, { force: Boolean(evt.force) });
-          return;
-        }
-        if (evt.phase === 'cancel') {
-          if (activeLiveStreamId && evt.stream_id === activeLiveStreamId) {
-            activeLiveStreamId = '';
-            activeLiveStreamNode = null;
-            hideAvatarComicBubble(false);
-          }
-          return;
-        }
-        if (!isDesktopChatBubbleClosed()) return;
-
-        if (evt.phase === 'start' || (evt.phase === 'delta' && activeLiveStreamId !== evt.stream_id)) {
-          activeLiveStreamId = evt.stream_id || ('ls_' + Date.now());
-          if (comicBubbleFadeTimer) {
-            clearTimeout(comicBubbleFadeTimer);
-            comicBubbleFadeTimer = null;
-          }
-          if (comicBubbleRemoveTimer) {
-            clearTimeout(comicBubbleRemoveTimer);
-            comicBubbleRemoveTimer = null;
-          }
-          if (
-            document.body.classList.contains('panel-collapsed') &&
-            window.electronPet &&
-            typeof window.electronPet.setExpanded === 'function'
-          ) {
-            window.electronPet.setExpanded(true);
-          }
-          if (window.electronPet && typeof window.electronPet.ensureOnTop === 'function') {
-            window.electronPet.ensureOnTop();
-          }
-          avatarComicBubbleContentEl.innerHTML = '';
-          avatarComicBubbleContentEl.scrollTop = 0;
-          var sNode = document.createElement('div');
-          sNode.className = 'avatar-comic-bubble-text';
-          sNode.textContent = (evt.text || '').trim() || '…';
-          avatarComicBubbleContentEl.appendChild(sNode);
-          activeLiveStreamNode = sNode;
-          currentComicBubbleReaction = null;
-          avatarComicBubbleEl.classList.remove('hiding');
-          avatarComicBubbleEl.classList.add('show');
-          if (typeof setPetMood === 'function') {
-            setPetMood(evt.emotion || 'caring');
-          }
-          if (typeof triggerAvatarBounce === 'function') {
-            triggerAvatarBounce();
-          }
-          scheduleComicBubbleAutoHide(14000);
-          return;
-        }
-
-        if (evt.phase === 'delta') {
-          if (activeLiveStreamNode) {
-            activeLiveStreamNode.textContent = String(evt.text || '').trim();
-          }
-          scheduleComicBubbleAutoHide(14000);
-          return;
-        }
-
-        if (evt.phase === 'done') {
-          var finalText = String(evt.text || '').trim().slice(0, 140);
-          if (!finalText) {
-            activeLiveStreamId = '';
-            activeLiveStreamNode = null;
-            hideAvatarComicBubble(false);
-            return;
-          }
-          var reactionTs = Date.now();
-          var reactionId = 'rx_ls_' + reactionTs + '_' + Math.random().toString(36).slice(2, 8);
-          var appId = String(evt.app_identity || evt.app_title || evt.process_name || '電腦畫面').slice(0, 80);
-          var sumTxt = String(evt.summary || finalText).slice(0, 220);
-          var rxMeta = {
-            id: reactionId,
-            ts: reactionTs,
-            source: 'local',
-            app_identity: appId,
-            app_title: String(evt.app_title || '').slice(0, 120),
-            summary: sumTxt,
-            keywords: Array.isArray(evt.keywords) ? evt.keywords.slice(0, 5) : [],
-            reply: finalText,
-            emotion: evt.emotion || 'caring',
-            sticker: null
-          };
-          if (activeLiveStreamNode) {
-            activeLiveStreamNode.innerHTML = typeof renderMarkdownSafe === 'function' ? renderMarkdownSafe(finalText) : finalText;
-          } else {
-            showAvatarComicBubble(finalText, null, 'live:' + reactionTs, rxMeta);
-          }
-          currentComicBubbleReaction = rxMeta;
-          avatarComicBubbleEl.title = '點擊展開對話並引用此反應回覆';
-          activeLiveStreamId = '';
-          activeLiveStreamNode = null;
-          scheduleComicBubbleAutoHide(12000);
-
-          if (typeof window.appendLiveReactionToChat === 'function') {
-            window.appendLiveReactionToChat(rxMeta);
-          }
-          recentScreenMemoryLog.push({
-            ts: reactionTs,
-            app_title: String(evt.app_title || '').slice(0, 100),
-            summary: sumTxt.slice(0, 180),
-            keywords: rxMeta.keywords,
-            reply: finalText.slice(0, 100)
-          });
-          if (recentScreenMemoryLog.length > 6) {
-            recentScreenMemoryLog = recentScreenMemoryLog.slice(-6);
-          }
-
-          var cfg = typeof getConfig === 'function' ? getConfig() : null;
-          if (cfg && cfg.token) {
-            fetch('/v1/pet/reactions/log', {
-              method: 'POST',
-              headers: {
-                'Authorization': 'Bearer ' + cfg.token,
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({
-                uid: cfg.uid,
-                id: reactionId,
-                ts: reactionTs,
-                source: 'local',
-                app_identity: appId,
-                app_title: rxMeta.app_title,
-                process_name: String(evt.process_name || '').slice(0, 64),
-                summary: sumTxt,
-                keywords: rxMeta.keywords,
-                reply: finalText,
-                emotion: rxMeta.emotion,
-                sticker: null
-              })
-            }).catch(function () {});
-          }
-
-          // Optional Gemini polish relay for important moments
-          if (evt.needs_gemini_relay && cfg && cfg.token && !isReactingToScreen) {
-            handleProactiveVisionCandidate({
-              ok: true,
-              should_react: true,
-              source: 'live_stream_relay',
-              app_title: evt.app_title || '',
-              app_identity: appId,
-              process_name: evt.process_name || '',
-              summary: sumTxt,
-              keywords: rxMeta.keywords,
-              captured_at_ms: evt.captured_at_ms || 0,
-              frame_age_ms: evt.frame_age_ms || 0,
-              mood_hint: evt.emotion || 'caring'
-            }, { force: false });
-          }
-        }
-      }
-
       function syncElectronClickThrough(ignore) {
         if (!supportsClickThrough) return;
         var nextIgnore = Boolean(ignore);
@@ -1087,23 +902,16 @@
         if (standardCompanionConfigWrapEl) {
           standardCompanionConfigWrapEl.style.display = mode === 'standard' ? 'block' : 'none';
         }
-        if (liveStreamConfigWrapEl) {
-          liveStreamConfigWrapEl.style.display = mode === 'live_stream' ? 'block' : 'none';
-        }
       }
 
       function applyVisionConfigToFields(cfg) {
         if (!cfg) return;
         cachedVisionConfig = cfg;
         updateScreenAttachButtonUi();
-        var mode = cfg.companionMode || (cfg.proactiveEnabled ? 'standard' : 'off');
+        var mode = cfg.companionMode === 'off' ? 'off' : (cfg.companionMode === 'standard' || cfg.proactiveEnabled ? 'standard' : 'off');
         if (visionCompanionModeSelectEl) visionCompanionModeSelectEl.value = mode;
         if (visionProactiveChkEl) visionProactiveChkEl.checked = mode !== 'off';
         updateCompanionModeVisibility(mode);
-        if (visionStreamPresetSelectEl) visionStreamPresetSelectEl.value = cfg.liveStreamPreset || 'balanced';
-        if (visionStreamGapInputEl) visionStreamGapInputEl.value = String(cfg.liveStreamMinGapSec || 18);
-        if (visionStreamRelayChkEl) visionStreamRelayChkEl.checked = Boolean(cfg.liveStreamGeminiRelay);
-        if (visionStreamWowOnlyChkEl) visionStreamWowOnlyChkEl.checked = Boolean(cfg.liveStreamWowOnly);
         if (visionOllamaUrlInputEl) visionOllamaUrlInputEl.value = cfg.ollamaUrl || 'http://127.0.0.1:11434';
         if (visionModelInputEl) visionModelInputEl.value = cfg.model || 'qwen3.5:9b';
         if (visionCloudFallbackChkEl) visionCloudFallbackChkEl.checked = Boolean(cfg.allowCloudFallback);
@@ -1182,9 +990,8 @@
           }
         }
         var chosenMode = visionCompanionModeSelectEl
-          ? visionCompanionModeSelectEl.value
+          ? (visionCompanionModeSelectEl.value === 'standard' ? 'standard' : 'off')
           : (visionProactiveChkEl && visionProactiveChkEl.checked ? 'standard' : 'off');
-        var lsGapNum = visionStreamGapInputEl ? Number(visionStreamGapInputEl.value) : 18;
         updateCompanionModeVisibility(chosenMode);
         var nextCfg = {
           ollamaUrl: visionOllamaUrlInputEl ? visionOllamaUrlInputEl.value.trim() : cachedVisionConfig.ollamaUrl,
@@ -1196,11 +1003,7 @@
           companionMode: chosenMode,
           proactiveEnabled: chosenMode !== 'off',
           proactiveCooldownSec: Number.isFinite(cooldownNum) ? cooldownNum : 120,
-          proactiveSensitivity: visionSensitivitySelectEl ? visionSensitivitySelectEl.value : 'balanced',
-          liveStreamPreset: visionStreamPresetSelectEl ? visionStreamPresetSelectEl.value : (cachedVisionConfig.liveStreamPreset || 'balanced'),
-          liveStreamMinGapSec: Number.isFinite(lsGapNum) ? lsGapNum : 18,
-          liveStreamGeminiRelay: visionStreamRelayChkEl ? Boolean(visionStreamRelayChkEl.checked) : false,
-          liveStreamWowOnly: visionStreamWowOnlyChkEl ? Boolean(visionStreamWowOnlyChkEl.checked) : false
+          proactiveSensitivity: visionSensitivitySelectEl ? visionSensitivitySelectEl.value : 'balanced'
         };
         if (includeHints && Array.isArray(parsedAppHints)) {
           nextCfg.appHints = parsedAppHints;
@@ -1302,9 +1105,7 @@
             trigger_source: candidate.source || 'standard'
           };
           var data;
-          var forceGeminiCloud = candidate.source === 'live_stream_summary';
           var useLocalReaction =
-            !forceGeminiCloud &&
             chosenReactionModel === 'local' &&
             window.electronPet &&
             typeof window.electronPet.generateLocalScreenReaction === 'function';
@@ -1430,60 +1231,9 @@
             handleProactiveVisionCandidate(candidate);
           });
         }
-        if (typeof window.electronPet.onLiveStreamEvent === 'function') {
-          window.electronPet.onLiveStreamEvent(function (evt) {
-            upsertStreamingComicBubble(evt);
-          });
-        }
         if (visionCompanionModeSelectEl) {
           visionCompanionModeSelectEl.onchange = function () {
             saveVisionConfigFromUi();
-          };
-        }
-        if (visionStreamPresetSelectEl) {
-          visionStreamPresetSelectEl.onchange = function () {
-            saveVisionConfigFromUi();
-          };
-        }
-        if (visionStreamGapInputEl) {
-          visionStreamGapInputEl.onchange = function () {
-            saveVisionConfigFromUi();
-          };
-        }
-        if (visionStreamRelayChkEl) {
-          visionStreamRelayChkEl.onchange = function () {
-            saveVisionConfigFromUi();
-          };
-        }
-        if (visionStreamWowOnlyChkEl) {
-          visionStreamWowOnlyChkEl.onchange = function () {
-            saveVisionConfigFromUi();
-          };
-        }
-        if (visionLiveTestBtnEl && typeof window.electronPet.testLiveStreamOnce === 'function') {
-          visionLiveTestBtnEl.onclick = async function () {
-            saveVisionConfigFromUi();
-            visionLiveTestBtnEl.disabled = true;
-            var settingsModalEl = document.getElementById('settingsModal');
-            if (settingsModalEl) settingsModalEl.classList.remove('open');
-            setChatPanelCollapsed(true);
-            if (visionStatusDetailEl) {
-              visionStatusDetailEl.textContent = '⚡ 正在將畫面 Stream 俾 Qwen 生成即時反應...';
-            }
-            try {
-              var res = await window.electronPet.testLiveStreamOnce();
-              if (visionStatusDetailEl) {
-                visionStatusDetailEl.textContent = (res && res.ok)
-                  ? ('✅ Qwen 串流完成（TTFT ' + (res.ttft_ms || 0) + 'ms / 總 ' + (res.elapsed_ms || 0) + 'ms）')
-                  : ('⚠️ ' + ((res && res.error) || '串流測試失敗'));
-              }
-            } catch (err) {
-              if (visionStatusDetailEl) {
-                visionStatusDetailEl.textContent = '⚠️ 串流測試失敗：' + (err && err.message ? err.message : String(err));
-              }
-            } finally {
-              visionLiveTestBtnEl.disabled = false;
-            }
           };
         }
         if (typeof window.electronPet.onVisionConfigUpdated === 'function') {

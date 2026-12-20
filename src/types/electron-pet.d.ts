@@ -25,34 +25,7 @@ export type ProactiveVisionSensitivity = 'quiet' | 'balanced' | 'chatty';
 export type VisionResolutionPreset = '720p' | '1080p' | '1440p' | '2160p';
 export type VisionCropMode = 'active_window' | 'full_monitor';
 export type VisionReactionModel = 'balanced' | 'fast' | 'local';
-export type VisionCompanionMode = 'off' | 'standard' | 'live_stream';
-export type LiveStreamPreset = 'eco' | 'balanced' | 'realtime';
-
-export interface LiveStreamEventPayload {
-  phase: 'start' | 'delta' | 'done' | 'cancel' | 'summary_ready';
-  stream_id: string;
-  source?: string;
-  emotion?: string;
-  delta?: string;
-  text?: string;
-  summary?: string;
-  visible_evidence?: string[];
-  scout_event?: string;
-  sensitivity?: ProactiveVisionSensitivity;
-  force?: boolean;
-  app_title?: string;
-  app_identity?: string;
-  process_name?: string;
-  keywords?: string[];
-  captured_at_ms?: number;
-  frame_age_ms?: number;
-  ttft_ms?: number;
-  elapsed_ms?: number;
-  resolution?: string;
-  needs_gemini_relay?: boolean;
-  bypass_cooldown?: boolean;
-  reason?: string;
-}
+export type VisionCompanionMode = 'off' | 'standard';
 
 export interface VisionAppHintRule {
   match_process: string[];
@@ -74,10 +47,6 @@ export interface ScreenVisionConfig {
   proactiveEnabled?: boolean;
   proactiveCooldownSec?: number;
   proactiveSensitivity?: ProactiveVisionSensitivity;
-  liveStreamPreset?: LiveStreamPreset;
-  liveStreamMinGapSec?: number;
-  liveStreamGeminiRelay?: boolean;
-  liveStreamWowOnly?: boolean;
   privacyKeywords: string[];
   appHintsFilePath?: string;
   appHintsError?: string;
@@ -231,8 +200,6 @@ export interface ElectronPetBridge {
     };
   } | null>;
   testProactiveVision: () => Promise<ProactiveVisionCandidate & { error?: string; reason?: string }>;
-  getLiveStreamStatus?: () => Promise<Record<string, unknown>>;
-  testLiveStreamOnce?: () => Promise<Record<string, unknown>>;
   generateLocalScreenReaction?: (payload: Record<string, unknown>) => Promise<{
     ok: boolean;
     should_react?: boolean;
@@ -243,7 +210,6 @@ export interface ElectronPetBridge {
     error?: string;
   }>;
   onProactiveVisionCandidate: (cb: (candidate: ProactiveVisionCandidate) => void) => () => void;
-  onLiveStreamEvent?: (cb: (evt: LiveStreamEventPayload) => void) => () => void;
   onVisionConfigUpdated: (cb: (cfg: ScreenVisionConfig) => void) => () => void;
   onAtlasJob?: (cb: (job: AtlasAutomationJob) => void) => () => void;
   completeAtlasJob?: (jobId: string, result: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
