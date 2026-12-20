@@ -104,13 +104,48 @@
             <input id="visionCloudFallbackChk" type="checkbox" />
             <span>問到「原圖 / 細字」時允許傳送壓縮原圖給 Gemini Vision</span>
           </label>
-          <label class="vision-checkbox-row" for="visionProactiveChk">
-            <input id="visionProactiveChk" type="checkbox" />
-            <span>啟用主動畫面陪伴（本機每 10 秒偵測視窗，冷卻後才分析）</span>
-          </label>
           <div class="vision-cooldown-row">
-            <label for="visionCooldownInput">冷卻秒數（30–600）</label>
-            <input id="visionCooldownInput" type="number" min="30" max="600" step="10" placeholder="120" />
+            <label for="visionCompanionModeSelect">畫面陪伴模式</label>
+            <select id="visionCompanionModeSelect">
+              <option value="off">⏹️ 關閉主動陪伴</option>
+              <option value="standard">🧠 主動畫面陪伴（低耗精準 · Gemini 反應）</option>
+              <option value="live_stream">🎥 串流主動畫面陪伴（畫面即時 Stream 俾 Qwen · 邊睇邊講）</option>
+            </select>
+          </div>
+          <label class="vision-checkbox-row" for="visionProactiveChk" style="display:none;">
+            <input id="visionProactiveChk" type="checkbox" />
+            <span>啟用主動畫面陪伴</span>
+          </label>
+          <div id="standardCompanionConfigWrap">
+            <div class="vision-cooldown-row">
+              <label for="visionCooldownInput">冷卻秒數（30–600 · 與 Sidecar 同步）</label>
+              <input id="visionCooldownInput" type="number" min="30" max="600" step="10" placeholder="120" />
+            </div>
+          </div>
+          <div id="liveStreamConfigWrap" style="display:none;margin-top:4px;padding:8px;border-radius:8px;background:rgba(46,204,113,0.08);border:1px solid rgba(46,204,113,0.25);">
+            <div class="vision-cooldown-row" style="margin-top:0;">
+              <label for="visionStreamPresetSelect">串流檔位（頻率 vs 資源）</label>
+              <select id="visionStreamPresetSelect">
+                <option value="eco">🌿 省電（3.0s · 單幀 640×360）</option>
+                <option value="balanced">⚖️ 均衡（2.0s · 3幀時序條 · 推薦）</option>
+                <option value="realtime">⚡ 即時（1.2s · 2幀時序條）</option>
+              </select>
+            </div>
+            <div class="vision-cooldown-row">
+              <label for="visionStreamGapInput">最短反應間隔（秒，8–180）</label>
+              <input id="visionStreamGapInput" type="number" min="8" max="180" step="2" value="18" />
+            </div>
+            <label class="vision-checkbox-row" for="visionStreamRelayChk">
+              <input id="visionStreamRelayChk" type="checkbox" />
+              <span>遇重要場景可選交由 Gemini 潤飾</span>
+            </label>
+            <label class="vision-checkbox-row" for="visionStreamWowOnlyChk">
+              <input id="visionStreamWowOnlyChk" type="checkbox" />
+              <span>只喺魔獸世界前景時啟動串流</span>
+            </label>
+            <div class="wa-actions" style="margin-top:6px;">
+              <button type="button" class="btn-icon" id="visionLiveTestBtn">⚡ 試串流一次 Qwen 反應</button>
+            </div>
           </div>
           <div class="vision-cooldown-row">
             <label for="visionSensitivitySelect">主動反應靈敏度</label>

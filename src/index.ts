@@ -232,6 +232,10 @@ app.post('/v1/pet/screen-react', async (c) => {
     body.sensitivity === 'quiet' || body.sensitivity === 'chatty' ? body.sensitivity : 'balanced';
   const reactionModel = body.reaction_model === 'fast' ? 'fast' : 'balanced';
   const force = Boolean(body.force);
+  const scoutEvent = typeof body.scout_event === 'string' ? body.scout_event.trim().slice(0, 40) : undefined;
+  const triggerSource = typeof body.trigger_source === 'string' ? body.trigger_source.trim().slice(0, 32) : undefined;
+  const rawFrameAgeSec = Number(body.frame_age_sec);
+  const frameAgeSec = Number.isFinite(rawFrameAgeSec) && rawFrameAgeSec >= 0 ? Math.min(120, rawFrameAgeSec) : undefined;
   const rawStaySec = Number(body.stay_sec);
   const staySec = Number.isFinite(rawStaySec) && rawStaySec >= 0 ? Math.min(86400, Math.round(rawStaySec)) : undefined;
   const sanitizeKeywordList = (val: unknown): string[] | undefined =>
@@ -270,6 +274,25 @@ app.post('/v1/pet/screen-react', async (c) => {
     return c.json({ ok: false, error: 'Missing summary' }, 400);
   }
 
+  // Zero-LLM pre-filter: block OS shell popups (Alt-Tab / tray overflow) even from older desktop clients
+  if (!force) {
+    const noiseHaystack = `${processName || ''} ${appTitle || ''} ${appIdentity || ''} ${summary}`.toLowerCase();
+    const isOsNoise =
+      /shellexperiencehost|startmenuexperiencehost|searchhost|textinputhost|lockapp|系統盤溢位|system tray overflow|工作切換介面|工作切換 \(explorer|task switching/.test(
+        noiseHaystack
+      );
+    if (isOsNoise) {
+      return c.json({
+        ok: true,
+        should_react: false,
+        reply: '',
+        emotion: 'idle',
+        sticker: null,
+        filtered_reason: 'os_shell_noise',
+      });
+    }
+  }
+
   const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
   const effectiveEnv = await resolveEffectiveEnvForUser(c.env, stateSvc, userId);
   const geminiSvc = new GeminiService(effectiveEnv);
@@ -299,6 +322,9 @@ app.post('/v1/pet/screen-react', async (c) => {
     force,
     styleOverride,
     reactionModel,
+    scoutEvent,
+    frameAgeSec,
+    triggerSource,
   });
 
   const stickerItem = getBotStickerById(reaction.sticker);
@@ -340,6 +366,8 @@ app.post('/v1/pet/screen-react', async (c) => {
     sticker: stickerItem ? toStickerPayload(stickerItem) : null,
     reaction_id: reactionId,
     reaction_ts: reactionTs,
+    model_used: reaction.model_used || null,
+    latency_ms: reaction.latency_ms ?? null,
   });
 });
 
