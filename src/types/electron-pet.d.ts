@@ -211,6 +211,7 @@ export interface ElectronPetBridge {
   }>;
   onProactiveVisionCandidate: (cb: (candidate: ProactiveVisionCandidate) => void) => () => void;
   onVisionConfigUpdated: (cb: (cfg: ScreenVisionConfig) => void) => () => void;
+  onGamePerfMode?: (cb: (payload: { active: boolean; process?: string }) => void) => () => void;
   onAtlasJob?: (cb: (job: AtlasAutomationJob) => void) => () => void;
   completeAtlasJob?: (jobId: string, result: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
   executeDesktopActions: (actions: DesktopActionItem[]) => Promise<DesktopActionResult[]>;

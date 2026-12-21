@@ -1241,6 +1241,11 @@
             applyVisionConfigToFields(cfg);
           });
         }
+        if (typeof window.electronPet.onGamePerfMode === 'function') {
+          window.electronPet.onGamePerfMode(function (payload) {
+            document.body.classList.toggle('game-perf-mode', Boolean(payload && payload.active));
+          });
+        }
         if (
           typeof window.electronPet.onAtlasJob === 'function' &&
           typeof window.electronPet.completeAtlasJob === 'function'

@@ -1639,6 +1639,21 @@
         animation: none !important;
       }
     }
+    /* Pause infinite overlay animations during 3D games to stop 240Hz transparent window repaints */
+    body.mode-desktop.game-perf-mode .pet-breathe,
+    body.mode-desktop.game-perf-mode .pet-breathe.mood-happy,
+    body.mode-desktop.game-perf-mode .pet-breathe.mood-thinking,
+    body.mode-desktop.game-perf-mode .pet-breathe.mood-sleepy,
+    body.mode-desktop.game-perf-mode .pet-breathe.mood-caring,
+    body.mode-desktop.game-perf-mode .pet-react,
+    body.mode-desktop.game-perf-mode .pet-react.fx-chibi-pop,
+    body.mode-desktop.game-perf-mode .avatar-btn,
+    body.mode-desktop.game-perf-mode .avatar-btn::after,
+    body.mode-desktop.game-perf-mode .avatar-badge,
+    body.mode-desktop.game-perf-mode .avatar-zzz {
+      animation: none !important;
+      will-change: auto !important;
+    }
     body.mode-desktop .desktop-chat-bubble {
       position: fixed;
       right: 175px;
