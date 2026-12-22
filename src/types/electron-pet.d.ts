@@ -22,7 +22,7 @@ export interface WhatsAppAlertPayload {
 }
 
 export type ProactiveVisionSensitivity = 'quiet' | 'balanced' | 'chatty';
-export type VisionResolutionPreset = '720p' | '1080p' | '1440p' | '2160p';
+export type VisionResolutionPreset = '540p' | '720p' | '900p' | '1080p' | '1440p' | '2160p';
 export type VisionCropMode = 'active_window' | 'full_monitor';
 export type VisionReactionModel = 'balanced' | 'fast' | 'local';
 export type VisionCompanionMode = 'off' | 'standard';
