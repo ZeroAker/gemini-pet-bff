@@ -14,6 +14,7 @@ import {
   GameVisionService,
   GeminiService,
   getDefaultModelConfig,
+  MemoryService,
   mergeEffectiveModelConfig,
   RECOMMENDED_MODEL_PRESETS,
   resolveEffectiveEnvForUser,
@@ -21,8 +22,76 @@ import {
   sanitizeModelId,
   StateService,
 } from './services';
-import type { Env, PetEmotion, PetState, ScreenReactionRecord } from './types';
+import type {
+  Env,
+  GameSceneMode,
+  PetEmotion,
+  PetState,
+  SceneTension,
+  ScreenAssistType,
+  ScreenReactionRecord,
+  ScreenSceneType,
+} from './types';
 import { CHAT_HTML } from './ui';
+
+const VALID_SCREEN_SCENE_TYPES = new Set<ScreenSceneType>([
+  'wow',
+  'game_atlas',
+  'terminal',
+  'coding_ide',
+  'video',
+  'reading_docs',
+  'shopping_compare',
+  'chat_social',
+  'general_other',
+]);
+const VALID_GAME_SCENE_MODES = new Set<GameSceneMode>([
+  'boss_fight',
+  'combat',
+  'story_dialogue',
+  'cutscene',
+  'gacha_menu',
+  'exploration',
+  'driving',
+  'loading',
+  'menu',
+  'other',
+]);
+const VALID_SCENE_TENSIONS = new Set<SceneTension>(['low', 'mid', 'high']);
+const VALID_SCREEN_ASSIST_TYPES = new Set<ScreenAssistType>([
+  'none',
+  'web_search',
+  'explain_error',
+  'summarize',
+  'game_guide',
+]);
+
+async function searchMemoriesWithTimeout(
+  apiKey: string | undefined,
+  userId: string,
+  query: string,
+  timeoutMs = 1500
+): Promise<string[]> {
+  if (!apiKey || !apiKey.trim() || !query.trim()) {
+    return [];
+  }
+  const memSvc = new MemoryService(apiKey);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeoutPromise = new Promise<string[]>((resolve) => {
+      timer = setTimeout(() => resolve([]), timeoutMs);
+    });
+    const results = await Promise.race([
+      memSvc.searchMemories(userId, query).catch(() => []),
+      timeoutPromise,
+    ]);
+    return Array.isArray(results) ? results.filter((m) => typeof m === 'string' && m.trim()).slice(0, 2) : [];
+  } catch {
+    return [];
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -234,6 +303,22 @@ app.post('/v1/pet/screen-react', async (c) => {
   const force = Boolean(body.force);
   const scoutEvent = typeof body.scout_event === 'string' ? body.scout_event.trim().slice(0, 40) : undefined;
   const triggerSource = typeof body.trigger_source === 'string' ? body.trigger_source.trim().slice(0, 32) : undefined;
+  const rawSceneType = typeof body.scene_type === 'string' ? body.scene_type.trim().toLowerCase() : '';
+  const sceneType = VALID_SCREEN_SCENE_TYPES.has(rawSceneType as ScreenSceneType)
+    ? (rawSceneType as ScreenSceneType)
+    : undefined;
+  const ocrExcerpt = typeof body.ocr_excerpt === 'string' ? body.ocr_excerpt.trim().slice(0, 600) || undefined : undefined;
+  const stateDelta = typeof body.state_delta === 'string' ? body.state_delta.trim().slice(0, 200) || undefined : undefined;
+  const rawGameSceneMode = typeof body.game_scene_mode === 'string' ? body.game_scene_mode.trim().toLowerCase() : '';
+  const gameSceneMode = VALID_GAME_SCENE_MODES.has(rawGameSceneMode as GameSceneMode)
+    ? (rawGameSceneMode as GameSceneMode)
+    : undefined;
+  const rawTension = typeof body.tension === 'string' ? body.tension.trim().toLowerCase() : '';
+  const tension = VALID_SCENE_TENSIONS.has(rawTension as SceneTension) ? (rawTension as SceneTension) : undefined;
+  const rawUnanswered = Number(body.unanswered_reaction_count);
+  const unansweredReactionCount = Number.isFinite(rawUnanswered)
+    ? Math.max(0, Math.min(20, Math.round(rawUnanswered)))
+    : 0;
   const rawFrameAgeSec = Number(body.frame_age_sec);
   const frameAgeSec = Number.isFinite(rawFrameAgeSec) && rawFrameAgeSec >= 0 ? Math.min(120, rawFrameAgeSec) : undefined;
   const rawStaySec = Number(body.stay_sec);
@@ -296,16 +381,22 @@ app.post('/v1/pet/screen-react', async (c) => {
   const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
   const effectiveEnv = await resolveEffectiveEnvForUser(c.env, stateSvc, userId);
   const geminiSvc = new GeminiService(effectiveEnv);
-  const [state, dreamProfile, recentChatHistory] = await Promise.all([
+  const memQuery = [appIdentity || appTitle || '', ...(keywords || []), summary.slice(0, 80)]
+    .filter(Boolean)
+    .join(' ')
+    .slice(0, 140);
+  const [state, dreamProfile, recentChatHistory, memories] = await Promise.all([
     stateSvc.getPetState(userId),
     stateSvc.getDreamProfile(userId),
     stateSvc.getRecentHistory(userId),
+    searchMemoriesWithTimeout(c.env.MEM0_API_KEY, userId, memQuery, 1500),
   ]);
 
   const reaction = await geminiSvc.generateScreenReaction({
     state,
     dreamProfile,
     recentChatHistory,
+    memories,
     appTitle,
     appIdentity,
     processName,
@@ -325,6 +416,12 @@ app.post('/v1/pet/screen-react', async (c) => {
     scoutEvent,
     frameAgeSec,
     triggerSource,
+    sceneType,
+    ocrExcerpt,
+    stateDelta,
+    gameSceneMode,
+    tension,
+    unansweredReactionCount,
   });
 
   const stickerItem = getBotStickerById(reaction.sticker);
@@ -348,6 +445,10 @@ app.post('/v1/pet/screen-react', async (c) => {
       reply: reaction.reply.trim().slice(0, 140),
       emotion: reaction.emotion,
       sticker: stickerItem ? stickerItem.id : null,
+      ...(sceneType ? { scene_type: sceneType } : {}),
+      ...(reaction.assist_type && reaction.assist_type !== 'none' ? { assist_type: reaction.assist_type } : {}),
+      ...(gameSceneMode ? { game_scene_mode: gameSceneMode } : {}),
+      ...(tension ? { tension } : {}),
       user_engaged: false,
       reply_count: 0,
     };
@@ -364,6 +465,8 @@ app.post('/v1/pet/screen-react', async (c) => {
     reply: reaction.reply,
     emotion: reaction.emotion,
     sticker: stickerItem ? toStickerPayload(stickerItem) : null,
+    assist_type: reaction.assist_type,
+    quick_action: reaction.quick_action,
     reaction_id: reactionId,
     reaction_ts: reactionTs,
     model_used: reaction.model_used || null,
@@ -418,6 +521,23 @@ app.post('/v1/pet/reactions/log', async (c) => {
       ? body.id.trim()
       : `rx_${nowTs}_${crypto.randomUUID().slice(0, 8)}`;
 
+  const rawLogSceneType = typeof body.scene_type === 'string' ? body.scene_type.trim().toLowerCase() : '';
+  const logSceneType = VALID_SCREEN_SCENE_TYPES.has(rawLogSceneType as ScreenSceneType)
+    ? (rawLogSceneType as ScreenSceneType)
+    : undefined;
+  const rawLogAssistType = typeof body.assist_type === 'string' ? body.assist_type.trim().toLowerCase() : '';
+  const logAssistType = VALID_SCREEN_ASSIST_TYPES.has(rawLogAssistType as ScreenAssistType)
+    ? (rawLogAssistType as ScreenAssistType)
+    : undefined;
+  const rawLogGameSceneMode = typeof body.game_scene_mode === 'string' ? body.game_scene_mode.trim().toLowerCase() : '';
+  const logGameSceneMode = VALID_GAME_SCENE_MODES.has(rawLogGameSceneMode as GameSceneMode)
+    ? (rawLogGameSceneMode as GameSceneMode)
+    : undefined;
+  const rawLogTension = typeof body.tension === 'string' ? body.tension.trim().toLowerCase() : '';
+  const logTension = VALID_SCENE_TENSIONS.has(rawLogTension as SceneTension)
+    ? (rawLogTension as SceneTension)
+    : undefined;
+
   const record: ScreenReactionRecord = {
     id,
     ts: nowTs,
@@ -432,6 +552,10 @@ app.post('/v1/pet/reactions/log', async (c) => {
     reply,
     emotion,
     sticker: typeof body.sticker === 'string' && body.sticker.trim() ? body.sticker.trim().slice(0, 40) : null,
+    ...(logSceneType ? { scene_type: logSceneType } : {}),
+    ...(logAssistType && logAssistType !== 'none' ? { assist_type: logAssistType } : {}),
+    ...(logGameSceneMode ? { game_scene_mode: logGameSceneMode } : {}),
+    ...(logTension ? { tension: logTension } : {}),
     user_engaged: false,
     reply_count: 0,
   };

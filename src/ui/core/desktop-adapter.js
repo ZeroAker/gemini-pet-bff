@@ -688,6 +688,12 @@
         }, typeof delayMs === 'number' ? delayMs : 12000);
       }
 
+      var unansweredReactionCount = 0;
+
+      function resetUnansweredReactionCount() {
+        unansweredReactionCount = 0;
+      }
+
       function showAvatarComicBubble(text, stickerObj, dedupId, reactionMeta) {
         if (!desktopModeActive || !avatarComicBubbleEl || !avatarComicBubbleContentEl) return;
         if (!isDesktopChatBubbleClosed()) return;
@@ -746,6 +752,53 @@
           avatarComicBubbleContentEl.appendChild(txtNode);
         }
 
+        var quickAction =
+          reactionMeta &&
+          typeof reactionMeta === 'object' &&
+          reactionMeta.quick_action &&
+          typeof reactionMeta.quick_action === 'object' &&
+          typeof reactionMeta.quick_action.label === 'string' &&
+          reactionMeta.quick_action.label.trim() &&
+          typeof reactionMeta.quick_action.prompt === 'string' &&
+          reactionMeta.quick_action.prompt.trim()
+            ? {
+                label: reactionMeta.quick_action.label.trim().slice(0, 18),
+                prompt: reactionMeta.quick_action.prompt.trim().slice(0, 180)
+              }
+            : null;
+
+        if (quickAction) {
+          var actionBtn = document.createElement('button');
+          actionBtn.type = 'button';
+          actionBtn.className = 'avatar-comic-action-chip';
+          actionBtn.textContent = quickAction.label;
+          actionBtn.title = '點擊展開對話並執行查詢';
+          actionBtn.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            ev.preventDefault();
+            resetUnansweredReactionCount();
+            var clickedReaction = currentComicBubbleReaction;
+            currentComicBubbleReaction = null;
+            hideAvatarComicBubble(true);
+            setChatPanelCollapsed(false);
+            if (clickedReaction && typeof window.setPendingQuotedReaction === 'function') {
+              window.setPendingQuotedReaction(clickedReaction);
+            }
+            setTimeout(function () {
+              var inputEl = document.getElementById('msgInput');
+              var btnEl = document.getElementById('sendBtn');
+              if (inputEl && btnEl) {
+                inputEl.value = quickAction.prompt;
+                try {
+                  inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+                } catch (_e) {}
+                btnEl.click();
+              }
+            }, 120);
+          });
+          avatarComicBubbleContentEl.appendChild(actionBtn);
+        }
+
         currentComicBubbleReaction = (reactionMeta && typeof reactionMeta === 'object' && reactionMeta.reply)
           ? reactionMeta
           : null;
@@ -760,7 +813,7 @@
         if (cleanText) {
           triggerLive2dSpeak(cleanText);
         }
-        scheduleComicBubbleAutoHide(12000);
+        scheduleComicBubbleAutoHide(quickAction ? 20000 : 12000);
       }
 
       function syncElectronClickThrough(ignore) {
@@ -794,6 +847,7 @@
             window.electronPet.setExpanded(false);
           }
         } else {
+          resetUnansweredReactionCount();
           hideAvatarComicBubble(true);
           document.body.classList.remove('panel-closing');
           document.documentElement.classList.remove('panel-collapsed-root');
@@ -903,6 +957,7 @@
           }
           avatarComicBubbleEl.addEventListener('click', function (e) {
             e.stopPropagation();
+            resetUnansweredReactionCount();
             var clickedReaction = currentComicBubbleReaction;
             currentComicBubbleReaction = null;
             hideAvatarComicBubble(true);
@@ -1389,7 +1444,13 @@
             reaction_model: chosenReactionModel === 'fast' ? 'fast' : 'balanced',
             scout_event: candidate.scout_event || '',
             frame_age_sec: liveAgeMs > 0 ? Math.round(liveAgeMs / 100) / 10 : undefined,
-            trigger_source: candidate.source || 'standard'
+            trigger_source: candidate.source || 'standard',
+            scene_type: typeof candidate.scene_type === 'string' && candidate.scene_type ? candidate.scene_type : undefined,
+            ocr_excerpt: typeof candidate.ocr_excerpt === 'string' && candidate.ocr_excerpt ? candidate.ocr_excerpt.slice(0, 600) : undefined,
+            state_delta: typeof candidate.state_delta === 'string' && candidate.state_delta ? candidate.state_delta.slice(0, 200) : undefined,
+            game_scene_mode: typeof candidate.game_scene_mode === 'string' && candidate.game_scene_mode ? candidate.game_scene_mode : undefined,
+            tension: typeof candidate.tension === 'string' && candidate.tension ? candidate.tension : undefined,
+            unanswered_reaction_count: unansweredReactionCount
           };
           var data;
           var useLocalReaction =
@@ -1439,9 +1500,17 @@
                   stay_sec: typeof candidate.stay_sec === 'number' ? candidate.stay_sec : undefined,
                   reply: String(data.reply || '').slice(0, 140),
                   emotion: data.emotion || 'caring',
-                  sticker: (data.sticker && data.sticker.id) ? data.sticker.id : null
+                  sticker: (data.sticker && data.sticker.id) ? data.sticker.id : null,
+                  scene_type: typeof candidate.scene_type === 'string' && candidate.scene_type ? candidate.scene_type : undefined,
+                  assist_type: typeof data.assist_type === 'string' && data.assist_type ? data.assist_type : undefined,
+                  game_scene_mode: typeof candidate.game_scene_mode === 'string' && candidate.game_scene_mode ? candidate.game_scene_mode : undefined,
+                  tension: typeof candidate.tension === 'string' && candidate.tension ? candidate.tension : undefined
                 })
               }).catch(function () {});
+            }
+
+            if (!forceShow) {
+              unansweredReactionCount = Math.min(20, unansweredReactionCount + 1);
             }
 
             var bubbleReactionMeta = {
@@ -1454,7 +1523,10 @@
               keywords: Array.isArray(candidate.keywords) ? candidate.keywords.slice(0, 5) : [],
               reply: String(data.reply || '').slice(0, 140),
               emotion: data.emotion || 'caring',
-              sticker: data.sticker || null
+              sticker: data.sticker || null,
+              scene_type: typeof candidate.scene_type === 'string' ? candidate.scene_type : '',
+              assist_type: typeof data.assist_type === 'string' ? data.assist_type : 'none',
+              quick_action: (data.quick_action && typeof data.quick_action === 'object') ? data.quick_action : null
             };
 
             if (typeof window.appendLiveReactionToChat === 'function') {

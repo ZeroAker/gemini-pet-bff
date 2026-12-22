@@ -24,6 +24,38 @@ export type ComplexityTier = 'simple' | 'medium' | 'complex';
 
 export type PetEmotion = 'idle' | 'happy' | 'thinking' | 'sleepy' | 'caring';
 
+export type ScreenSceneType =
+  | 'wow'
+  | 'game_atlas'
+  | 'terminal'
+  | 'coding_ide'
+  | 'video'
+  | 'reading_docs'
+  | 'shopping_compare'
+  | 'chat_social'
+  | 'general_other';
+
+export type ScreenAssistType = 'none' | 'web_search' | 'explain_error' | 'summarize' | 'game_guide';
+
+export type GameSceneMode =
+  | 'boss_fight'
+  | 'combat'
+  | 'story_dialogue'
+  | 'cutscene'
+  | 'gacha_menu'
+  | 'exploration'
+  | 'driving'
+  | 'loading'
+  | 'menu'
+  | 'other';
+
+export type SceneTension = 'low' | 'mid' | 'high';
+
+export interface ScreenReactionQuickAction {
+  label: string;
+  prompt: string;
+}
+
 export interface RouteDecision {
   tier: ComplexityTier;
   needsTools: boolean;
@@ -79,6 +111,10 @@ export interface ScreenReactionRecord {
   reply: string;
   emotion: PetEmotion;
   sticker?: string | null;
+  scene_type?: ScreenSceneType;
+  assist_type?: ScreenAssistType;
+  game_scene_mode?: GameSceneMode;
+  tension?: SceneTension;
   user_engaged: boolean;
   reply_count: number;
 }
