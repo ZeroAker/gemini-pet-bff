@@ -67,6 +67,15 @@
         </select>
         <div class="window-layer-hint" id="windowLayerHint">預設保持於最上層（Top Layer: z-index 99999），桌面端外殼將同步套用視窗置頂狀態。</div>
       </div>
+      <div id="gazeTrackingField" style="display:none;">
+        <label for="gazeTrackingSelect">👀 Live2D 滑鼠視線追蹤（Gaze Tracking）</label>
+        <select id="gazeTrackingSelect">
+          <option value="global">🌐 全局追蹤（跟隨成個螢幕游標）</option>
+          <option value="hover">🐾 視窗內追蹤（滑鼠進入桌寵視窗先跟）</option>
+          <option value="off">⏸️ 關閉（保持正面望前）</option>
+        </select>
+        <div class="window-layer-hint" id="gazeTrackingHint">目前為「全局追蹤」：桌寵眼珠同頭部會跟隨成個螢幕游標（打機模式都照常追蹤）。</div>
+      </div>
       <details id="waSettingsSection" class="wa-settings-section settings-accordion" style="display:none;">
         <summary class="wa-settings-header settings-accordion-summary">
           <span>💬 WhatsApp 來訊提示</span>

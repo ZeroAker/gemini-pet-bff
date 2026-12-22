@@ -2,6 +2,7 @@
     // ==================== [DESKTOP_ADAPTER] ====================
     (function () {
       var WINDOW_LAYER_STORAGE_KEY = 'pet_window_layer';
+      var GAZE_TRACKING_STORAGE_KEY = 'pet_gaze_tracking_mode';
       var petStageEl = document.getElementById('petStage');
       var petLive2dCanvasEl = document.getElementById('petLive2dCanvas');
       var petAvatarImgEl = document.getElementById('petAvatarImg');
@@ -12,6 +13,9 @@
       var windowLayerFieldEl = document.getElementById('windowLayerField');
       var windowLayerSelectEl = document.getElementById('windowLayerSelect');
       var windowLayerHintEl = document.getElementById('windowLayerHint');
+      var gazeTrackingFieldEl = document.getElementById('gazeTrackingField');
+      var gazeTrackingSelectEl = document.getElementById('gazeTrackingSelect');
+      var gazeTrackingHintEl = document.getElementById('gazeTrackingHint');
       var waSettingsSectionEl = document.getElementById('waSettingsSection');
       var waStatusBadgeEl = document.getElementById('waStatusBadge');
       var waStatusDetailEl = document.getElementById('waStatusDetail');
@@ -124,6 +128,7 @@
       var live2dPoseTimer = null;
       var live2dPoseKey = 'idle';
       var live2dPoseStartedAt = 0;
+      var currentGazeTrackingMode = 'global';
 
       function toUint8Array(value) {
         if (!value) return null;
@@ -292,6 +297,7 @@
           if (typeof window.electronPet.onCursorGaze === 'function') {
             window.electronPet.onCursorGaze(function (gaze) {
               if (!live2dActive || !live2dPlayer || !gaze) return;
+              if (currentGazeTrackingMode === 'off') return;
               if (currentDesktopAvatarMood === 'sleepy' || live2dPoseKey === 'sleepy_rub_eye') return;
               var gx = Number(gaze.x);
               var gy = Number(gaze.y);
@@ -307,6 +313,66 @@
             try { URL.revokeObjectURL(blobUrl); } catch (e) {}
           }
         }
+      }
+
+      function normalizeGazeTrackingMode(mode) {
+        var val = String(mode || '').toLowerCase().trim();
+        if (val === 'hover' || val === 'off') return val;
+        return 'global';
+      }
+
+      function getGazeTrackingModeSetting() {
+        try {
+          var saved = localStorage.getItem(GAZE_TRACKING_STORAGE_KEY);
+          if (!saved) return 'global';
+          return normalizeGazeTrackingMode(saved);
+        } catch (e) {
+          return 'global';
+        }
+      }
+
+      function updateGazeTrackingHint(mode) {
+        if (!gazeTrackingHintEl) return;
+        var m = normalizeGazeTrackingMode(mode);
+        if (m === 'hover') {
+          gazeTrackingHintEl.textContent = '目前為「視窗內追蹤」：只有滑鼠進入桌寵視窗範圍先會跟隨，離開後自動回正。';
+        } else if (m === 'off') {
+          gazeTrackingHintEl.textContent = '目前為「已關閉」：桌寵唔會跟隨滑鼠，保持正面自然望前。';
+        } else {
+          gazeTrackingHintEl.textContent = '目前為「全局追蹤」：桌寵眼珠同頭部會跟隨成個螢幕游標（打機模式都照常追蹤）。';
+        }
+      }
+
+      function applyGazeTrackingMode(mode, shouldPersistToElectron) {
+        var m = normalizeGazeTrackingMode(mode);
+        currentGazeTrackingMode = m;
+        try {
+          localStorage.setItem(GAZE_TRACKING_STORAGE_KEY, m);
+        } catch (e) {}
+        if (gazeTrackingSelectEl && gazeTrackingSelectEl.value !== m) {
+          gazeTrackingSelectEl.value = m;
+        }
+        updateGazeTrackingHint(m);
+        if (m === 'off' && live2dActive && live2dPlayer && typeof live2dPlayer.lookAt === 'function') {
+          if (currentDesktopAvatarMood !== 'sleepy' && live2dPoseKey !== 'sleepy_rub_eye') {
+            try { live2dPlayer.lookAt(0, 0); } catch (e) {}
+          }
+        }
+        if (shouldPersistToElectron && desktopModeActive && window.electronPet && typeof window.electronPet.saveSettings === 'function') {
+          Promise.resolve(
+            typeof window.electronPet.getSettings === 'function'
+              ? window.electronPet.getSettings()
+              : {}
+          ).then(function (cur) {
+            var base = cur && typeof cur === 'object' ? cur : {};
+            return window.electronPet.saveSettings({
+              avatarScale: Number(base.avatarScale) || 1,
+              bubbleScale: Number(base.bubbleScale) || 1,
+              gazeTrackingMode: m
+            });
+          }).catch(function () {});
+        }
+        return m;
       }
 
       function normalizeWindowLayer(layer) {
@@ -763,6 +829,9 @@
           if (windowLayerFieldEl) {
             windowLayerFieldEl.style.display = 'none';
           }
+          if (gazeTrackingFieldEl) {
+            gazeTrackingFieldEl.style.display = 'none';
+          }
           return;
         }
 
@@ -771,6 +840,9 @@
 
         if (windowLayerFieldEl) {
           windowLayerFieldEl.style.display = 'block';
+        }
+        if (gazeTrackingFieldEl) {
+          gazeTrackingFieldEl.style.display = 'block';
         }
         if (petStageEl) {
           petStageEl.style.display = 'flex';
@@ -844,6 +916,12 @@
         if (windowLayerSelectEl) {
           windowLayerSelectEl.addEventListener('change', function () {
             applyWindowLayer(windowLayerSelectEl.value, true);
+          });
+        }
+
+        if (gazeTrackingSelectEl) {
+          gazeTrackingSelectEl.addEventListener('change', function () {
+            applyGazeTrackingMode(gazeTrackingSelectEl.value, true);
           });
         }
 
@@ -1826,6 +1904,17 @@
           windowLayerSelectEl.value = layer;
         }
         updateWindowLayerHint(layer);
+        if (gazeTrackingSelectEl) {
+          gazeTrackingSelectEl.value = currentGazeTrackingMode;
+        }
+        updateGazeTrackingHint(currentGazeTrackingMode);
+        if (desktopModeActive && window.electronPet && typeof window.electronPet.getSettings === 'function') {
+          Promise.resolve(window.electronPet.getSettings()).then(function (s) {
+            if (s && s.gazeTrackingMode) {
+              applyGazeTrackingMode(s.gazeTrackingMode, false);
+            }
+          }).catch(function () {});
+        }
         if (hasElectronWhatsApp() && typeof window.electronPet.waGetStatus === 'function') {
           Promise.resolve(window.electronPet.waGetStatus()).then(renderWaStatus).catch(function () {});
         }
@@ -1841,6 +1930,9 @@
       function onSettingsSaved() {
         if (windowLayerSelectEl) {
           applyWindowLayer(windowLayerSelectEl.value, true);
+        }
+        if (gazeTrackingSelectEl) {
+          applyGazeTrackingMode(gazeTrackingSelectEl.value, true);
         }
         saveVisionConfigFromUi();
         saveActionsConfigFromUi();
@@ -1950,6 +2042,10 @@
           }
         }
 
+        if (settings.gazeTrackingMode) {
+          applyGazeTrackingMode(settings.gazeTrackingMode, false);
+        }
+
         window.dispatchEvent(new CustomEvent('electron-pet-settings', { detail: settings }));
       }
 
@@ -1990,6 +2086,7 @@
         }
         initDesktopBubbleLayout();
         applyWindowLayer(getWindowLayerSetting(), false);
+        applyGazeTrackingMode(getGazeTrackingModeSetting(), false);
         bindDesktopStageEvents();
         bindDesktopExternalLinks();
         initElectronDesktopChannels();
@@ -2004,6 +2101,8 @@
         init: init,
         getWindowLayerSetting: getWindowLayerSetting,
         applyWindowLayer: applyWindowLayer,
+        getGazeTrackingModeSetting: getGazeTrackingModeSetting,
+        applyGazeTrackingMode: applyGazeTrackingMode,
         setMood: setDesktopMood,
         notifyBotMessage: notifyBotMessage,
         showComicBubble: showAvatarComicBubble,

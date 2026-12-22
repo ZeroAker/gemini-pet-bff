@@ -1,9 +1,11 @@
 export type DesktopWindowLayer = 'top' | 'normal';
+export type DesktopGazeTrackingMode = 'global' | 'hover' | 'off';
 
 export interface DesktopDisplaySettings {
   avatarScale: number;
   bubbleScale: number;
   windowLayer?: DesktopWindowLayer;
+  gazeTrackingMode?: DesktopGazeTrackingMode;
 }
 
 export interface WhatsAppStatusPayload {
