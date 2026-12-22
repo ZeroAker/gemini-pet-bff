@@ -91,7 +91,7 @@
       var desktopModeActive = detectDesktopMode();
       var currentDesktopAvatarMood = 'idle';
       var sleepyWakeTimer = null;
-      var SLEEPY_WAKE_DURATION_MS = 800;
+      var SLEEPY_WAKE_DURATION_MS = 1800;
       var lastPanelToggleAt = 0;
       var panelCloseTimer = null;
       var comicBubbleFadeTimer = null;
@@ -110,8 +110,9 @@
       var LIVE2D_MOOD_EXPRESSION_MAP = {
         idle: null,
         happy: 'smile',
-        thinking: null,
+        thinking: 'thinking',
         sleepy: 'sleepy',
+        sleepy_rub_eye: 'rub_eye',
         caring: 'shy',
         crashed: 'gloom'
       };
@@ -120,6 +121,9 @@
       var live2dRunning = false;
       var live2dLipSyncTimer = null;
       var live2dLipSyncUntil = 0;
+      var live2dPoseTimer = null;
+      var live2dPoseKey = 'idle';
+      var live2dPoseStartedAt = 0;
 
       function toUint8Array(value) {
         if (!value) return null;
@@ -160,22 +164,80 @@
         }, 65);
       }
 
+      function stopLive2dPoseMotion(resetParams) {
+        if (live2dPoseTimer) {
+          clearInterval(live2dPoseTimer);
+          live2dPoseTimer = null;
+        }
+        if (resetParams && live2dActive && live2dPlayer && typeof live2dPlayer.setParameter === 'function') {
+          try {
+            live2dPlayer.setParameter('ParamRubOffset', 0);
+            live2dPlayer.setParameter('ParamAngleZ', 0);
+            live2dPlayer.setParameter('ParamAngleY', 0);
+          } catch (e) {}
+        }
+      }
+
+      function startLive2dPoseMotion(poseKey) {
+        stopLive2dPoseMotion(false);
+        live2dPoseKey = poseKey || 'idle';
+        live2dPoseStartedAt = Date.now();
+        if (!live2dActive || !live2dPlayer || typeof live2dPlayer.setParameter !== 'function') return;
+
+        if (poseKey !== 'thinking' && poseKey !== 'sleepy' && poseKey !== 'sleepy_rub_eye') {
+          try {
+            live2dPlayer.setParameter('ParamRubOffset', 0);
+            live2dPlayer.setParameter('ParamAngleZ', 0);
+          } catch (e) {}
+          return;
+        }
+
+        var tick = function () {
+          if (!live2dActive || !live2dPlayer) {
+            stopLive2dPoseMotion(false);
+            return;
+          }
+          var t = (Date.now() - live2dPoseStartedAt) / 1000;
+          try {
+            if (live2dPoseKey === 'sleepy_rub_eye') {
+              live2dPlayer.setParameter('ParamRubOffset', Math.sin(t * 9.5));
+              live2dPlayer.setParameter('ParamAngleZ', -5 + Math.sin(t * 4.5) * 2.5);
+              live2dPlayer.setParameter('ParamAngleY', -4 + Math.cos(t * 3.5) * 2);
+            } else if (live2dPoseKey === 'sleepy') {
+              live2dPlayer.setParameter('ParamRubOffset', 0);
+              live2dPlayer.setParameter('ParamAngleZ', Math.sin(t * 0.45) * 5.5);
+              live2dPlayer.setParameter('ParamAngleY', -10 + Math.sin(t * 0.75) * 4.5);
+              live2dPlayer.setParameter('ParamBreath', 0.5 + 0.5 * Math.sin(t * 0.95));
+            } else if (live2dPoseKey === 'thinking') {
+              live2dPlayer.setParameter('ParamRubOffset', 0);
+              live2dPlayer.setParameter('ParamAngleZ', -8 + Math.sin(t * 0.9) * 3.2);
+              live2dPlayer.setParameter('ParamAngleY', 4 + Math.cos(t * 0.7) * 2);
+            }
+          } catch (e) {}
+        };
+        tick();
+        live2dPoseTimer = setInterval(tick, 33);
+      }
+
       function applyLive2dMood(moodKey) {
         if (!live2dActive || !live2dPlayer) return;
-        var expr = Object.prototype.hasOwnProperty.call(LIVE2D_MOOD_EXPRESSION_MAP, moodKey)
-          ? LIVE2D_MOOD_EXPRESSION_MAP[moodKey]
+        var key = typeof moodKey === 'string' ? moodKey : 'idle';
+        var expr = Object.prototype.hasOwnProperty.call(LIVE2D_MOOD_EXPRESSION_MAP, key)
+          ? LIVE2D_MOOD_EXPRESSION_MAP[key]
           : null;
         try {
           if (typeof live2dPlayer.expression === 'function') {
             live2dPlayer.expression(expr);
           }
-          if (moodKey === 'sleepy' && typeof live2dPlayer.lookAt === 'function') {
-            live2dPlayer.lookAt(0, -0.35);
+          if ((key === 'sleepy' || key === 'sleepy_rub_eye') && typeof live2dPlayer.lookAt === 'function') {
+            live2dPlayer.lookAt(0, key === 'sleepy' ? -0.35 : -0.15);
           }
         } catch (e) {}
+        startLive2dPoseMotion(key);
       }
 
       function disableLive2dFallback() {
+        stopLive2dPoseMotion(false);
         stopLive2dLipSync();
         if (live2dPlayer && typeof live2dPlayer.stop === 'function') {
           try { live2dPlayer.stop(); } catch (e) {}
@@ -230,7 +292,7 @@
           if (typeof window.electronPet.onCursorGaze === 'function') {
             window.electronPet.onCursorGaze(function (gaze) {
               if (!live2dActive || !live2dPlayer || !gaze) return;
-              if (currentDesktopAvatarMood === 'sleepy') return;
+              if (currentDesktopAvatarMood === 'sleepy' || live2dPoseKey === 'sleepy_rub_eye') return;
               var gx = Number(gaze.x);
               var gy = Number(gaze.y);
               if (!Number.isFinite(gx) || !Number.isFinite(gy)) return;
@@ -371,7 +433,7 @@
       function applyDesktopAvatarLayer(emotionKey) {
         if (!petReactEl) return;
         if (live2dActive) {
-          applyLive2dMood(emotionKey === 'sleepy_rub_eye' ? currentDesktopAvatarMood : emotionKey);
+          applyLive2dMood(emotionKey);
         } else {
           var imgs = petReactEl.querySelectorAll('.pet-avatar-img[data-emotion]');
           var matched = false;
