@@ -118,7 +118,6 @@
       var live2dPlayer = null;
       var live2dActive = false;
       var live2dRunning = false;
-      var live2dPausedForGame = false;
       var live2dLipSyncTimer = null;
       var live2dLipSyncUntil = 0;
 
@@ -144,14 +143,14 @@
       }
 
       function triggerLive2dSpeak(text) {
-        if (!live2dActive || !live2dPlayer || live2dPausedForGame) return;
+        if (!live2dActive || !live2dPlayer) return;
         if (typeof live2dPlayer.lipSync !== 'function') return;
         var len = typeof text === 'string' ? text.trim().length : 0;
         var durationMs = Math.min(5500, Math.max(1200, len * 85));
         live2dLipSyncUntil = Date.now() + durationMs;
         if (live2dLipSyncTimer) return;
         live2dLipSyncTimer = setInterval(function () {
-          if (!live2dActive || !live2dPlayer || live2dPausedForGame || Date.now() >= live2dLipSyncUntil) {
+          if (!live2dActive || !live2dPlayer || Date.now() >= live2dLipSyncUntil) {
             stopLive2dLipSync();
             return;
           }
@@ -190,14 +189,6 @@
 
       function syncLive2dPlayback() {
         if (!live2dActive || !live2dPlayer) return;
-        if (live2dPausedForGame) {
-          stopLive2dLipSync();
-          if (live2dRunning && typeof live2dPlayer.stop === 'function') {
-            try { live2dPlayer.stop(); } catch (e) {}
-            live2dRunning = false;
-          }
-          return;
-        }
         if (!live2dRunning && typeof live2dPlayer.start === 'function') {
           try { live2dPlayer.start(); } catch (e) {}
           live2dRunning = true;
@@ -238,7 +229,7 @@
 
           if (typeof window.electronPet.onCursorGaze === 'function') {
             window.electronPet.onCursorGaze(function (gaze) {
-              if (!live2dActive || !live2dPlayer || live2dPausedForGame || !gaze) return;
+              if (!live2dActive || !live2dPlayer || !gaze) return;
               if (currentDesktopAvatarMood === 'sleepy') return;
               var gx = Number(gaze.x);
               var gy = Number(gaze.y);
@@ -1401,8 +1392,6 @@
           window.electronPet.onGamePerfMode(function (payload) {
             var active = Boolean(payload && payload.active);
             document.body.classList.toggle('game-perf-mode', active);
-            live2dPausedForGame = active;
-            syncLive2dPlayback();
           });
         }
         if (
