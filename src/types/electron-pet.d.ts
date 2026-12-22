@@ -174,6 +174,15 @@ export interface ElectronPetBridge {
   saveSettings: (settings: DesktopDisplaySettings) => Promise<DesktopDisplaySettings>;
   resetSettings: () => Promise<DesktopDisplaySettings>;
   openSettings: () => void;
+  loadLive2dBundle?: () => Promise<{
+    ok: boolean;
+    jsText?: string;
+    wasmBytes?: Uint8Array | ArrayBuffer;
+    rigBytes?: Uint8Array | ArrayBuffer;
+    reason?: string;
+    error?: string;
+  }>;
+  onCursorGaze?: (cb: (gaze: { x: number; y: number }) => void) => () => void;
   waConnect: () => Promise<WhatsAppStatusPayload>;
   waDisconnect: () => Promise<WhatsAppStatusPayload>;
   waGetStatus: () => Promise<WhatsAppStatusPayload>;

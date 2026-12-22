@@ -3,6 +3,7 @@
     (function () {
       var WINDOW_LAYER_STORAGE_KEY = 'pet_window_layer';
       var petStageEl = document.getElementById('petStage');
+      var petLive2dCanvasEl = document.getElementById('petLive2dCanvas');
       var petAvatarImgEl = document.getElementById('petAvatarImg');
       var petBreatheEl = document.getElementById('petBreatheLayer');
       var petReactEl = document.getElementById('petReactLayer');
@@ -106,6 +107,154 @@
         typeof window.electronPet.setIgnoreMouseEvents === 'function'
       );
       var lastElectronMouseIgnored = null;
+      var LIVE2D_MOOD_EXPRESSION_MAP = {
+        idle: null,
+        happy: 'smile',
+        thinking: null,
+        sleepy: 'sleepy',
+        caring: 'shy',
+        crashed: 'gloom'
+      };
+      var live2dPlayer = null;
+      var live2dActive = false;
+      var live2dRunning = false;
+      var live2dPausedForGame = false;
+      var live2dLipSyncTimer = null;
+      var live2dLipSyncUntil = 0;
+
+      function toUint8Array(value) {
+        if (!value) return null;
+        if (value instanceof Uint8Array) return value;
+        if (value instanceof ArrayBuffer) return new Uint8Array(value);
+        if (ArrayBuffer.isView(value)) {
+          return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+        }
+        return null;
+      }
+
+      function stopLive2dLipSync() {
+        if (live2dLipSyncTimer) {
+          clearInterval(live2dLipSyncTimer);
+          live2dLipSyncTimer = null;
+        }
+        live2dLipSyncUntil = 0;
+        if (live2dActive && live2dPlayer && typeof live2dPlayer.lipSync === 'function') {
+          try { live2dPlayer.lipSync(0); } catch (e) {}
+        }
+      }
+
+      function triggerLive2dSpeak(text) {
+        if (!live2dActive || !live2dPlayer || live2dPausedForGame) return;
+        if (typeof live2dPlayer.lipSync !== 'function') return;
+        var len = typeof text === 'string' ? text.trim().length : 0;
+        var durationMs = Math.min(5500, Math.max(1200, len * 85));
+        live2dLipSyncUntil = Date.now() + durationMs;
+        if (live2dLipSyncTimer) return;
+        live2dLipSyncTimer = setInterval(function () {
+          if (!live2dActive || !live2dPlayer || live2dPausedForGame || Date.now() >= live2dLipSyncUntil) {
+            stopLive2dLipSync();
+            return;
+          }
+          var t = Date.now() / 85;
+          var wave = 0.25 + 0.65 * Math.abs(Math.sin(t) * Math.cos(t * 0.41));
+          try { live2dPlayer.lipSync(wave); } catch (e) {}
+        }, 65);
+      }
+
+      function applyLive2dMood(moodKey) {
+        if (!live2dActive || !live2dPlayer) return;
+        var expr = Object.prototype.hasOwnProperty.call(LIVE2D_MOOD_EXPRESSION_MAP, moodKey)
+          ? LIVE2D_MOOD_EXPRESSION_MAP[moodKey]
+          : null;
+        try {
+          if (typeof live2dPlayer.expression === 'function') {
+            live2dPlayer.expression(expr);
+          }
+          if (moodKey === 'sleepy' && typeof live2dPlayer.lookAt === 'function') {
+            live2dPlayer.lookAt(0, -0.35);
+          }
+        } catch (e) {}
+      }
+
+      function disableLive2dFallback() {
+        stopLive2dLipSync();
+        if (live2dPlayer && typeof live2dPlayer.stop === 'function') {
+          try { live2dPlayer.stop(); } catch (e) {}
+        }
+        live2dRunning = false;
+        live2dActive = false;
+        if (document.body) {
+          document.body.classList.remove('live2d-active');
+        }
+      }
+
+      function syncLive2dPlayback() {
+        if (!live2dActive || !live2dPlayer) return;
+        if (live2dPausedForGame) {
+          stopLive2dLipSync();
+          if (live2dRunning && typeof live2dPlayer.stop === 'function') {
+            try { live2dPlayer.stop(); } catch (e) {}
+            live2dRunning = false;
+          }
+          return;
+        }
+        if (!live2dRunning && typeof live2dPlayer.start === 'function') {
+          try { live2dPlayer.start(); } catch (e) {}
+          live2dRunning = true;
+        }
+      }
+
+      async function initLive2dAvatar() {
+        if (!desktopModeActive || !petLive2dCanvasEl) return;
+        if (!window.electronPet || typeof window.electronPet.loadLive2dBundle !== 'function') return;
+        var blobUrl = '';
+        try {
+          var bundle = await window.electronPet.loadLive2dBundle();
+          if (!bundle || !bundle.ok || !bundle.jsText || !bundle.wasmBytes || !bundle.rigBytes) {
+            return;
+          }
+          var wasmBytes = toUint8Array(bundle.wasmBytes);
+          var rigBytes = toUint8Array(bundle.rigBytes);
+          if (!wasmBytes || !rigBytes) return;
+
+          blobUrl = URL.createObjectURL(new Blob([bundle.jsText], { type: 'text/javascript' }));
+          var mod = await import(blobUrl);
+          if (!mod || !mod.P2LPlayer || typeof mod.P2LPlayer.fromBytes !== 'function') {
+            return;
+          }
+          var wasmResult = await WebAssembly.instantiate(wasmBytes, {});
+          var player = await mod.P2LPlayer.fromBytes(petLive2dCanvasEl, wasmResult.instance.exports, rigBytes);
+
+          petLive2dCanvasEl.addEventListener('webglcontextlost', function (ev) {
+            ev.preventDefault();
+            disableLive2dFallback();
+          });
+
+          live2dPlayer = player;
+          live2dActive = true;
+          document.body.classList.add('live2d-active');
+          applyLive2dMood(currentDesktopAvatarMood);
+          syncLive2dPlayback();
+
+          if (typeof window.electronPet.onCursorGaze === 'function') {
+            window.electronPet.onCursorGaze(function (gaze) {
+              if (!live2dActive || !live2dPlayer || live2dPausedForGame || !gaze) return;
+              if (currentDesktopAvatarMood === 'sleepy') return;
+              var gx = Number(gaze.x);
+              var gy = Number(gaze.y);
+              if (!Number.isFinite(gx) || !Number.isFinite(gy)) return;
+              try { live2dPlayer.lookAt(gx, gy); } catch (e) {}
+            });
+          }
+        } catch (err) {
+          console.warn('[DesktopAdapter] Live2D init failed, falling back to WebP sprites:', err);
+          disableLive2dFallback();
+        } finally {
+          if (blobUrl) {
+            try { URL.revokeObjectURL(blobUrl); } catch (e) {}
+          }
+        }
+      }
 
       function normalizeWindowLayer(layer) {
         var val = String(layer || '').toLowerCase().trim();
@@ -230,15 +379,19 @@
 
       function applyDesktopAvatarLayer(emotionKey) {
         if (!petReactEl) return;
-        var imgs = petReactEl.querySelectorAll('.pet-avatar-img[data-emotion]');
-        var matched = false;
-        for (var i = 0; i < imgs.length; i++) {
-          var isTarget = imgs[i].getAttribute('data-emotion') === emotionKey;
-          imgs[i].classList.toggle('active', isTarget);
-          if (isTarget) matched = true;
-        }
-        if (!matched && petAvatarImgEl) {
-          petAvatarImgEl.classList.add('active');
+        if (live2dActive) {
+          applyLive2dMood(emotionKey === 'sleepy_rub_eye' ? currentDesktopAvatarMood : emotionKey);
+        } else {
+          var imgs = petReactEl.querySelectorAll('.pet-avatar-img[data-emotion]');
+          var matched = false;
+          for (var i = 0; i < imgs.length; i++) {
+            var isTarget = imgs[i].getAttribute('data-emotion') === emotionKey;
+            imgs[i].classList.toggle('active', isTarget);
+            if (isTarget) matched = true;
+          }
+          if (!matched && petAvatarImgEl) {
+            petAvatarImgEl.classList.add('active');
+          }
         }
         petReactEl.classList.remove('fx-chibi-pop');
         void petReactEl.offsetWidth;
@@ -485,6 +638,9 @@
         void avatarComicBubbleEl.offsetWidth;
         avatarComicBubbleEl.classList.add('show');
 
+        if (cleanText) {
+          triggerLive2dSpeak(cleanText);
+        }
         scheduleComicBubbleAutoHide(12000);
       }
 
@@ -1243,7 +1399,10 @@
         }
         if (typeof window.electronPet.onGamePerfMode === 'function') {
           window.electronPet.onGamePerfMode(function (payload) {
-            document.body.classList.toggle('game-perf-mode', Boolean(payload && payload.active));
+            var active = Boolean(payload && payload.active);
+            document.body.classList.toggle('game-perf-mode', active);
+            live2dPausedForGame = active;
+            syncLive2dPlayback();
           });
         }
         if (
@@ -1637,7 +1796,11 @@
       }
 
       function notifyBotMessage(text, stickerObj, dedupId) {
-        if (!desktopModeActive || !isDesktopChatBubbleClosed()) return;
+        if (!desktopModeActive) return;
+        if (text) {
+          triggerLive2dSpeak(text);
+        }
+        if (!isDesktopChatBubbleClosed()) return;
         showAvatarComicBubble(text, stickerObj, dedupId);
       }
 
@@ -1782,6 +1945,7 @@
         initElectronWhatsAppUi();
         initElectronVisionUi();
         initElectronActionsUi();
+        initLive2dAvatar();
       }
 
       var adapter = {

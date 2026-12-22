@@ -1595,6 +1595,48 @@
     body.mode-desktop .pet-avatar-img.active {
       opacity: 1;
     }
+    body.mode-desktop .pet-live2d-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: none;
+      pointer-events: none;
+      filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.5));
+      transition: filter 0.35s ease;
+    }
+    body.mode-desktop.live2d-active .pet-live2d-canvas {
+      display: block;
+    }
+    body.mode-desktop.live2d-active .pet-avatar-img {
+      display: none !important;
+      opacity: 0 !important;
+    }
+    body.mode-desktop.live2d-active .pet-breathe,
+    body.mode-desktop.live2d-active .pet-breathe.mood-happy,
+    body.mode-desktop.live2d-active .pet-breathe.mood-thinking,
+    body.mode-desktop.live2d-active .pet-breathe.mood-sleepy,
+    body.mode-desktop.live2d-active .pet-breathe.mood-caring {
+      animation: none !important;
+    }
+    body.mode-desktop.live2d-active .pet-stage-avatar-wrap:hover .pet-live2d-canvas {
+      filter: drop-shadow(0 10px 22px rgba(162, 155, 254, 0.65));
+    }
+    body.mode-desktop.live2d-active .pet-stage.mood-happy .pet-live2d-canvas {
+      filter: drop-shadow(0 8px 20px rgba(253, 121, 168, 0.52));
+    }
+    body.mode-desktop.live2d-active .pet-stage.mood-thinking .pet-live2d-canvas {
+      filter: drop-shadow(0 8px 20px rgba(116, 185, 255, 0.48));
+    }
+    body.mode-desktop.live2d-active .pet-stage.mood-sleepy .pet-live2d-canvas {
+      filter: drop-shadow(0 6px 16px rgba(129, 236, 236, 0.32));
+    }
+    body.mode-desktop.live2d-active .pet-stage.mood-caring .pet-live2d-canvas {
+      filter: drop-shadow(0 8px 22px rgba(255, 118, 117, 0.58));
+    }
+    body.mode-desktop.live2d-active .pet-stage.mood-crashed .pet-live2d-canvas {
+      filter: drop-shadow(0 8px 20px rgba(255, 118, 117, 0.65));
+    }
     body.mode-desktop .pet-stage-avatar-wrap:hover .pet-avatar-img.active {
       filter: drop-shadow(0 10px 22px rgba(162, 155, 254, 0.65));
     }
