@@ -315,10 +315,6 @@ app.post('/v1/pet/screen-react', async (c) => {
     : undefined;
   const rawTension = typeof body.tension === 'string' ? body.tension.trim().toLowerCase() : '';
   const tension = VALID_SCENE_TENSIONS.has(rawTension as SceneTension) ? (rawTension as SceneTension) : undefined;
-  const rawUnanswered = Number(body.unanswered_reaction_count);
-  const unansweredReactionCount = Number.isFinite(rawUnanswered)
-    ? Math.max(0, Math.min(20, Math.round(rawUnanswered)))
-    : 0;
   const rawFrameAgeSec = Number(body.frame_age_sec);
   const frameAgeSec = Number.isFinite(rawFrameAgeSec) && rawFrameAgeSec >= 0 ? Math.min(120, rawFrameAgeSec) : undefined;
   const rawStaySec = Number(body.stay_sec);
@@ -421,7 +417,6 @@ app.post('/v1/pet/screen-react', async (c) => {
     stateDelta,
     gameSceneMode,
     tension,
-    unansweredReactionCount,
   });
 
   const stickerItem = getBotStickerById(reaction.sticker);

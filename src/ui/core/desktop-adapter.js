@@ -741,15 +741,13 @@
         }, typeof delayMs === 'number' ? delayMs : 12000);
       }
 
-      var unansweredReactionCount = 0;
-
-      function resetUnansweredReactionCount() {
-        unansweredReactionCount = 0;
-      }
-
       function showAvatarComicBubble(text, stickerObj, dedupId, reactionMeta) {
-        if (!desktopModeActive || !avatarComicBubbleEl || !avatarComicBubbleContentEl) return;
-        if (!isDesktopChatBubbleClosed()) return;
+        if (!desktopModeActive || !avatarComicBubbleEl || !avatarComicBubbleContentEl) {
+          return { shown: false, reason: 'no_dom' };
+        }
+        if (!isDesktopChatBubbleClosed()) {
+          return { shown: false, reason: 'panel_open' };
+        }
 
         var cleanText = typeof text === 'string' ? text.trim() : '';
         if (cleanText) {
@@ -759,10 +757,12 @@
           }
         }
         var hasSticker = Boolean(stickerObj && stickerObj.url);
-        if (!cleanText && !hasSticker) return;
+        if (!cleanText && !hasSticker) {
+          return { shown: false, reason: 'empty_content' };
+        }
 
         if (isDuplicateComicBubble(cleanText, stickerObj, dedupId)) {
-          return;
+          return { shown: false, reason: 'duplicate' };
         }
         markComicBubbleShown(cleanText, stickerObj, dedupId);
 
@@ -829,7 +829,6 @@
           actionBtn.addEventListener('click', function (ev) {
             ev.stopPropagation();
             ev.preventDefault();
-            resetUnansweredReactionCount();
             var clickedReaction = currentComicBubbleReaction;
             currentComicBubbleReaction = null;
             hideAvatarComicBubble(true);
@@ -867,6 +866,7 @@
           triggerLive2dSpeak(cleanText);
         }
         scheduleComicBubbleAutoHide(quickAction ? 20000 : 12000);
+        return { shown: true };
       }
 
       function syncElectronClickThrough(ignore) {
@@ -900,7 +900,6 @@
             window.electronPet.setExpanded(false);
           }
         } else {
-          resetUnansweredReactionCount();
           hideAvatarComicBubble(true);
           document.body.classList.remove('panel-closing');
           document.documentElement.classList.remove('panel-collapsed-root');
@@ -1010,7 +1009,6 @@
           }
           avatarComicBubbleEl.addEventListener('click', function (e) {
             e.stopPropagation();
-            resetUnansweredReactionCount();
             var clickedReaction = currentComicBubbleReaction;
             currentComicBubbleReaction = null;
             hideAvatarComicBubble(true);
@@ -1465,19 +1463,51 @@
         return undefined;
       }
 
+      function reportBubbleOutcome(candidate, outcome) {
+        if (!candidate || typeof candidate !== 'object') return;
+        if (!candidate.log_id && !candidate.frame_id) return;
+        if (!window.electronPet || typeof window.electronPet.reportProactiveOutcome !== 'function') return;
+        var out = outcome || {};
+        try {
+          Promise.resolve(
+            window.electronPet.reportProactiveOutcome({
+              log_id: candidate.log_id || '',
+              frame_id: candidate.frame_id || '',
+              status: out.status || 'skipped',
+              reason: out.reason || '',
+              reply: out.reply || '',
+              model_used: out.model_used || '',
+              latency_ms: typeof out.latency_ms === 'number' ? out.latency_ms : undefined,
+              reaction_id: out.reaction_id || ''
+            })
+          ).catch(function () {});
+        } catch (_e) {}
+      }
+
       async function handleProactiveVisionCandidate(candidate, options) {
         var opts = options || {};
         var forceShow = Boolean(opts.force);
         if (!desktopModeActive || !candidate || !candidate.summary) return { shown: false };
-        if ((!forceShow && !isDesktopChatBubbleClosed()) || isReactingToScreen) return { shown: false };
+        if ((!forceShow && !isDesktopChatBubbleClosed())) {
+          reportBubbleOutcome(candidate, { status: 'skipped', reason: 'panel_open' });
+          return { shown: false };
+        }
+        if (isReactingToScreen) {
+          reportBubbleOutcome(candidate, { status: 'skipped', reason: 'busy' });
+          return { shown: false };
+        }
         // Client-side freshness guard: skip stale moments unless forced or urgent Bridge alert
         var capMs = Number(candidate.captured_at_ms) || 0;
         var liveAgeMs = capMs > 0 ? Math.max(0, Date.now() - capMs) : (Number(candidate.frame_age_ms) || 0);
         if (!forceShow && !candidate.bypass_cooldown && liveAgeMs > 12000) {
+          reportBubbleOutcome(candidate, { status: 'skipped', reason: 'stale_client:' + liveAgeMs + 'ms' });
           return { shown: false, skippedStale: true };
         }
         var cfg = typeof getConfig === 'function' ? getConfig() : null;
-        if (!cfg || !cfg.token) return { shown: false, error: '未填入 BFF_ACCESS_TOKEN' };
+        if (!cfg || !cfg.token) {
+          reportBubbleOutcome(candidate, { status: 'error', reason: 'no_token' });
+          return { shown: false, error: '未填入 BFF_ACCESS_TOKEN' };
+        }
 
         isReactingToScreen = true;
         try {
@@ -1508,8 +1538,7 @@
             ocr_excerpt: typeof candidate.ocr_excerpt === 'string' && candidate.ocr_excerpt ? candidate.ocr_excerpt.slice(0, 600) : undefined,
             state_delta: typeof candidate.state_delta === 'string' && candidate.state_delta ? candidate.state_delta.slice(0, 200) : undefined,
             game_scene_mode: typeof candidate.game_scene_mode === 'string' && candidate.game_scene_mode ? candidate.game_scene_mode : undefined,
-            tension: typeof candidate.tension === 'string' && candidate.tension ? candidate.tension : undefined,
-            unanswered_reaction_count: unansweredReactionCount
+            tension: typeof candidate.tension === 'string' && candidate.tension ? candidate.tension : undefined
           };
           var data;
           var useLocalReaction =
@@ -1568,10 +1597,6 @@
               }).catch(function () {});
             }
 
-            if (!forceShow) {
-              unansweredReactionCount = Math.min(20, unansweredReactionCount + 1);
-            }
-
             var bubbleReactionMeta = {
               id: reactionId,
               ts: reactionTs,
@@ -1610,21 +1635,82 @@
             if (typeof triggerAvatarBounce === 'function') {
               triggerAvatarBounce();
             }
+            var bubbleModelUsed = (data && data.model_used) ? String(data.model_used) : (useLocalReaction ? 'local' : '');
+            var bubbleLatencyMs = (data && typeof data.latency_ms === 'number') ? data.latency_ms : undefined;
             if (forceShow) {
               var settingsModalEl = document.getElementById('settingsModal');
               if (settingsModalEl) settingsModalEl.classList.remove('open');
               setChatPanelCollapsed(true);
               setTimeout(function () {
-                showAvatarComicBubble(data.reply, data.sticker || null, 'screen-test:' + reactionTs, bubbleReactionMeta);
+                var forcedRes = showAvatarComicBubble(data.reply, data.sticker || null, 'screen-test:' + reactionTs, bubbleReactionMeta);
+                if (forcedRes && forcedRes.shown) {
+                  reportBubbleOutcome(candidate, {
+                    status: 'shown',
+                    reply: String(data.reply || ''),
+                    model_used: bubbleModelUsed,
+                    latency_ms: bubbleLatencyMs,
+                    reaction_id: reactionId
+                  });
+                } else {
+                  reportBubbleOutcome(candidate, {
+                    status: 'skipped',
+                    reason: (forcedRes && forcedRes.reason) || 'not_shown',
+                    model_used: bubbleModelUsed,
+                    latency_ms: bubbleLatencyMs,
+                    reaction_id: reactionId
+                  });
+                }
               }, 240);
             } else if (isDesktopChatBubbleClosed()) {
-              showAvatarComicBubble(data.reply, data.sticker || null, 'screen:' + reactionTs, bubbleReactionMeta);
+              var showRes = showAvatarComicBubble(data.reply, data.sticker || null, 'screen:' + reactionTs, bubbleReactionMeta);
+              if (showRes && showRes.shown) {
+                reportBubbleOutcome(candidate, {
+                  status: 'shown',
+                  reply: String(data.reply || ''),
+                  model_used: bubbleModelUsed,
+                  latency_ms: bubbleLatencyMs,
+                  reaction_id: reactionId
+                });
+              } else {
+                reportBubbleOutcome(candidate, {
+                  status: 'skipped',
+                  reason: (showRes && showRes.reason) || 'not_shown',
+                  model_used: bubbleModelUsed,
+                  latency_ms: bubbleLatencyMs,
+                  reaction_id: reactionId
+                });
+              }
+            } else {
+              reportBubbleOutcome(candidate, {
+                status: 'skipped',
+                reason: 'panel_open_after_ai',
+                model_used: bubbleModelUsed,
+                latency_ms: bubbleLatencyMs,
+                reaction_id: reactionId
+              });
             }
             return { shown: true, reply: data.reply, reaction_id: reactionId };
           }
+          if (data && !data.ok) {
+            reportBubbleOutcome(candidate, {
+              status: 'error',
+              reason: String(data.error || 'bff_error').slice(0, 120),
+              model_used: data.model_used || '',
+              latency_ms: typeof data.latency_ms === 'number' ? data.latency_ms : undefined
+            });
+            return { shown: false, error: data.error || 'bff_error' };
+          }
+          reportBubbleOutcome(candidate, {
+            status: 'ai_quiet',
+            reason: (data && data.filtered_reason) ? String(data.filtered_reason) : '',
+            model_used: (data && data.model_used) ? String(data.model_used) : (useLocalReaction ? 'local' : ''),
+            latency_ms: (data && typeof data.latency_ms === 'number') ? data.latency_ms : undefined
+          });
           return { shown: false, skippedByAi: true };
         } catch (e) {
-          return { shown: false, error: e && e.message ? e.message : String(e) };
+          var errMsg = e && e.message ? e.message : String(e);
+          reportBubbleOutcome(candidate, { status: 'error', reason: errMsg.slice(0, 120) });
+          return { shown: false, error: errMsg };
         } finally {
           isReactingToScreen = false;
         }
