@@ -71,9 +71,16 @@
         <label for="gazeTrackingSelect">👀 Live2D 滑鼠視線追蹤（Gaze Tracking）</label>
         <select id="gazeTrackingSelect">
           <option value="global">🌐 全局追蹤（跟隨成個螢幕游標）</option>
-          <option value="hover">🐾 視窗內追蹤（滑鼠進入桌寵視窗先跟）</option>
+          <option value="hover">🐾 靠近本體追蹤（只計桌寵半徑範圍，不含對話框）</option>
           <option value="off">⏸️ 關閉（保持正面望前）</option>
         </select>
+        <div id="gazeRadiusWrap" style="display:none;margin-top:8px;">
+          <label for="gazeRadiusInput" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <span>📏 感應半徑（隨大小縮放）</span>
+            <span id="gazeRadiusValue">220px</span>
+          </label>
+          <input id="gazeRadiusInput" type="range" min="100" max="500" step="10" value="220" />
+        </div>
         <div class="window-layer-hint" id="gazeTrackingHint">目前為「全局追蹤」：桌寵眼珠同頭部會跟隨成個螢幕游標（打機模式都照常追蹤）。</div>
       </div>
       <details id="waSettingsSection" class="wa-settings-section settings-accordion" style="display:none;">

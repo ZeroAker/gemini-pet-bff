@@ -6,6 +6,7 @@ export interface DesktopDisplaySettings {
   bubbleScale: number;
   windowLayer?: DesktopWindowLayer;
   gazeTrackingMode?: DesktopGazeTrackingMode;
+  gazeRadius?: number;
 }
 
 export interface WhatsAppStatusPayload {

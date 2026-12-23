@@ -3,6 +3,7 @@
     (function () {
       var WINDOW_LAYER_STORAGE_KEY = 'pet_window_layer';
       var GAZE_TRACKING_STORAGE_KEY = 'pet_gaze_tracking_mode';
+      var GAZE_RADIUS_STORAGE_KEY = 'pet_gaze_radius';
       var petStageEl = document.getElementById('petStage');
       var petLive2dCanvasEl = document.getElementById('petLive2dCanvas');
       var petAvatarImgEl = document.getElementById('petAvatarImg');
@@ -16,6 +17,9 @@
       var gazeTrackingFieldEl = document.getElementById('gazeTrackingField');
       var gazeTrackingSelectEl = document.getElementById('gazeTrackingSelect');
       var gazeTrackingHintEl = document.getElementById('gazeTrackingHint');
+      var gazeRadiusWrapEl = document.getElementById('gazeRadiusWrap');
+      var gazeRadiusInputEl = document.getElementById('gazeRadiusInput');
+      var gazeRadiusValueEl = document.getElementById('gazeRadiusValue');
       var waSettingsSectionEl = document.getElementById('waSettingsSection');
       var waStatusBadgeEl = document.getElementById('waStatusBadge');
       var waStatusDetailEl = document.getElementById('waStatusDetail');
@@ -129,6 +133,7 @@
       var live2dPoseKey = 'idle';
       var live2dPoseStartedAt = 0;
       var currentGazeTrackingMode = 'global';
+      var currentGazeRadius = 220;
 
       function toUint8Array(value) {
         if (!value) return null;
@@ -335,12 +340,70 @@
         if (!gazeTrackingHintEl) return;
         var m = normalizeGazeTrackingMode(mode);
         if (m === 'hover') {
-          gazeTrackingHintEl.textContent = '目前為「視窗內追蹤」：只有滑鼠進入桌寵視窗範圍先會跟隨，離開後自動回正。';
+          gazeTrackingHintEl.textContent = '目前為「靠近本體追蹤」：只有滑鼠進入桌寵本體半徑範圍內先會跟隨（唔計對話框／氣泡），離開後自動回正。';
         } else if (m === 'off') {
           gazeTrackingHintEl.textContent = '目前為「已關閉」：桌寵唔會跟隨滑鼠，保持正面自然望前。';
         } else {
           gazeTrackingHintEl.textContent = '目前為「全局追蹤」：桌寵眼珠同頭部會跟隨成個螢幕游標（打機模式都照常追蹤）。';
         }
+      }
+
+      function normalizeGazeRadius(radius) {
+        var num = Number(radius);
+        if (!Number.isFinite(num)) return 220;
+        return Math.round(Math.min(500, Math.max(100, num)) / 10) * 10;
+      }
+
+      function getGazeRadiusSetting() {
+        try {
+          var saved = localStorage.getItem(GAZE_RADIUS_STORAGE_KEY);
+          if (!saved) return 220;
+          return normalizeGazeRadius(saved);
+        } catch (e) {
+          return 220;
+        }
+      }
+
+      function syncGazeRadiusUi() {
+        if (gazeRadiusWrapEl) {
+          gazeRadiusWrapEl.style.display = currentGazeTrackingMode === 'hover' ? 'block' : 'none';
+        }
+        if (gazeRadiusInputEl && Number(gazeRadiusInputEl.value) !== currentGazeRadius) {
+          gazeRadiusInputEl.value = String(currentGazeRadius);
+        }
+        if (gazeRadiusValueEl) {
+          gazeRadiusValueEl.textContent = currentGazeRadius + 'px';
+        }
+      }
+
+      function persistGazeSettingsToElectron(mode, radius) {
+        if (!desktopModeActive || !window.electronPet || typeof window.electronPet.saveSettings !== 'function') return;
+        Promise.resolve(
+          typeof window.electronPet.getSettings === 'function'
+            ? window.electronPet.getSettings()
+            : {}
+        ).then(function (cur) {
+          var base = cur && typeof cur === 'object' ? cur : {};
+          return window.electronPet.saveSettings({
+            avatarScale: Number(base.avatarScale) || 1,
+            bubbleScale: Number(base.bubbleScale) || 1,
+            gazeTrackingMode: mode,
+            gazeRadius: radius
+          });
+        }).catch(function () {});
+      }
+
+      function applyGazeRadius(radius, shouldPersistToElectron) {
+        var r = normalizeGazeRadius(radius);
+        currentGazeRadius = r;
+        try {
+          localStorage.setItem(GAZE_RADIUS_STORAGE_KEY, String(r));
+        } catch (e) {}
+        syncGazeRadiusUi();
+        if (shouldPersistToElectron) {
+          persistGazeSettingsToElectron(currentGazeTrackingMode, r);
+        }
+        return r;
       }
 
       function applyGazeTrackingMode(mode, shouldPersistToElectron) {
@@ -353,24 +416,14 @@
           gazeTrackingSelectEl.value = m;
         }
         updateGazeTrackingHint(m);
+        syncGazeRadiusUi();
         if (m === 'off' && live2dActive && live2dPlayer && typeof live2dPlayer.lookAt === 'function') {
           if (currentDesktopAvatarMood !== 'sleepy' && live2dPoseKey !== 'sleepy_rub_eye') {
             try { live2dPlayer.lookAt(0, 0); } catch (e) {}
           }
         }
-        if (shouldPersistToElectron && desktopModeActive && window.electronPet && typeof window.electronPet.saveSettings === 'function') {
-          Promise.resolve(
-            typeof window.electronPet.getSettings === 'function'
-              ? window.electronPet.getSettings()
-              : {}
-          ).then(function (cur) {
-            var base = cur && typeof cur === 'object' ? cur : {};
-            return window.electronPet.saveSettings({
-              avatarScale: Number(base.avatarScale) || 1,
-              bubbleScale: Number(base.bubbleScale) || 1,
-              gazeTrackingMode: m
-            });
-          }).catch(function () {});
+        if (shouldPersistToElectron) {
+          persistGazeSettingsToElectron(m, currentGazeRadius);
         }
         return m;
       }
@@ -977,6 +1030,12 @@
         if (gazeTrackingSelectEl) {
           gazeTrackingSelectEl.addEventListener('change', function () {
             applyGazeTrackingMode(gazeTrackingSelectEl.value, true);
+          });
+        }
+
+        if (gazeRadiusInputEl) {
+          gazeRadiusInputEl.addEventListener('input', function () {
+            applyGazeRadius(gazeRadiusInputEl.value, true);
           });
         }
 
@@ -1980,9 +2039,14 @@
           gazeTrackingSelectEl.value = currentGazeTrackingMode;
         }
         updateGazeTrackingHint(currentGazeTrackingMode);
+        syncGazeRadiusUi();
         if (desktopModeActive && window.electronPet && typeof window.electronPet.getSettings === 'function') {
           Promise.resolve(window.electronPet.getSettings()).then(function (s) {
-            if (s && s.gazeTrackingMode) {
+            if (!s) return;
+            if (typeof s.gazeRadius === 'number') {
+              applyGazeRadius(s.gazeRadius, false);
+            }
+            if (s.gazeTrackingMode) {
               applyGazeTrackingMode(s.gazeTrackingMode, false);
             }
           }).catch(function () {});
@@ -2002,6 +2066,9 @@
       function onSettingsSaved() {
         if (windowLayerSelectEl) {
           applyWindowLayer(windowLayerSelectEl.value, true);
+        }
+        if (gazeRadiusInputEl) {
+          applyGazeRadius(gazeRadiusInputEl.value, false);
         }
         if (gazeTrackingSelectEl) {
           applyGazeTrackingMode(gazeTrackingSelectEl.value, true);
@@ -2114,6 +2181,9 @@
           }
         }
 
+        if (typeof settings.gazeRadius === 'number') {
+          applyGazeRadius(settings.gazeRadius, false);
+        }
         if (settings.gazeTrackingMode) {
           applyGazeTrackingMode(settings.gazeTrackingMode, false);
         }
@@ -2158,6 +2228,7 @@
         }
         initDesktopBubbleLayout();
         applyWindowLayer(getWindowLayerSetting(), false);
+        applyGazeRadius(getGazeRadiusSetting(), false);
         applyGazeTrackingMode(getGazeTrackingModeSetting(), false);
         bindDesktopStageEvents();
         bindDesktopExternalLinks();
@@ -2175,6 +2246,8 @@
         applyWindowLayer: applyWindowLayer,
         getGazeTrackingModeSetting: getGazeTrackingModeSetting,
         applyGazeTrackingMode: applyGazeTrackingMode,
+        getGazeRadiusSetting: getGazeRadiusSetting,
+        applyGazeRadius: applyGazeRadius,
         setMood: setDesktopMood,
         notifyBotMessage: notifyBotMessage,
         showComicBubble: showAvatarComicBubble,
