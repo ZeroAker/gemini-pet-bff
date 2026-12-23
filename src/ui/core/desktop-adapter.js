@@ -4,6 +4,8 @@
       var WINDOW_LAYER_STORAGE_KEY = 'pet_window_layer';
       var GAZE_TRACKING_STORAGE_KEY = 'pet_gaze_tracking_mode';
       var GAZE_RADIUS_STORAGE_KEY = 'pet_gaze_radius';
+      var OUTFIT_STORAGE_KEY = 'pet_outfit_mode';
+      var XMAS_MUSTACHE_STORAGE_KEY = 'pet_xmas_mustache';
       var petStageEl = document.getElementById('petStage');
       var petLive2dCanvasEl = document.getElementById('petLive2dCanvas');
       var petAvatarImgEl = document.getElementById('petAvatarImg');
@@ -20,6 +22,10 @@
       var gazeRadiusWrapEl = document.getElementById('gazeRadiusWrap');
       var gazeRadiusInputEl = document.getElementById('gazeRadiusInput');
       var gazeRadiusValueEl = document.getElementById('gazeRadiusValue');
+      var outfitFieldEl = document.getElementById('outfitField');
+      var outfitSelectEl = document.getElementById('outfitSelect');
+      var xmasMustacheWrapEl = document.getElementById('xmasMustacheWrap');
+      var xmasMustacheChkEl = document.getElementById('xmasMustacheChk');
       var waSettingsSectionEl = document.getElementById('waSettingsSection');
       var waStatusBadgeEl = document.getElementById('waStatusBadge');
       var waStatusDetailEl = document.getElementById('waStatusDetail');
@@ -134,6 +140,8 @@
       var live2dPoseStartedAt = 0;
       var currentGazeTrackingMode = 'global';
       var currentGazeRadius = 220;
+      var currentOutfitMode = 'default';
+      var currentXmasMustache = true;
 
       function toUint8Array(value) {
         if (!value) return null;
@@ -296,6 +304,7 @@
           live2dPlayer = player;
           live2dActive = true;
           document.body.classList.add('live2d-active');
+          syncLive2dOutfitParams();
           applyLive2dMood(currentDesktopAvatarMood);
           syncLive2dPlayback();
 
@@ -376,7 +385,51 @@
         }
       }
 
-      function persistGazeSettingsToElectron(mode, radius) {
+      function normalizeOutfitMode(mode) {
+        return String(mode || '').toLowerCase().trim() === 'xmas' ? 'xmas' : 'default';
+      }
+
+      function getOutfitModeSetting() {
+        try {
+          return normalizeOutfitMode(localStorage.getItem(OUTFIT_STORAGE_KEY));
+        } catch (e) {
+          return 'default';
+        }
+      }
+
+      function getXmasMustacheSetting() {
+        try {
+          var saved = localStorage.getItem(XMAS_MUSTACHE_STORAGE_KEY);
+          if (saved === null) return true;
+          return saved !== 'false' && saved !== '0';
+        } catch (e) {
+          return true;
+        }
+      }
+
+      function syncLive2dOutfitParams() {
+        if (!live2dActive || !live2dPlayer || typeof live2dPlayer.setParameter !== 'function') return;
+        var isXmas = currentOutfitMode === 'xmas';
+        var showMustache = isXmas && currentXmasMustache;
+        try {
+          live2dPlayer.setParameter('ParamOutfitXmas', isXmas ? 1 : 0);
+          live2dPlayer.setParameter('ParamXmasMustache', showMustache ? 1 : 0);
+        } catch (e) {}
+      }
+
+      function syncOutfitUi() {
+        if (outfitSelectEl && outfitSelectEl.value !== currentOutfitMode) {
+          outfitSelectEl.value = currentOutfitMode;
+        }
+        if (xmasMustacheWrapEl) {
+          xmasMustacheWrapEl.style.display = currentOutfitMode === 'xmas' ? 'flex' : 'none';
+        }
+        if (xmasMustacheChkEl) {
+          xmasMustacheChkEl.checked = Boolean(currentXmasMustache);
+        }
+      }
+
+      function persistDisplaySettingsToElectron(patch) {
         if (!desktopModeActive || !window.electronPet || typeof window.electronPet.saveSettings !== 'function') return;
         Promise.resolve(
           typeof window.electronPet.getSettings === 'function'
@@ -387,10 +440,38 @@
           return window.electronPet.saveSettings({
             avatarScale: Number(base.avatarScale) || 1,
             bubbleScale: Number(base.bubbleScale) || 1,
-            gazeTrackingMode: mode,
-            gazeRadius: radius
+            gazeTrackingMode: patch.gazeTrackingMode !== undefined ? patch.gazeTrackingMode : currentGazeTrackingMode,
+            gazeRadius: patch.gazeRadius !== undefined ? patch.gazeRadius : currentGazeRadius,
+            outfitMode: patch.outfitMode !== undefined ? patch.outfitMode : currentOutfitMode,
+            xmasMustache: patch.xmasMustache !== undefined ? patch.xmasMustache : currentXmasMustache
           });
         }).catch(function () {});
+      }
+
+      function applyOutfitSettings(outfitMode, mustacheEnabled, shouldPersistToElectron) {
+        currentOutfitMode = normalizeOutfitMode(outfitMode);
+        if (typeof mustacheEnabled === 'boolean') {
+          currentXmasMustache = mustacheEnabled;
+        }
+        try {
+          localStorage.setItem(OUTFIT_STORAGE_KEY, currentOutfitMode);
+          localStorage.setItem(XMAS_MUSTACHE_STORAGE_KEY, currentXmasMustache ? 'true' : 'false');
+        } catch (e) {}
+        syncOutfitUi();
+        syncLive2dOutfitParams();
+        if (shouldPersistToElectron) {
+          persistDisplaySettingsToElectron({
+            outfitMode: currentOutfitMode,
+            xmasMustache: currentXmasMustache
+          });
+        }
+      }
+
+      function persistGazeSettingsToElectron(mode, radius) {
+        persistDisplaySettingsToElectron({
+          gazeTrackingMode: mode,
+          gazeRadius: radius
+        });
       }
 
       function applyGazeRadius(radius, shouldPersistToElectron) {
@@ -938,6 +1019,9 @@
           if (gazeTrackingFieldEl) {
             gazeTrackingFieldEl.style.display = 'none';
           }
+          if (outfitFieldEl) {
+            outfitFieldEl.style.display = 'none';
+          }
           return;
         }
 
@@ -949,6 +1033,9 @@
         }
         if (gazeTrackingFieldEl) {
           gazeTrackingFieldEl.style.display = 'block';
+        }
+        if (outfitFieldEl) {
+          outfitFieldEl.style.display = 'block';
         }
         if (petStageEl) {
           petStageEl.style.display = 'flex';
@@ -1034,6 +1121,18 @@
         if (gazeRadiusInputEl) {
           gazeRadiusInputEl.addEventListener('input', function () {
             applyGazeRadius(gazeRadiusInputEl.value, true);
+          });
+        }
+
+        if (outfitSelectEl) {
+          outfitSelectEl.addEventListener('change', function () {
+            applyOutfitSettings(outfitSelectEl.value, currentXmasMustache, true);
+          });
+        }
+
+        if (xmasMustacheChkEl) {
+          xmasMustacheChkEl.addEventListener('change', function () {
+            applyOutfitSettings(currentOutfitMode, Boolean(xmasMustacheChkEl.checked), true);
           });
         }
 
@@ -2126,6 +2225,7 @@
         }
         updateGazeTrackingHint(currentGazeTrackingMode);
         syncGazeRadiusUi();
+        syncOutfitUi();
         if (desktopModeActive && window.electronPet && typeof window.electronPet.getSettings === 'function') {
           Promise.resolve(window.electronPet.getSettings()).then(function (s) {
             if (!s) return;
@@ -2134,6 +2234,9 @@
             }
             if (s.gazeTrackingMode) {
               applyGazeTrackingMode(s.gazeTrackingMode, false);
+            }
+            if (s.outfitMode || typeof s.xmasMustache === 'boolean') {
+              applyOutfitSettings(s.outfitMode || currentOutfitMode, s.xmasMustache, false);
             }
           }).catch(function () {});
         }
@@ -2158,6 +2261,13 @@
         }
         if (gazeTrackingSelectEl) {
           applyGazeTrackingMode(gazeTrackingSelectEl.value, true);
+        }
+        if (outfitSelectEl) {
+          applyOutfitSettings(
+            outfitSelectEl.value,
+            xmasMustacheChkEl ? Boolean(xmasMustacheChkEl.checked) : currentXmasMustache,
+            true
+          );
         }
         saveVisionConfigFromUi();
         saveActionsConfigFromUi();
@@ -2273,6 +2383,9 @@
         if (settings.gazeTrackingMode) {
           applyGazeTrackingMode(settings.gazeTrackingMode, false);
         }
+        if (settings.outfitMode || typeof settings.xmasMustache === 'boolean') {
+          applyOutfitSettings(settings.outfitMode || currentOutfitMode, settings.xmasMustache, false);
+        }
 
         window.dispatchEvent(new CustomEvent('electron-pet-settings', { detail: settings }));
       }
@@ -2316,6 +2429,7 @@
         applyWindowLayer(getWindowLayerSetting(), false);
         applyGazeRadius(getGazeRadiusSetting(), false);
         applyGazeTrackingMode(getGazeTrackingModeSetting(), false);
+        applyOutfitSettings(getOutfitModeSetting(), getXmasMustacheSetting(), false);
         bindDesktopStageEvents();
         bindDesktopExternalLinks();
         initElectronDesktopChannels();
@@ -2334,6 +2448,7 @@
         applyGazeTrackingMode: applyGazeTrackingMode,
         getGazeRadiusSetting: getGazeRadiusSetting,
         applyGazeRadius: applyGazeRadius,
+        applyOutfitSettings: applyOutfitSettings,
         setMood: setDesktopMood,
         notifyBotMessage: notifyBotMessage,
         showComicBubble: showAvatarComicBubble,

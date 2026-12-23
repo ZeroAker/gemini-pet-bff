@@ -1,5 +1,6 @@
 export type DesktopWindowLayer = 'top' | 'normal';
 export type DesktopGazeTrackingMode = 'global' | 'hover' | 'off';
+export type DesktopOutfitMode = 'default' | 'xmas';
 
 export interface DesktopDisplaySettings {
   avatarScale: number;
@@ -7,6 +8,8 @@ export interface DesktopDisplaySettings {
   windowLayer?: DesktopWindowLayer;
   gazeTrackingMode?: DesktopGazeTrackingMode;
   gazeRadius?: number;
+  outfitMode?: DesktopOutfitMode;
+  xmasMustache?: boolean;
 }
 
 export interface WhatsAppStatusPayload {

@@ -83,6 +83,17 @@
         </div>
         <div class="window-layer-hint" id="gazeTrackingHint">目前為「全局追蹤」：桌寵眼珠同頭部會跟隨成個螢幕游標（打機模式都照常追蹤）。</div>
       </div>
+      <div id="outfitField" style="display:none;">
+        <label for="outfitSelect">👗 Live2D 服飾造型（Outfit）</label>
+        <select id="outfitSelect">
+          <option value="default">✨ 原裝（星空貓耳裙）</option>
+          <option value="xmas">🎄 聖誕服飾（聖誕紅裙＋迷你帽＋靴）</option>
+        </select>
+        <label id="xmasMustacheWrap" style="display:none;align-items:center;gap:6px;margin-top:6px;cursor:pointer;">
+          <input id="xmasMustacheChk" type="checkbox" checked />
+          <span>🎅 戴白色聖誕鬍鬚</span>
+        </label>
+      </div>
       <details id="waSettingsSection" class="wa-settings-section settings-accordion" style="display:none;">
         <summary class="wa-settings-header settings-accordion-summary">
           <span>💬 WhatsApp 來訊提示</span>
