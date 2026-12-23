@@ -576,7 +576,7 @@ export class GeminiService {
       return `${roleName}：${quoteTag}${stTag}${content}`.trim();
     };
 
-    const conversationLog = params.history.slice(-12).map(formatTurnLine).join('\n');
+    const conversationLog = params.history.slice(-20).map(formatTurnLine).join('\n');
     const incomingSticker = getStickerById(params.userStickerId);
     const incomingStickerTag = incomingSticker
       ? `[傳送貼圖「${incomingSticker.label}」（含義：${incomingSticker.meaning}）] `
@@ -1060,6 +1060,7 @@ export class GeminiService {
           .filter((ch) => Boolean(ch && /[\u4e00-\u9fff]/.test(ch)))
       )
     );
+    const recentBotWindow = recentBotReplies.slice(-2);
     const antiRepeatHints: string[] = [];
     if (endingParticleMatch) {
       antiRepeatHints.push(`上句剛用「${endingParticleMatch[1]}」收尾，今次避開再用佢結尾`);
@@ -1067,14 +1068,35 @@ export class GeminiService {
     if (recentOpeners.length > 0) {
       antiRepeatHints.push(`最近開頭已用過「${recentOpeners.join('／')}」，換個起頭講法`);
     }
+    if (recentBotWindow.some((r) => r.includes('🐾'))) {
+      antiRepeatHints.push('最近已用過「🐾」，今次唔好再加🐾或重複 emoji');
+    }
+    if (recentBotWindow.some((r) => r.includes('見你'))) {
+      antiRepeatHints.push('最近用過「見你…」，今次換種自然講法');
+    }
+    if (recentBotWindow.length >= 2 && recentBotWindow.every((r) => /[啦呀][～~]/.test(r))) {
+      antiRepeatHints.push('連續兩句都用「啦～／呀～」收尾，今次改用短句直收或輕鬆感嘆');
+    }
     const avoidRepeatLine = antiRepeatHints.length > 0 ? `防重複提醒：${antiRepeatHints.join('；')}。` : '';
 
-    const recentChatLines = (params.recentChatHistory || [])
-      .slice(-4)
+    const TWO_HOURS_MS = 2 * 3_600_000;
+    const nowMs = Date.now();
+    const rawRecentHistory = (params.recentChatHistory || []).slice(-8);
+    const hasAnyTimestamp = rawRecentHistory.some((t) => typeof t.ts === 'number' && t.ts > 0);
+    const freshHistory = hasAnyTimestamp
+      ? rawRecentHistory.filter((t) => typeof t.ts === 'number' && t.ts > 0 && nowMs - t.ts <= TWO_HOURS_MS)
+      : rawRecentHistory.slice(-2);
+    const recentChatLines = freshHistory
       .map((turn: ChatTurn) => {
         const who = turn.role === 'user' ? '主人' : '我';
-        const txt = (turn.content || '').replace(/\s+/g, ' ').trim().slice(0, 90);
-        return txt ? `- ${who}：${txt}` : '';
+        const maxLen = turn.role === 'user' ? 90 : 55;
+        const txt = (turn.content || '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+        if (!txt) return '';
+        const agePrefix =
+          typeof turn.ts === 'number' && turn.ts > 0
+            ? `[${formatRelativeAgeCantonese(Math.max(0, Math.round((nowMs - turn.ts) / 1000)))}] `
+            : '';
+        return `- ${agePrefix}${who}：${txt}`;
       })
       .filter(Boolean);
 
