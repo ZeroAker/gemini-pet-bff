@@ -39,6 +39,23 @@ export interface IdentifyGameEntityResult {
   error?: string;
 }
 
+export interface BatchIdentifyCropInput {
+  slot: string;
+  cropBase64: string;
+  ocrHint?: string;
+}
+
+export interface BatchIdentifySlotResult extends IdentifyGameEntityResult {
+  slot: string;
+}
+
+export interface IdentifyGameEntitiesBatchResult {
+  ok: boolean;
+  results: BatchIdentifySlotResult[];
+  model_used?: string;
+  error?: string;
+}
+
 export type TeacherThinkingLevel = 'LOW' | 'MEDIUM' | 'HIGH';
 
 export interface TeacherLabelGameFrameResult {
@@ -133,6 +150,51 @@ export class GameVisionService {
     }
 
     throw new Error(`Vertex AI 視覺呼叫失敗：${errors.join(' | ')}`);
+  }
+
+  private static readonly VALID_ENTITY_CATEGORIES = new Set([
+    'character',
+    'boss',
+    'enemy',
+    'npc',
+    'item',
+    'vehicle',
+    'location',
+    'ui',
+  ]);
+
+  private static cleanIdentifiedEntity(
+    src: Record<string, unknown>,
+    fallbackCat: string
+  ): IdentifiedGameEntityItem {
+    const rawCat = typeof src.category === 'string' ? src.category.trim().toLowerCase() : fallbackCat;
+    const cat = GameVisionService.VALID_ENTITY_CATEGORIES.has(rawCat) ? rawCat : fallbackCat;
+    const nm = typeof src.name === 'string' ? src.name.trim().slice(0, 60) : '';
+    const rc = Number(src.confidence);
+    const cf = Number.isFinite(rc) ? Math.max(0, Math.min(1, Math.round(rc * 1000) / 1000)) : 0;
+    const al = Array.isArray(src.aliases)
+      ? src.aliases
+          .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+          .map((a) => a.trim().slice(0, 40))
+          .slice(0, 8)
+      : [];
+    const tg = Array.isArray(src.tags)
+      ? src.tags
+          .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+          .map((t) => t.trim().toLowerCase().slice(0, 32))
+          .slice(0, 6)
+      : [];
+    const lr = typeof src.lore === 'string' ? src.lore.trim().slice(0, 220) : '';
+    const rs = typeof src.reason === 'string' ? src.reason.trim().slice(0, 140) : '';
+    return {
+      name: nm,
+      category: cat,
+      aliases: al,
+      lore: lr,
+      tags: tg,
+      confidence: nm ? cf : 0,
+      reason: rs,
+    };
   }
 
   private static extractRawJson(parts: VisionGeminiPart[]): string | null {
@@ -276,6 +338,7 @@ export class GameVisionService {
     contextBase64?: string;
     ocrHint?: string;
     existingNames?: string[];
+    skipLore?: boolean;
   }): Promise<IdentifyGameEntityResult> {
     if (!this.apiKey) {
       return {
@@ -292,35 +355,43 @@ export class GameVisionService {
     }
 
     const isBossSlot = Boolean(params.slot && params.slot.toUpperCase().startsWith('BOSS'));
+    const skipLore = Boolean(params.skipLore);
+    // Keep systemPrompt 100% static so Vertex AI Implicit Cache hits across character & boss slots
     const systemPrompt = [
       'You are an expert video game encyclopaedia and visual entity identifier.',
       'You are given a cropped HUD portrait/object image (Image 1) and/or a gameplay context screenshot (Image 2) from a specific game.',
-      'Use Google Search to verify the EXACT official Traditional Chinese (繁體中文) name, English/alternate aliases, category, and character/boss lore.',
+      'Verify the EXACT official Traditional Chinese (繁體中文) name, English/alternate aliases, category, and character/boss lore (use Google Search when search tools are enabled).',
       'STRICT ACCURACY RULES:',
       '1. NEVER invent or hallucinate a fake character name. If the crop is blank, a loading screen, a generic UI icon/button, a cut-off blur, or you cannot reliably identify the specific character/boss/object, set "name": "" and "confidence": 0.0.',
       '2. MENU & HALF-CROP GUARD (CRITICAL): Inspect BOTH Image 1 (cropped HUD box) AND Image 2 (full game screenshot). If Image 2 shows a full-screen menu/character-select/team-setup/inventory/map/gacha/cutscene UI where the normal live gameplay HUD squad bar is NOT shown, OR if Image 1 is misaligned/half-cropped (only showing half a portrait, split between two UI rows, or covered by menu overlays), you MUST set "name": "" and "confidence": 0.0 with reason "非正常遊玩HUD或頭像被截斷".',
-      isBossSlot
-        ? '3. MULTI-BOSS RULE (CRITICAL): The Boss HP bar region (and top area of Image 2) may display 1, 2, 3, or 4 Bosses simultaneously (e.g. dual-boss or multi-boss encounter). NEVER identify a playable party character as a Boss! Identify ALL visible Bosses (up to 4) and list EVERY Boss in the "entities" array (with category="boss", exact Traditional Chinese name, weakness/mechanics lore, and honest confidence), AND put the primary/first Boss in the top-level fields.'
-        : '3. Only return confidence >= 0.85 when you are genuinely confident in the exact character/entity identity based on a clean, properly framed portrait/HUD box + game roster/search verification (or exact OCR name confirmation).',
-      '4. Write "name" in official Traditional Chinese (e.g. 娜娜莉, 薄荷, 早霧, 斑蝶, 囿巢鳥). Put English/Simplified/nicknames in "aliases".',
-      '5. Write "lore" in concise Traditional Chinese (under 65 chars): personality, combat role/element, weakness/mechanics, or signature trait useful for an AI desktop pet.',
-      '6. Valid categories: character, boss, enemy, npc, item, vehicle, location, ui.',
+      '3. For standard character/entity slots, only return confidence >= 0.85 when you are genuinely confident in the exact identity based on a clean, properly framed portrait/HUD box + roster/search verification (or exact OCR name confirmation).',
+      '4. For BOSS slots (indicated in the user message), the Boss HP bar region and top area of the context screenshot may display 1 to 4 Bosses simultaneously. NEVER identify a playable party character as a Boss! Identify ALL visible Bosses (up to 4) and list EVERY Boss in the "entities" array (category="boss", exact Traditional Chinese name, weakness/mechanics lore, honest confidence), AND put the primary/first Boss in the top-level fields.',
+      '5. Write "name" in official Traditional Chinese (e.g. 娜娜莉, 薄荷, 早霧, 斑蝶, 囿巢鳥). Put English/Simplified/nicknames in "aliases".',
+      '6. Write "lore" in concise Traditional Chinese (under 65 chars): personality, combat role/element, weakness/mechanics, or signature trait useful for an AI desktop pet. If identity-only mode is requested in the user message, leave "lore": "".',
+      '7. Valid categories: character, boss, enemy, npc, item, vehicle, location, ui.',
       'Output ONLY a single raw JSON object (no markdown fences, no extra prose):',
-      isBossSlot
-        ? '{"name": "主Boss官方繁中名或空字串", "category": "boss", "aliases": ["別名"], "lore": "65字內繁中Boss機制/弱點卡片", "tags": ["boss","關鍵字"], "confidence": 0.0, "reason": "判斷依據", "entities": [{"name": "Boss1名", "category": "boss", "aliases": [], "lore": "機制與弱點", "tags": ["boss"], "confidence": 0.95}]}'
-        : '{"name": "官方繁中名稱或空字串", "category": "character", "aliases": ["英文名或別名"], "lore": "65字內繁中角色/物件設定卡片", "tags": ["2至4個小寫關鍵字"], "confidence": 0.0, "reason": "簡短繁中判斷依據"}',
+      '{"name": "官方繁中名稱或空字串", "category": "character|boss|...", "aliases": ["英文名或別名"], "lore": "65字內繁中設定卡片", "tags": ["2至4個小寫關鍵字"], "confidence": 0.0, "reason": "簡短繁中判斷依據", "entities": [{"name": "僅BOSS槽位多王時填入", "category": "boss", "aliases": [], "lore": "機制與弱點", "tags": ["boss"], "confidence": 0.95}]}',
     ].join('\n');
+
+    const slotRuleHint = isBossSlot
+      ? 'Slot Mode: BOSS (multi-boss allowed; populate "entities" array with up to 4 visible Bosses and NEVER label playable party characters as Bosses).'
+      : 'Slot Mode: PLAYABLE_OR_ENTITY (omit "entities" array; identify the single character/entity in the crop).';
+    const loreModeHint = skipLore
+      ? 'Lore Mode: IDENTITY_ONLY (do not search or rewrite lore; set "lore": "").'
+      : 'Lore Mode: FULL_CARD (verify official name, aliases, tags, and concise lore card using Google Search).';
 
     const userParts: VisionGeminiPart[] = [
       {
         text: [
           `Game: ${params.gameName}`,
           params.slot ? `HUD Slot: ${params.slot}` : '',
+          slotRuleHint,
+          loreModeHint,
           params.ocrHint ? `Local OCR Hint: ${params.ocrHint}` : '',
           params.existingNames && params.existingNames.length > 0
             ? `Already Registered Entities (match exact spelling if this is another angle/skin of one of them): ${params.existingNames.slice(0, 40).join(', ')}`
             : '',
-          'Identify the exact game entity shown in the cropped image using the gameplay context and Google Search. Return ONLY the JSON object.',
+          'Identify the exact game entity shown in the cropped image using the gameplay context. Return ONLY the JSON object.',
         ]
           .filter(Boolean)
           .join('\n'),
@@ -337,8 +408,8 @@ export class GameVisionService {
       const { modelUsed, parts } = await this.callVertex((model) => ({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: userParts }],
-        tools: [{ google_search: {} }],
-        generationConfig: this.buildGenerationConfig(model, false),
+        ...(skipLore ? {} : { tools: [{ google_search: {} }] }),
+        generationConfig: this.buildGenerationConfig(model, skipLore),
       }));
 
       const rawJson = GameVisionService.extractRawJson(parts);
@@ -357,57 +428,17 @@ export class GameVisionService {
         };
       }
 
-      const parsed = JSON.parse(rawJson) as {
-        name?: unknown;
-        category?: unknown;
-        aliases?: unknown;
-        lore?: unknown;
-        tags?: unknown;
-        confidence?: unknown;
-        reason?: unknown;
-        entities?: unknown;
-      };
-      const validCats = new Set(['character', 'boss', 'enemy', 'npc', 'item', 'vehicle', 'location', 'ui']);
-      const cleanOne = (src: Record<string, unknown>, fallbackCat: string): IdentifiedGameEntityItem => {
-        const rawCat = typeof src.category === 'string' ? src.category.trim().toLowerCase() : fallbackCat;
-        const cat = validCats.has(rawCat) ? rawCat : fallbackCat;
-        const nm = typeof src.name === 'string' ? src.name.trim().slice(0, 60) : '';
-        const rc = Number(src.confidence);
-        const cf = Number.isFinite(rc) ? Math.max(0, Math.min(1, Math.round(rc * 1000) / 1000)) : 0;
-        const al = Array.isArray(src.aliases)
-          ? src.aliases
-              .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
-              .map((a) => a.trim().slice(0, 40))
-              .slice(0, 8)
-          : [];
-        const tg = Array.isArray(src.tags)
-          ? src.tags
-              .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
-              .map((t) => t.trim().toLowerCase().slice(0, 32))
-              .slice(0, 6)
-          : [];
-        const lr = typeof src.lore === 'string' ? src.lore.trim().slice(0, 220) : '';
-        const rs = typeof src.reason === 'string' ? src.reason.trim().slice(0, 140) : '';
-        return {
-          name: nm,
-          category: cat,
-          aliases: al,
-          lore: lr,
-          tags: tg,
-          confidence: nm ? cf : 0,
-          reason: rs,
-        };
-      };
-
+      const parsed = JSON.parse(rawJson) as Record<string, unknown>;
       const defaultCat = isBossSlot ? 'boss' : 'character';
-      const primary = cleanOne(parsed as Record<string, unknown>, defaultCat);
-      const multiEntities = Array.isArray(parsed.entities)
-        ? parsed.entities
-            .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-            .slice(0, 4)
-            .map((item) => cleanOne(item, defaultCat))
-            .filter((item) => item.name.length > 0)
-        : undefined;
+      const primary = GameVisionService.cleanIdentifiedEntity(parsed, defaultCat);
+      const multiEntities =
+        isBossSlot && Array.isArray(parsed.entities)
+          ? parsed.entities
+              .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+              .slice(0, 4)
+              .map((item) => GameVisionService.cleanIdentifiedEntity(item, defaultCat))
+              .filter((item) => item.name.length > 0)
+          : undefined;
 
       const effectivePrimary =
         !primary.name && multiEntities && multiEntities.length > 0 ? multiEntities[0] : primary;
@@ -435,6 +466,214 @@ export class GameVisionService {
         confidence: 0,
         reason: '',
         error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  async identifyGameEntitiesBatch(params: {
+    gameName: string;
+    crops: BatchIdentifyCropInput[];
+    contextBase64?: string;
+    existingNames?: string[];
+    skipLore?: boolean;
+  }): Promise<IdentifyGameEntitiesBatchResult> {
+    if (!this.apiKey) {
+      return {
+        ok: false,
+        results: [],
+        error: '找不到環境變數 GOOGLE_CLOUD_API_KEY',
+      };
+    }
+    if (params.crops.length === 0) {
+      return { ok: true, results: [] };
+    }
+    if (params.crops.length === 1) {
+      const item = params.crops[0];
+      const single = await this.identifyGameEntity({
+        gameName: params.gameName,
+        slot: item.slot,
+        cropBase64: item.cropBase64,
+        contextBase64: params.contextBase64,
+        ocrHint: item.ocrHint,
+        existingNames: params.existingNames,
+        skipLore: params.skipLore,
+      });
+      return {
+        ok: single.ok,
+        results: [{ ...single, slot: item.slot }],
+        model_used: single.model_used,
+        ...(single.error ? { error: single.error } : {}),
+      };
+    }
+
+    const skipLore = Boolean(params.skipLore);
+    // Keep systemPrompt 100% static across all games & slot compositions for Implicit Cache reuse
+    const systemPrompt = [
+      'You are an expert video game encyclopaedia and multi-slot visual entity identifier.',
+      'You are given a batch of cropped HUD portrait/object images from the SAME game frame, optionally followed by ONE shared full gameplay context screenshot.',
+      'Cross-check all crops together so DISTINCT party portraits are NEVER mistakenly assigned the exact same character name unless they are genuinely identical duplicates.',
+      'Verify EXACT official Traditional Chinese (繁體中文) names, aliases, categories, and concise lore cards (use Google Search when search tools are enabled).',
+      'STRICT ACCURACY RULES:',
+      '1. NEVER invent or hallucinate fake names. If a specific crop is blank, a loading screen, a generic UI icon, blurred, or misaligned/half-cropped, set its "name": "" and "confidence": 0.0 with reason "非正常遊玩HUD或頭像被截斷".',
+      '2. MENU GUARD: If the shared context screenshot shows a full-screen menu/character-select/team-setup/inventory/map/gacha/cutscene UI without live gameplay HUD, set ALL crops to "name": "" and "confidence": 0.0.',
+      '3. BOSS slots (slot starts with BOSS): May contain 1 to 4 Bosses simultaneously. NEVER identify a playable party character as a Boss. Put ALL visible Bosses (up to 4) in that slot\'s "entities" array and put the primary Boss in its top-level fields.',
+      '4. Standard slots: Only return confidence >= 0.85 when genuinely confident based on clean portrait framing + roster/search verification (or exact OCR confirmation).',
+      '5. Write "name" in official Traditional Chinese. Write "lore" in concise Traditional Chinese (under 65 chars). If identity-only mode is requested in the user message, set "lore": "".',
+      '6. Valid categories: character, boss, enemy, npc, item, vehicle, location, ui.',
+      'Output ONLY a single raw JSON object containing a "results" entry for EVERY requested slot (preserving exact "slot" names):',
+      '{"results": [{"slot": "SQUAD_1", "name": "官方繁中名稱或空字串", "category": "character", "aliases": ["別名"], "lore": "65字內繁中設定卡", "tags": ["關鍵字"], "confidence": 0.0, "reason": "判斷依據", "entities": []}]}',
+    ].join('\n');
+
+    const slotMetaLines = params.crops.map((crop, idx) => {
+      const hint = crop.ocrHint ? ` | OCR Hint: ${crop.ocrHint}` : '';
+      return `- Crop #${idx + 1}: slot="${crop.slot}"${hint}`;
+    });
+    const loreModeHint = skipLore
+      ? 'Lore Mode: IDENTITY_ONLY (do not search or rewrite lore; set "lore": "").'
+      : 'Lore Mode: FULL_CARD (verify official names, aliases, tags, and concise lore cards using Google Search).';
+
+    const userParts: VisionGeminiPart[] = [
+      {
+        text: [
+          `Game: ${params.gameName}`,
+          loreModeHint,
+          params.existingNames && params.existingNames.length > 0
+            ? `Already Registered Entities (match exact spelling if seen before): ${params.existingNames.slice(0, 40).join(', ')}`
+            : '',
+          'Requested Crops (images follow in this exact order):',
+          ...slotMetaLines,
+          params.contextBase64
+            ? 'The FINAL image after all crops is the shared full gameplay Context Screenshot.'
+            : 'No shared full gameplay Context Screenshot is attached.',
+          'Return ONLY the JSON object with one result per requested slot.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      },
+    ];
+
+    params.crops.forEach((crop, idx) => {
+      userParts.push({ text: `Crop #${idx + 1} [slot=${crop.slot}]:` });
+      userParts.push({ inlineData: { mimeType: 'image/jpeg', data: crop.cropBase64 } });
+    });
+    if (params.contextBase64) {
+      userParts.push({ text: 'Shared Context Screenshot:' });
+      userParts.push({ inlineData: { mimeType: 'image/jpeg', data: params.contextBase64 } });
+    }
+
+    try {
+      const { modelUsed, parts } = await this.callVertex((model) => ({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: userParts }],
+        ...(skipLore ? {} : { tools: [{ google_search: {} }] }),
+        generationConfig: this.buildGenerationConfig(model, skipLore),
+      }));
+
+      const rawJson = GameVisionService.extractRawJson(parts);
+      if (!rawJson) {
+        return {
+          ok: false,
+          results: params.crops.map((crop) => ({
+            slot: crop.slot,
+            ok: false,
+            name: '',
+            category: crop.slot.toUpperCase().startsWith('BOSS') ? 'boss' : 'character',
+            aliases: [],
+            lore: '',
+            tags: [],
+            confidence: 0,
+            reason: '',
+            model_used: modelUsed,
+            error: '模型未回傳合法 JSON',
+          })),
+          model_used: modelUsed,
+          error: '模型未回傳合法 JSON',
+        };
+      }
+
+      const parsed = JSON.parse(rawJson) as { results?: unknown };
+      const rawResults = Array.isArray(parsed.results) ? parsed.results : [];
+      const resultBySlot = new Map<string, Record<string, unknown>>();
+      for (const entry of rawResults) {
+        if (!entry || typeof entry !== 'object') continue;
+        const rec = entry as Record<string, unknown>;
+        const slotKey = typeof rec.slot === 'string' ? rec.slot.trim().toUpperCase() : '';
+        if (slotKey && !resultBySlot.has(slotKey)) {
+          resultBySlot.set(slotKey, rec);
+        }
+      }
+
+      const results: BatchIdentifySlotResult[] = params.crops.map((crop) => {
+        const slotUpper = crop.slot.trim().toUpperCase();
+        const isBossSlot = slotUpper.startsWith('BOSS');
+        const defaultCat = isBossSlot ? 'boss' : 'character';
+        const matched = resultBySlot.get(slotUpper);
+
+        if (!matched) {
+          return {
+            slot: crop.slot,
+            ok: false,
+            name: '',
+            category: defaultCat,
+            aliases: [],
+            lore: '',
+            tags: [],
+            confidence: 0,
+            reason: '',
+            model_used: modelUsed,
+            error: '批次辨識未回傳此槽位結果',
+          };
+        }
+
+        const primary = GameVisionService.cleanIdentifiedEntity(matched, defaultCat);
+        const multiEntities =
+          isBossSlot && Array.isArray(matched.entities)
+            ? matched.entities
+                .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+                .slice(0, 4)
+                .map((item) => GameVisionService.cleanIdentifiedEntity(item, defaultCat))
+                .filter((item) => item.name.length > 0)
+            : undefined;
+        const effectivePrimary =
+          !primary.name && multiEntities && multiEntities.length > 0 ? multiEntities[0] : primary;
+
+        return {
+          slot: crop.slot,
+          ok: true,
+          name: effectivePrimary.name,
+          category: effectivePrimary.category,
+          aliases: effectivePrimary.aliases,
+          lore: effectivePrimary.lore,
+          tags: effectivePrimary.tags,
+          confidence: effectivePrimary.confidence,
+          reason: effectivePrimary.reason || primary.reason || '',
+          ...(multiEntities && multiEntities.length > 0 ? { entities: multiEntities } : {}),
+          model_used: modelUsed,
+        };
+      });
+
+      return {
+        ok: true,
+        results,
+        model_used: modelUsed,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        ok: false,
+        results: params.crops.map((crop) => ({
+          slot: crop.slot,
+          ok: false,
+          name: '',
+          category: crop.slot.toUpperCase().startsWith('BOSS') ? 'boss' : 'character',
+          aliases: [],
+          lore: '',
+          tags: [],
+          confidence: 0,
+          reason: '',
+          error: msg,
+        })),
+        error: msg,
       };
     }
   }
