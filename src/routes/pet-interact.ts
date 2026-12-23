@@ -11,6 +11,7 @@ import {
   GeminiService,
   MemoryService,
   resolveEffectiveEnvForUser,
+  shouldPersistMemoryTurn,
   StateService,
 } from '../services';
 import type { AgentTurnOutcome } from '../services/gemini-agent.service';
@@ -235,11 +236,15 @@ async function finalizePetInteractReply(params: {
       { role: 'user', content: dreamUserTurn, ts: nowMs },
       { role: 'assistant', content: botReadableTurn, ts: nowMs + 1 },
     ]),
-    memorySvc.addMemory(userId, [
-      { role: 'user', content: dreamUserTurn },
-      { role: 'assistant', content: botReadableTurn },
-    ]),
   ];
+  if (shouldPersistMemoryTurn(rawContent)) {
+    backgroundTasks.push(
+      memorySvc.addMemory(userId, [
+        { role: 'user', content: dreamUserTurn },
+        { role: 'assistant', content: botReadableTurn },
+      ])
+    );
+  }
   if (quotedReaction?.id && !quotedReaction.id.startsWith('rx_inline_')) {
     backgroundTasks.push(stateSvc.markScreenReactionEngaged(userId, quotedReaction.id));
   }
@@ -303,7 +308,12 @@ export async function handlePetInteract(c: Context<{ Bindings: Env }>) {
     const [state, history, memories, dreamProfile, skills, recentReactions] = await Promise.all([
       stateSvc.getPetState(userId),
       stateSvc.getRecentHistory(userId),
-      memorySvc.searchMemories(userId, searchableText),
+      memorySvc.getMemoriesFromSnapshot(userId, searchableText, {
+        stateSvc,
+        limit: 5,
+        allowLazySync: true,
+        timeoutMs: 2000,
+      }),
       stateSvc.getDreamProfile(userId),
       stateSvc.getSkills(userId),
       stateSvc.getScreenReactions(userId, { sinceTs: Date.now() - 48 * 3_600_000, limit: 80 }),

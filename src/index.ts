@@ -66,33 +66,6 @@ const VALID_SCREEN_ASSIST_TYPES = new Set<ScreenAssistType>([
   'game_guide',
 ]);
 
-async function searchMemoriesWithTimeout(
-  apiKey: string | undefined,
-  userId: string,
-  query: string,
-  timeoutMs = 1500
-): Promise<string[]> {
-  if (!apiKey || !apiKey.trim() || !query.trim()) {
-    return [];
-  }
-  const memSvc = new MemoryService(apiKey);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const timeoutPromise = new Promise<string[]>((resolve) => {
-      timer = setTimeout(() => resolve([]), timeoutMs);
-    });
-    const results = await Promise.race([
-      memSvc.searchMemories(userId, query).catch(() => []),
-      timeoutPromise,
-    ]);
-    return Array.isArray(results) ? results.filter((m) => typeof m === 'string' && m.trim()).slice(0, 2) : [];
-  } catch {
-    return [];
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
 const app = new Hono<{ Bindings: Env }>();
 
 function getHongKongHour(now: Date): number {
@@ -375,6 +348,7 @@ app.post('/v1/pet/screen-react', async (c) => {
   }
 
   const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
+  const memorySvc = new MemoryService(c.env.MEM0_API_KEY);
   const effectiveEnv = await resolveEffectiveEnvForUser(c.env, stateSvc, userId);
   const geminiSvc = new GeminiService(effectiveEnv);
   const memQuery = [appIdentity || appTitle || '', ...(keywords || []), summary.slice(0, 80)]
@@ -385,7 +359,11 @@ app.post('/v1/pet/screen-react', async (c) => {
     stateSvc.getPetState(userId),
     stateSvc.getDreamProfile(userId),
     stateSvc.getRecentHistory(userId),
-    searchMemoriesWithTimeout(c.env.MEM0_API_KEY, userId, memQuery, 1500),
+    memorySvc.getMemoriesFromSnapshot(userId, memQuery, {
+      stateSvc,
+      limit: 2,
+      allowLazySync: false,
+    }),
   ]);
 
   const reaction = await geminiSvc.generateScreenReaction({

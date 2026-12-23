@@ -539,8 +539,28 @@ export class StateService {
   }
 
   async setCachedJson<T>(key: string, value: T, ttlSec: number): Promise<void> {
-    const safeTtl = Math.max(10, Math.min(86400, Math.round(ttlSec)));
+    const safeTtl = Math.max(10, Math.min(604800, Math.round(ttlSec)));
     await this.command(['SET', key, JSON.stringify(value), 'EX', safeTtl]);
+  }
+
+  async getCounter(key: string): Promise<number> {
+    const res = await this.command<string | number | null>(['GET', key]);
+    if (typeof res === 'number' && Number.isFinite(res)) return res;
+    if (typeof res === 'string') {
+      const parsed = Number.parseInt(res, 10);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    return 0;
+  }
+
+  async incrementCounter(key: string, ttlSec = 172800): Promise<number> {
+    const count = await this.command<number | null>(['INCR', key]);
+    const numeric = typeof count === 'number' && Number.isFinite(count) ? count : 0;
+    if (numeric === 1) {
+      const safeTtl = Math.max(10, Math.min(604800, Math.round(ttlSec)));
+      await this.command(['EXPIRE', key, safeTtl]);
+    }
+    return numeric;
   }
 
   async getScreenReactions(

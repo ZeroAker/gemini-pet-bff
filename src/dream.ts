@@ -1,5 +1,6 @@
 import {
   clusterReactionsToSessions,
+  MemoryService,
   updateTopicLedgerAndSelectPromotions,
 } from './services';
 import { isThinkingModel } from './services/model-config.service';
@@ -102,14 +103,14 @@ export class DreamService {
   private apiKey: string;
   private projectId: string;
   private location: string;
-  private mem0ApiKey: string;
+  private memorySvc: MemoryService;
   private candidateModels: string[];
 
   constructor(private env: Env) {
     this.apiKey = (env.GOOGLE_CLOUD_API_KEY || '').trim();
     this.projectId = (env.GCP_PROJECT_ID || '').trim();
     this.location = (env.GCP_LOCATION || 'global').trim();
-    this.mem0ApiKey = (env.MEM0_API_KEY || '').trim();
+    this.memorySvc = new MemoryService((env.MEM0_API_KEY || '').trim());
 
     const primary = (env.MODEL_DREAMER || 'gemini-helium').trim();
     this.candidateModels = Array.from(
@@ -137,44 +138,33 @@ export class DreamService {
     return `${host}/v1/projects/${this.projectId}/locations/${this.location}/publishers/google/models/${model}:generateContent?${keyParam}`;
   }
 
-  private async fetchMem0Context(userId: string): Promise<string[]> {
-    if (!this.mem0ApiKey) return [];
+  private async fetchMem0Context(userId: string, stateSvc: StateService): Promise<string[]> {
     try {
-      const res = await fetch('https://api.mem0.ai/v3/memories/search/', {
-        method: 'POST',
-        headers: {
-          Authorization: `Token ${this.mem0ApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          query: '主人 喜好 習慣 性格 工作 興趣 近期計畫',
-          filters: { user_id: userId },
-          top_k: 15,
-        }),
+      const snapshot = await this.memorySvc.syncSnapshot(userId, stateSvc, {
+        maxAgeMs: 6 * 3_600_000,
+        timeoutMs: 4000,
       });
-      if (!res.ok) return [];
-      const data = (await res.json()) as { results?: Array<{ memory?: string }> };
-      return (data.results ?? []).map((item) => item.memory || '').filter(Boolean);
+      return snapshot?.memories ?? [];
     } catch {
       return [];
     }
   }
 
-  private async addRefinedMem0(userId: string, facts: string[], dateStr: string): Promise<void> {
-    if (!this.mem0ApiKey || facts.length === 0) return;
+  private async addRefinedMem0(
+    userId: string,
+    stateSvc: StateService,
+    facts: string[],
+    dateStr: string
+  ): Promise<void> {
+    if (facts.length === 0) return;
     try {
       const summary = `【${dateStr} 夜間提煉的主人長期特徵與偏好】\n- ${facts.join('\n- ')}`;
-      await fetch('https://api.mem0.ai/v3/memories/add/', {
-        method: 'POST',
-        headers: {
-          Authorization: `Token ${this.mem0ApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          user_id: userId,
-          messages: [{ role: 'user', content: summary }],
-        }),
+      const ok = await this.memorySvc.addMemory(userId, [{ role: 'user', content: summary }], {
+        signal: AbortSignal.timeout(4000),
       });
+      if (ok) {
+        await this.memorySvc.appendFactsToSnapshot(userId, stateSvc, facts);
+      }
     } catch {
       // 非破壞性寫入失敗不中斷發夢流程
     }
@@ -345,7 +335,7 @@ export class DreamService {
       stateSvc.getPetState(userId),
       stateSvc.getTodos(userId),
       stateSvc.getDiaries(userId, MAX_DIARIES),
-      this.fetchMem0Context(userId),
+      this.fetchMem0Context(userId, stateSvc),
       stateSvc.getTopicLedger(userId),
     ]);
 
@@ -476,7 +466,7 @@ export class DreamService {
     const refinedFacts = sanitizeStringList(result?.refined_memories, 5, 120);
     const mem0FactsToWrite = Array.from(new Set([...refinedFacts, ...promotedFacts])).slice(0, 8);
     if (mem0FactsToWrite.length > 0) {
-      await this.addRefinedMem0(userId, mem0FactsToWrite, todayHK);
+      await this.addRefinedMem0(userId, stateSvc, mem0FactsToWrite, todayHK);
     }
 
     if (!usedHistoryFallback && rawInbox.length > 0) {
