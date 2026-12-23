@@ -1880,7 +1880,19 @@
                   crop_base64: job.crop_base64 || '',
                   context_base64: job.context_base64 || '',
                   ocr_hint: job.ocr_hint || '',
-                  existing_names: Array.isArray(job.existing_names) ? job.existing_names : []
+                  existing_names: Array.isArray(job.existing_names) ? job.existing_names : [],
+                  skip_lore: Boolean(job.skip_lore),
+                  force_refresh: Boolean(job.force_refresh)
+                };
+              } else if (job.type === 'auto_identify_batch') {
+                endpoint = '/v1/pet/atlas/identify-batch';
+                payload = {
+                  game_name: job.game_name || job.game_id || '',
+                  context_base64: job.context_base64 || '',
+                  existing_names: Array.isArray(job.existing_names) ? job.existing_names : [],
+                  crops: Array.isArray(job.crops) ? job.crops : [],
+                  skip_lore: Boolean(job.skip_lore),
+                  force_refresh: Boolean(job.force_refresh)
                 };
               } else if (job.type === 'teacher_label') {
                 endpoint = '/v1/pet/samples/teacher-label';
