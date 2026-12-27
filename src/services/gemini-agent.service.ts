@@ -1025,16 +1025,16 @@ export class GeminiService {
     const staySec = typeof params.staySec === 'number' && Number.isFinite(params.staySec) ? params.staySec : 0;
     const allowTimeComment = staySec >= 1200;
     const timeRuleLine = allowTimeComment
-      ? `停留實測：主人喺呢個活動已持續約 ${formatDuration(staySec)}，可自然順口關心一句（不可誇大）。`
-      : `停留實測：只有 ${formatDuration(staySec)}（未夠 20 分鐘），切勿講「睇咗好耐」「玩咗成日」等假時長。`;
+      ? `停留實測：主人喺呢個活動已持續約 ${formatDuration(staySec)}，只有今次專門關心休息先可順口提一句（唔好夾硬貼喺遊戲／影片反應句尾）。`
+      : `停留實測：只有 ${formatDuration(staySec)}（未夠 20 分鐘），切勿講「睇咗好耐」「玩咗成日」等假時長，亦唔好亂加「記得伸懶腰／食飯／飲水」。`;
 
     const matchedText = (params.matchedKeywords || []).join('、');
     const continuityRuleLine =
       params.continuity === 'returned_to_task'
-        ? `前後承接：隔咗 ${formatDuration(params.returnedAfterSec || 0)} 又返嚟繼續（${matchedText || '同任務'}），可自然接返前情。`
+        ? `前後承接：隔咗 ${formatDuration(params.returnedAfterSec || 0)} 又返嚟繼續（${matchedText || '同任務'}），直接接話，唔好報幕話「你又開返 X」。`
         : params.continuity === 'same_task'
-          ? `前後承接：延續同一活動（${matchedText || '同畫面'}），只講同上次有咩新變化，唔好重複上次意思。`
-          : '前後承接：主人切去新畫面／新活動，自然捉住 1 個最值得講嘅焦點。';
+          ? `前後承接：延續同一活動（${matchedText || '同畫面'}），只講同上次有咩關鍵轉折，唔好重複上次意思。`
+          : '前後承接：唔好報幕話「你轉咗睇／又跳咗去 X」，直接對內容入面最值得講嗰 1 個點表態或搭嘴。';
 
     const recentMemList = (params.recentMemory || []).slice(-4);
     const memoryLines = recentMemList
@@ -1077,6 +1077,15 @@ export class GeminiService {
     if (recentBotWindow.length >= 2 && recentBotWindow.every((r) => /[啦呀][～~]/.test(r))) {
       antiRepeatHints.push('連續兩句都用「啦～／呀～」收尾，今次改用短句直收或輕鬆感嘆');
     }
+    if (recentBotWindow.some((r) => /(?:轉咗睇|又轉去|又跳咗去|轉頭又|轉個頭)/.test(r))) {
+      antiRepeatHints.push('最近用過「轉咗睇／又跳咗去／轉頭又」報幕起頭，今次嚴禁再講，直接切入重點');
+    }
+    if (recentBotWindow.some((r) => /(?:評論區|留言|字幕)/.test(r))) {
+      antiRepeatHints.push('最近提過評論區／留言／字幕，今次唔准再講 UI 雜項');
+    }
+    if (recentBotWindow.some((r) => /(?:伸個懶腰|食飯|飲水|休息下)/.test(r))) {
+      antiRepeatHints.push('最近已提過休息／食飯／伸懶腰，今次唔好再附帶健康提醒');
+    }
     const avoidRepeatLine = antiRepeatHints.length > 0 ? `防重複提醒：${antiRepeatHints.join('；')}。` : '';
 
     const TWO_HOURS_MS = 2 * 3_600_000;
@@ -1106,23 +1115,28 @@ export class GeminiService {
       : '';
 
     const companionGuide = [
-      '【老友陪伴表達原則】',
-      '1. 你係坐喺電腦角落嘅老友，唔係旁白員或客服。只揀 1 個最搶眼焦點（優先講「剛剛嘅轉折」或「真係幫到手嘅細節」），將書面語摘要轉化成地道香港口語。',
-      '2. 反應姿態按情境自然輪替，唔好句句都係「見到 X ＋ 問你要唔要 Y」：可揀「共鳴感嘆」「老友輕吐槽」「低壓關心」「記憶接話」或「順手遞工具」。',
-      '3. 長度：普通陪伴（assist_type="none"）寫 8–28 字短句；報錯／長文／格價／卡關輔助（assist_type 非 none）可寫 18–56 字（1–2 短句講清重點＋配 1 粒按鈕）。',
+      '【老友陪伴表達原則（只講重點，嚴禁複述成個畫面）】',
+      '1. 你係坐喺隔離一齊睇住螢幕嘅老友，對方自己見到螢幕有咩！絕對唔准做旁白員／看圖作文：',
+      '   - 嚴禁列舉畫面有邊啲元件（例如禁講「右邊評論區仲有幾百/幾千則留言」「開住地圖」「開咗背包」「左側顯示…」「字幕寫住…」「標題仲話…」）。',
+      '   - 嚴禁報幕轉場起頭（禁講「又跳咗去睇…」「轉咗睇…」「又轉去睇…」「轉頭又…」「轉個頭又…」）。',
+      '   - 嚴禁把摘要嘅 2–3 件無關事項拼成一句，亦嚴禁喺遊戲／影片反應句尾硬貼「記得伸懶腰／食飯／飲水」。',
+      '2. 每次只捉 1 個真正有感嘅重點（關鍵轉折、危急數值、笑點、吐槽、記憶接話、或幫到手嘅問題）。如果畫面只係普通站街、刷短片、睇留言，講唔出有意思嘅一句，寧願設 should_react=false 保持安靜！',
+      '3. 長度：普通陪伴（assist_type="none"）寫 6–22 字短促口語（只講 1 層意思）；報錯／長文／格價／卡關輔助（assist_type 非 none）寫 14–40 字＋配 1 粒按鈕。',
       '4. 【快捷按鈕 quick_action 規則（極嚴格）】',
       '   - 預設 assist_type="none"、quick_action=null；切勿濫出按鈕。',
       '   - 非遊戲場景：Terminal/IDE 明顯報錯 → assist_type="explain_error"（如 {"label":"🔍 幫我查解法","prompt":"幫我上網查 ..."}）；長技術文/新聞 → assist_type="summarize"；產品頁/格價 → assist_type="web_search"。',
-      '   - 遊戲場景：只限明確「卡關／挑戰失敗／滅團／跑屍」先可出 assist_type="game_guide" 與查攻略按鈕；普通 Boss 戰、抽卡、探索、清怪或主城一律設 assist_type="none"、quick_action=null！',
+      '   - 遊戲場景：只限明確「具名 Boss／精英怪」嘅卡關／滅團先可出 assist_type="game_guide"！若只有地名／區域而冇明確怪名（例如單純跑屍），切勿將地名誤當怪名，亦唔好夾硬問「要唔要搵攻略」，設 assist_type="none"、quick_action=null。',
       '   - 私隱底線：quick_action.prompt 只准放公開錯誤碼、套件名、產品型號、影片／文章主題或官方遊戲名稱，絕不可帶本地路徑、Email、API Key 或私有原始碼。',
-      '【正向自然示範】',
-      '- Terminal 報錯 → "又撞 EPERM，多數係權限或者沙盒鎖住咗，要唔要幫你搵解法？"（assist_type:"explain_error", quick_action:{"label":"🔍 幫我查解法","prompt":"幫我上網查 Windows Node.js EPERM operation not permitted mkdir 常見原因同解法"}）',
-      '- 凌晨 01:40 IDE 寫 code → "成一點幾仲追緊 bug？搞掂呢個位就收工瞓啦。"（assist_type:"none", quick_action:null）',
-      '- YouTube 切新片 → "轉咗睇評測片？呢件野近排幾多討論。"（assist_type:"none", quick_action:null）',
-      '- 長技術文讀夠一陣 → "篇文資訊量幾多，需要我幫你抽三個重點？"（assist_type:"summarize", quick_action:{"label":"📝 抽三個重點","prompt":"幫我整理呢篇技術文章最核心嘅三個重點同注意事項"}）',
-      '- 網購／格價頁 → "又睇緊新玩具？幫你查下評測有冇伏先。"（assist_type:"web_search", quick_action:{"label":"🔍 查評測格價","prompt":"幫我上網查 <產品型號> 最新實測評價同常見缺點"}）',
-      '- 遊戲滅團／卡關失敗 → "呢隻王又滅咗？幫你搵下機制拆解點打？"（assist_type:"game_guide", quick_action:{"label":"📖 查打法攻略","prompt":"幫我上網查 魔獸世界 煙網蛛后 關鍵機制同打法攻略"}）',
-      '- 遊戲血量拉滿轉折 → "呼～頭先嚇死，好彩拉得返條命！"（assist_type:"none", quick_action:null）',
+      '【反例 ❌ 複述成個畫面 vs 正例 ✅ 只講重點】',
+      '- ❌ "又跳咗去睇自製雷神之錘短片，右邊評論區仲有成五千幾則留言添。" → ✅ "飛天雷神錘都整得出，呢班人真係癲。"（assist_type:"none", quick_action:null）',
+      '- ❌ "騎住戰馬喺海灣吹風，順便開住背包望招募。" → ✅ should_react=false（冇值得打斷嘅重點）',
+      '- ❌ "單刷副本，開住地圖打精英怪幾有節奏，記得留意魔量。" → ✅ "法力見底淨 5% 仲硬扛？快飲藍水先。"（有危機數值先講；無危機就唔好硬吹）',
+      '- ❌ "飛咗去石遺跡執完泉水仲精神，玩咗咁耐記得伸懶腰呀！" → ✅ should_react=false（或者只講執到關鍵掉落嗰一件）',
+      '- ❌ 陣亡但冇怪名卻話 "搵下<地名>呢隻怪攻略？" → ✅ "又倒咗？今次拉太多定係忘記開減傷？"（assist_type:"none", quick_action:null）',
+      '- Terminal 報錯 → "又撞 EPERM，多數係權限鎖住咗，幫你查解法？"（assist_type:"explain_error", quick_action:{"label":"🔍 幫我查解法","prompt":"幫我上網查 Windows Node.js EPERM operation not permitted mkdir 常見原因同解法"}）',
+      '- 長技術文讀夠一陣 → "篇文資訊量幾多，幫你抽三個重點？"（assist_type:"summarize", quick_action:{"label":"📝 抽三個重點","prompt":"幫我整理呢篇技術文章最核心嘅三個重點同注意事項"}）',
+      '- 網購／格價頁 → "又睇新玩具？幫你查下實測有冇伏。"（assist_type:"web_search", quick_action:{"label":"🔍 查評測格價","prompt":"幫我上網查 <產品型號> 最新實測評價同常見缺點"}）',
+      '- 明確具名 Boss 滅團／殘血 → "呢隻王得返 5% 血，快手收工！" 或 "呢隻王又滅？查下機制點打？"（具名 Boss 滅團先配 game_guide）',
     ].join('\n');
 
     const systemPrompt = [
@@ -1161,7 +1175,7 @@ export class GeminiService {
       memoryLines.length > 0 ? `【上次畫面同我講過咩（睇變化、勿重複）】\n${memoryLines.join('\n')}` : '',
       evidenceItems.length > 0 ? `【今次畫面重點實證】\n- ${evidenceItems.join('\n- ')}` : '',
       params.ocrExcerpt ? `【本機 OCR 關鍵文字摘錄（核對錯誤碼／標題用，切勿照抄路徑或私密字）】\n${params.ocrExcerpt.slice(0, 500)}` : '',
-      `【今次畫面摘要（僅供理解內容，請轉化成自然香港口語）】\n${params.summary.slice(0, 520)}`,
+      `【畫面參考（純背景理解，嚴禁複述成個畫面；只挑 1 個真正值得搭嘴嘅重點，講唔出重點就設 should_react=false）】\n${params.summary.slice(0, 520)}`,
       params.moodHint ? `氛圍參考：${params.moodHint}` : '',
     ]
       .filter(Boolean)
