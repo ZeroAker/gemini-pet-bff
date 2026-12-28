@@ -1,48 +1,48 @@
 .diary-persona-tabs {
       display: flex;
-      gap: 8px;
+      gap: var(--gp-sp-2);
       background: #121521;
-      padding: 4px;
-      border-radius: 10px;
-      border: 1px solid #282f47;
+      padding: var(--gp-sp-1);
+      border-radius: var(--gp-r-md);
+      border: 1px solid var(--gp-border-subtle);
     }
     .diary-persona-tab {
       flex: 1;
       background: transparent;
-      color: #9aa3bd;
+      color: var(--gp-text-muted);
       border: 1px solid transparent;
-      border-radius: 7px;
+      border-radius: var(--gp-r-sm);
       padding: 8px 10px;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
-      transition: background 0.2s, color 0.2s, border-color 0.2s;
+      transition: background 0.2s var(--gp-ease), color 0.2s var(--gp-ease), border-color 0.2s var(--gp-ease);
     }
     .diary-persona-tab:hover {
-      color: #e6e8f0;
+      color: var(--gp-text-primary);
     }
     .diary-persona-tab.active {
-      background: #262c47;
+      background: var(--gp-bg-elevated);
       color: #fff;
-      border-color: #6c5ce7;
+      border-color: var(--gp-accent);
       box-shadow: 0 2px 8px rgba(108, 92, 231, 0.25);
     }
     .diary-status-banner {
       display: none;
       padding: 8px 12px;
-      border-radius: 9px;
+      border-radius: var(--gp-r-sm);
       font-size: 12px;
       line-height: 1.45;
-      border: 1px solid #323b5e;
+      border: 1px solid var(--gp-border-default);
       background: #121521;
-      color: #cfd5e6;
+      color: var(--gp-text-secondary);
       word-break: break-word;
     }
     .diary-status-banner.info {
       display: block;
-      background: rgba(108, 92, 231, 0.14);
+      background: var(--gp-accent-soft);
       border-color: rgba(124, 111, 247, 0.45);
-      color: #dfe4f2;
+      color: var(--gp-text-primary);
     }
     .diary-status-banner.success {
       display: block;
@@ -57,19 +57,19 @@
       color: #ffb8b8;
     }
     .diary-notice-link {
-      color: #74b9ff;
-      margin-left: 8px;
+      color: var(--gp-info);
+      margin-left: var(--gp-sp-2);
       text-decoration: underline;
     }
     .diary-panel-toolbar {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 8px;
+      gap: var(--gp-sp-2);
     }
     .diary-count-label {
       font-size: 12px;
-      color: #9aa3bd;
+      color: var(--gp-text-muted);
     }
     .persona-refresh-btn {
       margin-left: auto;
@@ -83,7 +83,7 @@
       position: relative;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: var(--gp-sp-3);
       padding: 4px 4px 4px 18px;
     }
     .diary-timeline::before {
@@ -93,22 +93,22 @@
       top: 8px;
       bottom: 8px;
       width: 2px;
-      background: linear-gradient(180deg, #6c5ce7 0%, #2b324d 100%);
-      border-radius: 99px;
+      background: linear-gradient(180deg, var(--gp-accent) 0%, var(--gp-border-subtle) 100%);
+      border-radius: var(--gp-r-pill);
     }
     .diary-card {
       position: relative;
       background: #121521;
-      border: 1px solid #2b324d;
-      border-radius: 12px;
+      border: 1px solid var(--gp-border-subtle);
+      border-radius: var(--gp-r-md);
       padding: 12px 14px;
       display: flex;
       flex-direction: column;
       gap: 7px;
-      transition: border-color 0.2s;
+      transition: border-color 0.2s var(--gp-ease);
     }
     .diary-card:hover {
-      border-color: #6c5ce7;
+      border-color: var(--gp-accent);
     }
     .diary-card::before {
       content: "";
@@ -118,22 +118,22 @@
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: #a29bfe;
-      border: 2px solid #171a26;
+      background: var(--gp-accent-text);
+      border: 2px solid var(--gp-bg-surface);
       box-shadow: 0 0 6px rgba(162, 155, 254, 0.8);
     }
     .diary-card-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: var(--gp-sp-2);
       flex-wrap: wrap;
     }
     .diary-date-badge {
-      font-size: 11px;
+      font-size: var(--gp-fs-xs);
       font-weight: 600;
-      color: #a29bfe;
-      background: rgba(108, 92, 231, 0.16);
+      color: var(--gp-accent-text);
+      background: var(--gp-accent-soft);
       border: 1px solid rgba(124, 111, 247, 0.35);
       border-radius: 6px;
       padding: 2px 7px;
@@ -143,11 +143,11 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      font-size: 11px;
+      font-size: var(--gp-fs-xs);
       color: #ffeaa7;
-      background: #1b2035;
-      border: 1px solid #323b5e;
-      border-radius: 99px;
+      background: var(--gp-bg-elevated);
+      border: 1px solid var(--gp-border-default);
+      border-radius: var(--gp-r-pill);
       padding: 2px 9px 2px 6px;
       line-height: 1.3;
     }
@@ -159,14 +159,14 @@
       display: block;
     }
     .diary-card-title {
-      font-size: 14px;
+      font-size: var(--gp-fs-base);
       font-weight: 600;
       color: #fff;
       line-height: 1.35;
     }
     .diary-card-content {
       font-size: 13px;
-      color: #cfd5e6;
+      color: var(--gp-text-secondary);
       line-height: 1.55;
       white-space: pre-wrap;
       word-break: break-word;
@@ -178,8 +178,8 @@
       margin-top: 2px;
     }
     .diary-highlight-chip {
-      font-size: 11px;
-      color: #55efc4;
+      font-size: var(--gp-fs-xs);
+      color: var(--gp-success);
       background: rgba(0, 184, 148, 0.12);
       border: 1px solid rgba(85, 239, 196, 0.32);
       border-radius: 6px;
@@ -188,65 +188,65 @@
     }
     .diary-empty-state {
       background: #121521;
-      border: 1px dashed #323b5e;
-      border-radius: 12px;
+      border: 1px dashed var(--gp-border-default);
+      border-radius: var(--gp-r-md);
       padding: 20px 14px;
       text-align: center;
       font-size: 13px;
-      color: #9aa3bd;
+      color: var(--gp-text-muted);
       line-height: 1.5;
     }
     .persona-actions-bar {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: var(--gp-sp-2);
       flex-wrap: wrap;
       background: #121521;
-      border: 1px solid #282f47;
-      border-radius: 10px;
+      border: 1px solid var(--gp-border-subtle);
+      border-radius: var(--gp-r-md);
       padding: 8px 10px;
     }
     .persona-section {
       background: #121521;
-      border: 1px solid #282f47;
-      border-radius: 11px;
+      border: 1px solid var(--gp-border-subtle);
+      border-radius: var(--gp-r-md);
       padding: 11px 12px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: var(--gp-sp-2);
     }
     .persona-section-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: var(--gp-sp-2);
       flex-wrap: wrap;
     }
     .persona-section-title {
       font-size: 12px;
       font-weight: 600;
-      color: #a29bfe;
+      color: var(--gp-accent-text);
     }
     .persona-meta-note {
-      font-size: 11px;
-      color: #8c96b2;
+      font-size: var(--gp-fs-xs);
+      color: var(--gp-text-muted);
     }
     .persona-traits-grid {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: var(--gp-sp-2);
     }
     .persona-trait-row {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: var(--gp-sp-1);
     }
     .persona-trait-label {
       display: flex;
       justify-content: space-between;
       align-items: center;
       font-size: 12px;
-      color: #dfe4f2;
+      color: var(--gp-text-primary);
     }
     .persona-trait-label strong {
       font-variant-numeric: tabular-nums;
@@ -254,27 +254,27 @@
     }
     .persona-trait-track {
       height: 8px;
-      background: #0b0d14;
-      border-radius: 99px;
+      background: var(--gp-bg-input);
+      border-radius: var(--gp-r-pill);
       overflow: hidden;
-      border: 1px solid #252b42;
+      border: 1px solid var(--gp-border-subtle);
     }
     .persona-trait-fill {
       height: 100%;
-      border-radius: 99px;
-      transition: width 0.35s ease;
+      border-radius: var(--gp-r-pill);
+      transition: width 0.35s var(--gp-ease);
     }
     .persona-trait-fill.warmth {
-      background: linear-gradient(90deg, #fd79a8, #ff7675);
+      background: linear-gradient(90deg, #fd79a8, var(--gp-danger));
     }
     .persona-trait-fill.playfulness {
-      background: linear-gradient(90deg, #a29bfe, #6c5ce7);
+      background: linear-gradient(90deg, var(--gp-accent-text), var(--gp-accent));
     }
     .persona-trait-fill.teasing {
       background: linear-gradient(90deg, #fdcb6e, #e17055);
     }
     .persona-trait-fill.chattiness {
-      background: linear-gradient(90deg, #00cec9, #55efc4);
+      background: linear-gradient(90deg, #00cec9, var(--gp-success));
     }
     .persona-tags-wrap {
       display: flex;
@@ -282,11 +282,11 @@
       gap: 6px;
     }
     .persona-tag {
-      font-size: 11px;
+      font-size: var(--gp-fs-xs);
       color: #ffeaa7;
-      background: rgba(108, 92, 231, 0.2);
+      background: var(--gp-accent-soft);
       border: 1px solid rgba(124, 111, 247, 0.45);
-      border-radius: 99px;
+      border-radius: var(--gp-r-pill);
       padding: 3px 9px;
     }
     .persona-tag.habit {
@@ -295,17 +295,17 @@
       border-color: rgba(0, 206, 201, 0.4);
     }
     .persona-text-box {
-      font-size: 12.5px;
-      color: #cfd5e6;
+      font-size: var(--gp-fs-sm);
+      color: var(--gp-text-secondary);
       line-height: 1.5;
       white-space: pre-wrap;
       word-break: break-word;
-      background: #0f111a;
-      border: 1px solid #23283c;
-      border-radius: 8px;
+      background: var(--gp-bg-canvas);
+      border: 1px solid var(--gp-border-subtle);
+      border-radius: var(--gp-r-sm);
       padding: 8px 10px;
     }
     .persona-empty-inline {
       font-size: 12px;
-      color: #8c96b2;
+      color: var(--gp-text-muted);
     }

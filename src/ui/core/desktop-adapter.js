@@ -16,16 +16,8 @@
       var windowLayerFieldEl = document.getElementById('windowLayerField');
       var windowLayerSelectEl = document.getElementById('windowLayerSelect');
       var windowLayerHintEl = document.getElementById('windowLayerHint');
-      var gazeTrackingFieldEl = document.getElementById('gazeTrackingField');
-      var gazeTrackingSelectEl = document.getElementById('gazeTrackingSelect');
-      var gazeTrackingHintEl = document.getElementById('gazeTrackingHint');
-      var gazeRadiusWrapEl = document.getElementById('gazeRadiusWrap');
-      var gazeRadiusInputEl = document.getElementById('gazeRadiusInput');
-      var gazeRadiusValueEl = document.getElementById('gazeRadiusValue');
-      var outfitFieldEl = document.getElementById('outfitField');
-      var outfitSelectEl = document.getElementById('outfitSelect');
-      var xmasMustacheWrapEl = document.getElementById('xmasMustacheWrap');
-      var xmasMustacheChkEl = document.getElementById('xmasMustacheChk');
+      var desktopDisplaySettingsEntryEl = document.getElementById('desktopDisplaySettingsEntry');
+      var openDesktopDisplaySettingsBtnEl = document.getElementById('openDesktopDisplaySettingsBtn');
       var waSettingsSectionEl = document.getElementById('waSettingsSection');
       var waStatusBadgeEl = document.getElementById('waStatusBadge');
       var waStatusDetailEl = document.getElementById('waStatusDetail');
@@ -345,18 +337,6 @@
         }
       }
 
-      function updateGazeTrackingHint(mode) {
-        if (!gazeTrackingHintEl) return;
-        var m = normalizeGazeTrackingMode(mode);
-        if (m === 'hover') {
-          gazeTrackingHintEl.textContent = '目前為「靠近本體追蹤」：只有滑鼠進入桌寵本體半徑範圍內先會跟隨（唔計對話框／氣泡），離開後自動回正。';
-        } else if (m === 'off') {
-          gazeTrackingHintEl.textContent = '目前為「已關閉」：桌寵唔會跟隨滑鼠，保持正面自然望前。';
-        } else {
-          gazeTrackingHintEl.textContent = '目前為「全局追蹤」：桌寵眼珠同頭部會跟隨成個螢幕游標（打機模式都照常追蹤）。';
-        }
-      }
-
       function normalizeGazeRadius(radius) {
         var num = Number(radius);
         if (!Number.isFinite(num)) return 220;
@@ -370,18 +350,6 @@
           return normalizeGazeRadius(saved);
         } catch (e) {
           return 220;
-        }
-      }
-
-      function syncGazeRadiusUi() {
-        if (gazeRadiusWrapEl) {
-          gazeRadiusWrapEl.style.display = currentGazeTrackingMode === 'hover' ? 'block' : 'none';
-        }
-        if (gazeRadiusInputEl && Number(gazeRadiusInputEl.value) !== currentGazeRadius) {
-          gazeRadiusInputEl.value = String(currentGazeRadius);
-        }
-        if (gazeRadiusValueEl) {
-          gazeRadiusValueEl.textContent = currentGazeRadius + 'px';
         }
       }
 
@@ -417,16 +385,12 @@
         } catch (e) {}
       }
 
-      function syncOutfitUi() {
-        if (outfitSelectEl && outfitSelectEl.value !== currentOutfitMode) {
-          outfitSelectEl.value = currentOutfitMode;
-        }
-        if (xmasMustacheWrapEl) {
-          xmasMustacheWrapEl.style.display = currentOutfitMode === 'xmas' ? 'flex' : 'none';
-        }
-        if (xmasMustacheChkEl) {
-          xmasMustacheChkEl.checked = Boolean(currentXmasMustache);
-        }
+      function hasElectronDisplaySettings() {
+        return Boolean(
+          isGenuineElectronClient() &&
+          window.electronPet &&
+          typeof window.electronPet.openSettings === 'function'
+        );
       }
 
       function persistDisplaySettingsToElectron(patch) {
@@ -457,7 +421,6 @@
           localStorage.setItem(OUTFIT_STORAGE_KEY, currentOutfitMode);
           localStorage.setItem(XMAS_MUSTACHE_STORAGE_KEY, currentXmasMustache ? 'true' : 'false');
         } catch (e) {}
-        syncOutfitUi();
         syncLive2dOutfitParams();
         if (shouldPersistToElectron) {
           persistDisplaySettingsToElectron({
@@ -480,7 +443,6 @@
         try {
           localStorage.setItem(GAZE_RADIUS_STORAGE_KEY, String(r));
         } catch (e) {}
-        syncGazeRadiusUi();
         if (shouldPersistToElectron) {
           persistGazeSettingsToElectron(currentGazeTrackingMode, r);
         }
@@ -493,11 +455,6 @@
         try {
           localStorage.setItem(GAZE_TRACKING_STORAGE_KEY, m);
         } catch (e) {}
-        if (gazeTrackingSelectEl && gazeTrackingSelectEl.value !== m) {
-          gazeTrackingSelectEl.value = m;
-        }
-        updateGazeTrackingHint(m);
-        syncGazeRadiusUi();
         if (m === 'off' && live2dActive && live2dPlayer && typeof live2dPlayer.lookAt === 'function') {
           if (currentDesktopAvatarMood !== 'sleepy' && live2dPoseKey !== 'sleepy_rub_eye') {
             try { live2dPlayer.lookAt(0, 0); } catch (e) {}
@@ -1020,11 +977,8 @@
           if (windowLayerFieldEl) {
             windowLayerFieldEl.style.display = 'none';
           }
-          if (gazeTrackingFieldEl) {
-            gazeTrackingFieldEl.style.display = 'none';
-          }
-          if (outfitFieldEl) {
-            outfitFieldEl.style.display = 'none';
+          if (desktopDisplaySettingsEntryEl) {
+            desktopDisplaySettingsEntryEl.style.display = 'none';
           }
           return;
         }
@@ -1035,11 +989,8 @@
         if (windowLayerFieldEl) {
           windowLayerFieldEl.style.display = 'block';
         }
-        if (gazeTrackingFieldEl) {
-          gazeTrackingFieldEl.style.display = 'block';
-        }
-        if (outfitFieldEl) {
-          outfitFieldEl.style.display = 'block';
+        if (desktopDisplaySettingsEntryEl) {
+          desktopDisplaySettingsEntryEl.style.display = hasElectronDisplaySettings() ? 'block' : 'none';
         }
         if (petStageEl) {
           petStageEl.style.display = 'flex';
@@ -1116,27 +1067,11 @@
           });
         }
 
-        if (gazeTrackingSelectEl) {
-          gazeTrackingSelectEl.addEventListener('change', function () {
-            applyGazeTrackingMode(gazeTrackingSelectEl.value, true);
-          });
-        }
-
-        if (gazeRadiusInputEl) {
-          gazeRadiusInputEl.addEventListener('input', function () {
-            applyGazeRadius(gazeRadiusInputEl.value, true);
-          });
-        }
-
-        if (outfitSelectEl) {
-          outfitSelectEl.addEventListener('change', function () {
-            applyOutfitSettings(outfitSelectEl.value, currentXmasMustache, true);
-          });
-        }
-
-        if (xmasMustacheChkEl) {
-          xmasMustacheChkEl.addEventListener('change', function () {
-            applyOutfitSettings(currentOutfitMode, Boolean(xmasMustacheChkEl.checked), true);
+        if (openDesktopDisplaySettingsBtnEl) {
+          openDesktopDisplaySettingsBtnEl.addEventListener('click', function () {
+            if (hasElectronDisplaySettings()) {
+              window.electronPet.openSettings();
+            }
           });
         }
 
@@ -2248,12 +2183,9 @@
           windowLayerSelectEl.value = layer;
         }
         updateWindowLayerHint(layer);
-        if (gazeTrackingSelectEl) {
-          gazeTrackingSelectEl.value = currentGazeTrackingMode;
+        if (desktopDisplaySettingsEntryEl) {
+          desktopDisplaySettingsEntryEl.style.display = hasElectronDisplaySettings() ? 'block' : 'none';
         }
-        updateGazeTrackingHint(currentGazeTrackingMode);
-        syncGazeRadiusUi();
-        syncOutfitUi();
         if (desktopModeActive && window.electronPet && typeof window.electronPet.getSettings === 'function') {
           Promise.resolve(window.electronPet.getSettings()).then(function (s) {
             if (!s) return;
@@ -2283,19 +2215,6 @@
       function onSettingsSaved() {
         if (windowLayerSelectEl) {
           applyWindowLayer(windowLayerSelectEl.value, true);
-        }
-        if (gazeRadiusInputEl) {
-          applyGazeRadius(gazeRadiusInputEl.value, false);
-        }
-        if (gazeTrackingSelectEl) {
-          applyGazeTrackingMode(gazeTrackingSelectEl.value, true);
-        }
-        if (outfitSelectEl) {
-          applyOutfitSettings(
-            outfitSelectEl.value,
-            xmasMustacheChkEl ? Boolean(xmasMustacheChkEl.checked) : currentXmasMustache,
-            true
-          );
         }
         saveVisionConfigFromUi();
         saveActionsConfigFromUi();
