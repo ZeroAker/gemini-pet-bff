@@ -1,8 +1,8 @@
-<div class="modal" id="careGameModal">
+<div class="modal" id="careGameModal" role="dialog" aria-modal="true" aria-labelledby="careGameModalTitle">
     <div class="modal-card wide">
       <div class="modal-header">
-        <h3>🎮 桌寵餵食與互動小遊戲</h3>
-        <button class="btn-icon modal-close-min-btn" id="closeCareModalBtn" type="button" title="關閉" aria-label="關閉"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+        <h3 id="careGameModalTitle">🎮 桌寵餵食與互動小遊戲</h3>
+        <button class="btn-icon modal-close-min-btn modal-close-btn" id="closeCareModalBtn" type="button" title="關閉" aria-label="關閉"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
       </div>
       <div class="modal-body">
       <div class="care-hero">
@@ -28,23 +28,23 @@
         </div>
       </div>
 
-      <div class="care-feedback" id="careFeedbackBox">點選下方點心餵食桌寵，或陪桌寵玩場小遊戲補充活力吧！✨</div>
+      <div class="care-feedback" id="careFeedbackBox" role="status" aria-live="polite">點選下方點心餵食桌寵，或陪桌寵玩場小遊戲補充活力吧！✨</div>
 
       <div>
-        <label style="margin-bottom:6px;">🍙 點心餵食區（點擊餵食補充活力）</label>
+        <div class="care-section-label">🍙 點心餵食區（點擊餵食補充活力）</div>
         <div class="snack-grid">
-          <button class="snack-card" id="feedFishBtn">
-            <span class="snack-emoji">🐟</span>
+          <button class="snack-card" id="feedFishBtn" type="button">
+            <span class="snack-emoji" aria-hidden="true">🐟</span>
             <span class="snack-name">香烤小魚乾</span>
             <span class="snack-boost">活力 +15 · 好感 +3</span>
           </button>
-          <button class="snack-card" id="feedCakeBtn">
-            <span class="snack-emoji">🍰</span>
+          <button class="snack-card" id="feedCakeBtn" type="button">
+            <span class="snack-emoji" aria-hidden="true">🍰</span>
             <span class="snack-name">草莓蛋糕</span>
             <span class="snack-boost">活力 +25 · 好感 +5</span>
           </button>
-          <button class="snack-card" id="feedCoffeeBtn">
-            <span class="snack-emoji">☕</span>
+          <button class="snack-card" id="feedCoffeeBtn" type="button">
+            <span class="snack-emoji" aria-hidden="true">☕</span>
             <span class="snack-name">特調咖啡</span>
             <span class="snack-boost">活力 +35 · 好感 +4</span>
           </button>
@@ -52,35 +52,35 @@
       </div>
 
       <div>
-        <label style="margin-bottom:6px;">🎲 互動小遊戲區</label>
-        <div class="game-tabs">
-          <button class="game-tab active" id="tabRpsBtn">✊✌️🖐️ 猜拳大作戰</button>
-          <button class="game-tab" id="tabHeartsBtn">💖 點擊接愛心</button>
+        <div class="care-section-label">🎲 互動小遊戲區</div>
+        <div class="game-tabs" role="tablist" aria-label="互動小遊戲切換">
+          <button class="game-tab active" id="tabRpsBtn" type="button" role="tab" aria-selected="true" aria-controls="gameRpsPanel" tabindex="0">✊✌️🖐️ 猜拳大作戰</button>
+          <button class="game-tab" id="tabHeartsBtn" type="button" role="tab" aria-selected="false" aria-controls="gameHeartsPanel" tabindex="-1">💖 點擊接愛心</button>
         </div>
 
-        <div class="game-box" id="gameRpsPanel">
-          <div style="font-size:12px;color:#cfd5e6;text-align:center;" id="rpsStatusText">選擇你要出的拳，跟桌寵一決高下吧！</div>
+        <div class="game-box" id="gameRpsPanel" role="tabpanel" aria-labelledby="tabRpsBtn">
+          <div class="game-status-text" id="rpsStatusText" role="status" aria-live="polite">選擇你要出的拳，跟桌寵一決高下吧！</div>
           <div class="rps-row">
-            <button class="rps-btn" id="rpsRockBtn">✊ 石頭</button>
-            <button class="rps-btn" id="rpsScissorsBtn">✌️ 剪刀</button>
-            <button class="rps-btn" id="rpsPaperBtn">🖐️ 布</button>
+            <button class="rps-btn" id="rpsRockBtn" type="button">✊ 石頭</button>
+            <button class="rps-btn" id="rpsScissorsBtn" type="button">✌️ 剪刀</button>
+            <button class="rps-btn" id="rpsPaperBtn" type="button">🖐️ 布</button>
           </div>
         </div>
 
-        <div class="game-box" id="gameHeartsPanel" style="display:none;">
-          <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#cfd5e6;">
+        <div class="game-box" id="gameHeartsPanel" role="tabpanel" aria-labelledby="tabHeartsBtn" style="display:none;">
+          <div class="heart-meta-row">
             <span id="heartTimerText">限時：10 秒</span>
             <span id="heartScoreText">接到愛心：0 顆</span>
           </div>
           <div class="heart-arena" id="heartArena">
-            <button class="btn-primary" id="startHeartGameBtn">▶️ 開始 10 秒接愛心挑戰</button>
+            <button class="btn-primary" id="startHeartGameBtn" type="button">▶️ 開始 10 秒接愛心挑戰</button>
           </div>
         </div>
       </div>
       </div>
 
       <div class="modal-actions">
-        <button class="btn-icon" id="shareCareChatBtn">💬 讓桌寵回應這次互動</button>
+        <button class="btn-icon" id="shareCareChatBtn" type="button">💬 讓桌寵回應這次互動</button>
       </div>
     </div>
   </div>

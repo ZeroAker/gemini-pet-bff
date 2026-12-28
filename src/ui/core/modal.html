@@ -1,16 +1,16 @@
-<div class="modal" id="settingsModal">
+<div class="modal" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>連線設定</h3>
-        <button class="btn-icon modal-close-min-btn" id="closeModalBtn" type="button" title="關閉" aria-label="關閉"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+        <h3 id="settingsModalTitle">連線設定</h3>
+        <button class="btn-icon modal-close-min-btn modal-close-btn" id="closeModalBtn" type="button" title="關閉" aria-label="關閉"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
       </div>
       <div class="modal-body">
       <div>
-        <label>BFF_ACCESS_TOKEN（連線密碼）</label>
+        <label for="tokenInput">BFF_ACCESS_TOKEN（連線密碼）</label>
         <input id="tokenInput" type="password" placeholder="填入你在 Cloudflare 設定的 Token" />
       </div>
       <div>
-        <label>User ID（跨裝置記憶識別碼）</label>
+        <label for="uidInput">User ID（跨裝置記憶識別碼）</label>
         <input id="uidInput" type="text" placeholder="例如 zero_main" />
       </div>
       <details id="modelSettingsSection" class="wa-settings-section settings-accordion">
@@ -69,8 +69,8 @@
           <option value="hover">🐾 靠近本體追蹤（只計桌寵半徑範圍，不含對話框）</option>
           <option value="off">⏸️ 關閉（保持正面望前）</option>
         </select>
-        <div id="gazeRadiusWrap" style="display:none;margin-top:8px;">
-          <label for="gazeRadiusInput" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+        <div id="gazeRadiusWrap" class="gaze-radius-wrap" style="display:none;">
+          <label for="gazeRadiusInput" class="gaze-radius-label">
             <span>📏 感應半徑（隨大小縮放）</span>
             <span id="gazeRadiusValue">220px</span>
           </label>
@@ -84,7 +84,7 @@
           <option value="default">✨ 原裝（星空貓耳裙）</option>
           <option value="xmas">🎄 聖誕服飾（聖誕紅裙＋迷你帽＋靴）</option>
         </select>
-        <label id="xmasMustacheWrap" style="display:none;align-items:center;gap:6px;margin-top:6px;cursor:pointer;">
+        <label id="xmasMustacheWrap" class="xmas-mustache-wrap" style="display:none;">
           <input id="xmasMustacheChk" type="checkbox" checked />
           <span>🎅 戴白色聖誕鬍鬚</span>
         </label>
@@ -177,20 +177,20 @@
               <option value="local">🖥️ 本機 Ollama（0 雲端往返 · 最快）</option>
             </select>
           </div>
-          <details style="margin-top:6px;">
-            <summary style="cursor:pointer;font-size:12px;color:#b8c4e0;user-select:none;">🏷️ 本機 Prompt 與遊戲辨識標籤（免重啟熱重載）</summary>
-            <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
-              <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                <button type="button" class="btn-icon" id="visionOpenHintsBtn" style="padding:3px 8px;font-size:11px;">📂 遊戲辨識標籤</button>
-                <button type="button" class="btn-icon" id="visionOpenVlmPromptsBtn" style="padding:3px 8px;font-size:11px;">📂 VLM 摘要提示詞</button>
-                <button type="button" class="btn-icon" id="visionOpenPetStyleBtn" style="padding:3px 8px;font-size:11px;">📂 桌寵廣東話風格</button>
-                <button type="button" class="btn-icon" id="visionReloadHintsBtn" style="padding:3px 8px;font-size:11px;">🔄 重新載入</button>
+          <details class="vision-hints-details">
+            <summary class="vision-hints-summary">🏷️ 本機 Prompt 與遊戲辨識標籤（免重啟熱重載）</summary>
+            <div class="vision-hints-body">
+              <div class="vision-hints-btn-row">
+                <button type="button" class="btn-icon vision-hints-btn" id="visionOpenHintsBtn">📂 遊戲辨識標籤</button>
+                <button type="button" class="btn-icon vision-hints-btn" id="visionOpenVlmPromptsBtn">📂 VLM 摘要提示詞</button>
+                <button type="button" class="btn-icon vision-hints-btn" id="visionOpenPetStyleBtn">📂 桌寵廣東話風格</button>
+                <button type="button" class="btn-icon vision-hints-btn" id="visionReloadHintsBtn">🔄 重新載入</button>
               </div>
-              <span id="visionHintsPath" style="font-size:10px;color:#8fa1c7;font-family:ui-monospace,Consolas,monospace;word-break:break-all;">本機規則檔：啟動桌面端後自動生成</span>
-              <textarea id="visionAppHintsInput" rows="6" style="width:100%;font-family:ui-monospace,Consolas,monospace;font-size:11px;padding:8px;border-radius:8px;background:rgba(15,18,30,0.75);color:#e6ecff;border:1px solid rgba(255,255,255,0.14);resize:vertical;" placeholder="[]"></textarea>
-              <div style="display:flex;gap:6px;align-items:center;justify-content:space-between;">
-                <span id="visionHintsStatus" style="font-size:11px;color:#9aa5be;">已載入本機規則檔（支援外部編輯免重啟熱重載）</span>
-                <button type="button" class="btn-icon" id="visionSaveHintsBtn" style="padding:4px 10px;font-size:11px;">💾 儲存規則</button>
+              <span id="visionHintsPath" class="vision-hints-path">本機規則檔：啟動桌面端後自動生成</span>
+              <textarea id="visionAppHintsInput" class="vision-hints-textarea" rows="6" placeholder="[]" aria-label="本機遊戲辨識標籤 JSON"></textarea>
+              <div class="vision-hints-footer">
+                <span id="visionHintsStatus" class="vision-hints-status">已載入本機規則檔（支援外部編輯免重啟熱重載）</span>
+                <button type="button" class="btn-icon vision-hints-save-btn" id="visionSaveHintsBtn">💾 儲存規則</button>
               </div>
             </div>
           </details>
@@ -217,7 +217,7 @@
             <input id="actionsGuiEnabledChk" type="checkbox" />
             <span>允許 GUI 鍵鼠操控（點擊、輸入與快捷鍵，預設關閉）</span>
           </label>
-          <div style="margin-top:8px;">
+          <div class="actions-workspace-wrap">
             <label for="actionsWorkspaceInput">安全工作區資料夾（Tier 1 自由讀寫範圍）</label>
             <input id="actionsWorkspaceInput" type="text" placeholder="Documents\GeminiPetWorkspace" />
           </div>
@@ -225,8 +225,8 @@
       </details>
       </div>
       <div class="modal-actions">
-        <button class="btn-icon" id="clearUiBtn">清空畫面</button>
-        <button class="btn-primary" id="saveSettingsBtn">儲存</button>
+        <button type="button" class="btn-icon" id="clearUiBtn">清空畫面</button>
+        <button type="button" class="btn-primary" id="saveSettingsBtn">儲存</button>
       </div>
     </div>
   </div>

@@ -1,11 +1,9 @@
 // ==================== [CARE_GAME] ====================
     var careGameModalEl = document.getElementById('careGameModal');
-    var careStageAvatarEl = document.getElementById('careStageAvatar');
     var careEnergyTextEl = document.getElementById('careEnergyText');
     var careEnergyBarEl = document.getElementById('careEnergyBar');
     var careAffectionTextEl = document.getElementById('careAffectionText');
     var careAffectionBarEl = document.getElementById('careAffectionBar');
-    var careMoodTextEl = document.getElementById('careMoodText');
     var careFeedbackBoxEl = document.getElementById('careFeedbackBox');
     var gameRpsPanelEl = document.getElementById('gameRpsPanel');
     var gameHeartsPanelEl = document.getElementById('gameHeartsPanel');
@@ -53,40 +51,16 @@
     function animateCareStage(moodOrSticker) {
       if (moodOrSticker) {
         setPetMood(moodOrSticker);
-      } else if (careStageAvatarEl) {
-        renderMoodStickerInto(careStageAvatarEl, (loadCareLocalStore().mood || 'happy'), 'care-stage-sticker-img');
-      }
-      if (careStageAvatarEl) {
-        careStageAvatarEl.classList.add('anim');
-        setTimeout(function () {
-          careStageAvatarEl.classList.remove('anim');
-        }, 300);
       }
       triggerAvatarBounce();
     }
 
-    window.refreshCareModalBars = function (st, boredomVal, activityStr) {
+    window.refreshCareModalBars = function (st) {
       if (!careEnergyTextEl) return;
       careEnergyTextEl.textContent = st.energy + '%';
       if (careEnergyBarEl) careEnergyBarEl.style.width = st.energy + '%';
       if (careAffectionTextEl) careAffectionTextEl.textContent = st.affection + '%';
       if (careAffectionBarEl) careAffectionBarEl.style.width = st.affection + '%';
-      var derivedMood = getMoodFromStats(st.energy, st.affection, st.mood);
-      if (careStageAvatarEl) {
-        renderMoodStickerInto(careStageAvatarEl, derivedMood, 'care-stage-sticker-img');
-      }
-      if (careMoodTextEl) {
-        careMoodTextEl.innerHTML = '';
-        var mImg = document.createElement('img');
-        mImg.className = 'mood-sticker-img care-mood-sticker-img';
-        mImg.src = resolveMoodStickerUrl(derivedMood);
-        mImg.alt = derivedMood;
-        mImg.draggable = false;
-        var mSpan = document.createElement('span');
-        mSpan.textContent = '狀態：' + getMoodLabel(st.energy, st.affection) + ' ｜ 無聊度 ' + boredomVal + '% ｜ ' + activityStr;
-        careMoodTextEl.appendChild(mImg);
-        careMoodTextEl.appendChild(mSpan);
-      }
     };
 
     function updateCareUiDisplay() {
@@ -196,11 +170,13 @@
 
     function spawnCatchableHeart() {
       var btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = 'heart-target';
+      btn.setAttribute('aria-label', '接住愛心');
       var icons = ['💖', '💗', '💓', '⭐', '🍓'];
       btn.textContent = icons[Math.floor(Math.random() * icons.length)];
-      var maxLeft = Math.max(40, heartArenaEl.clientWidth - 44);
-      var maxTop = Math.max(30, heartArenaEl.clientHeight - 44);
+      var maxLeft = Math.max(40, heartArenaEl.clientWidth - 48);
+      var maxTop = Math.max(30, heartArenaEl.clientHeight - 48);
       btn.style.left = Math.floor(Math.random() * maxLeft) + 'px';
       btn.style.top = Math.floor(Math.random() * maxTop) + 'px';
 
@@ -222,10 +198,14 @@
       stopHeartGameTimers();
       heartArenaEl.innerHTML = '';
       var replayBtn = document.createElement('button');
+      replayBtn.type = 'button';
       replayBtn.className = 'btn-primary';
       replayBtn.textContent = '🔄 再玩一次接愛心挑戰';
       replayBtn.onclick = startHeartGame;
       heartArenaEl.appendChild(replayBtn);
+      if (careGameModalEl && careGameModalEl.classList.contains('open')) {
+        try { replayBtn.focus(); } catch (e) {}
+      }
 
       var energyGain = Math.min(30, Math.max(8, heartScore * 2));
       var affectionGain = Math.min(8, Math.max(2, Math.ceil((heartScore || 1) / 3)));
@@ -294,22 +274,49 @@
         } else if (data && data.summary) {
           careFeedbackBoxEl.textContent = data.summary;
         }
-        window.dispatchEvent(new CustomEvent('pet:care-action-completed', { detail: payload }));
+        window.dispatchEvent(new CustomEvent(PET_UI_EVENTS.CARE_ACTION_COMPLETED, { detail: payload }));
         return data;
       } catch (e) {
         return null;
       }
     }
 
+    function activateCareGameTab(idx) {
+      var isHearts = idx === 1;
+      if (!isHearts) {
+        stopHeartGameTimers();
+      }
+      if (tabRpsBtnEl) {
+        tabRpsBtnEl.classList.toggle('active', !isHearts);
+        tabRpsBtnEl.setAttribute('aria-selected', isHearts ? 'false' : 'true');
+        tabRpsBtnEl.setAttribute('tabindex', isHearts ? '-1' : '0');
+      }
+      if (tabHeartsBtnEl) {
+        tabHeartsBtnEl.classList.toggle('active', isHearts);
+        tabHeartsBtnEl.setAttribute('aria-selected', isHearts ? 'true' : 'false');
+        tabHeartsBtnEl.setAttribute('tabindex', isHearts ? '0' : '-1');
+      }
+      if (gameRpsPanelEl) gameRpsPanelEl.style.display = isHearts ? 'none' : 'flex';
+      if (gameHeartsPanelEl) gameHeartsPanelEl.style.display = isHearts ? 'flex' : 'none';
+    }
+
     document.getElementById('careGameBtn').onclick = function () {
       updateCareUiDisplay();
-      careGameModalEl.classList.add('open');
+      if (window.PetUiA11y) {
+        window.PetUiA11y.openModal(careGameModalEl);
+      } else {
+        careGameModalEl.classList.add('open');
+      }
       syncPetState(false);
     };
 
     document.getElementById('closeCareModalBtn').onclick = function () {
       stopHeartGameTimers();
-      careGameModalEl.classList.remove('open');
+      if (window.PetUiA11y) {
+        window.PetUiA11y.closeModal(careGameModalEl);
+      } else {
+        careGameModalEl.classList.remove('open');
+      }
     };
 
     document.getElementById('feedFishBtn').onclick = function () {
@@ -323,19 +330,16 @@
     };
 
     tabRpsBtnEl.onclick = function () {
-      stopHeartGameTimers();
-      tabRpsBtnEl.classList.add('active');
-      tabHeartsBtnEl.classList.remove('active');
-      gameRpsPanelEl.style.display = 'flex';
-      gameHeartsPanelEl.style.display = 'none';
+      activateCareGameTab(0);
     };
 
     tabHeartsBtnEl.onclick = function () {
-      tabHeartsBtnEl.classList.add('active');
-      tabRpsBtnEl.classList.remove('active');
-      gameRpsPanelEl.style.display = 'none';
-      gameHeartsPanelEl.style.display = 'flex';
+      activateCareGameTab(1);
     };
+
+    if (window.PetUiA11y) {
+      window.PetUiA11y.bindTabGroup([tabRpsBtnEl, tabHeartsBtnEl], activateCareGameTab);
+    }
 
     document.getElementById('rpsRockBtn').onclick = function () {
       playRpsRound('rock');
@@ -351,7 +355,11 @@
 
     document.getElementById('shareCareChatBtn').onclick = function () {
       stopHeartGameTimers();
-      careGameModalEl.classList.remove('open');
+      if (window.PetUiA11y) {
+        window.PetUiA11y.closeModal(careGameModalEl);
+      } else {
+        careGameModalEl.classList.remove('open');
+      }
       var cfg = getConfig();
       if (!cfg.token) {
         openSettings();

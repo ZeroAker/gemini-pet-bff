@@ -27,7 +27,11 @@
       padding: 9px 11px; font-size: 12px; color: #e6e8f0; min-height: 38px;
       display: flex; align-items: center; line-height: 1.4;
     }
-    .snack-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .care-section-label { font-size: 12px; color: #9aa3bd; margin-bottom: 6px; display: block; }
+    .snack-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    @media (max-width: 399px) {
+      .snack-grid { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
+    }
     .snack-card {
       background: #121521; border: 1px solid #2b324d; border-radius: 10px;
       padding: 10px 8px; display: flex; flex-direction: column; align-items: center;
@@ -56,6 +60,8 @@
     }
     .rps-btn:hover:not(:disabled) { border-color: #a29bfe; transform: scale(1.04); }
     .rps-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .game-status-text { font-size: 12px; color: #cfd5e6; text-align: center; }
+    .heart-meta-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #cfd5e6; }
     .heart-arena {
       position: relative; height: 140px; background: #0c0e17;
       border: 1px dashed #353e61; border-radius: 10px; overflow: hidden;
@@ -64,7 +70,9 @@
     }
     .heart-target {
       position: absolute; font-size: 24px; cursor: pointer;
-      background: none; border: none; padding: 4px;
+      width: 44px; height: 44px;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: none; border: none; padding: 0; border-radius: 50%;
       transition: transform 0.1s ease;
     }
-    .heart-target:active { transform: scale(1.35); }
+    .heart-target:active { transform: scale(1.25); }

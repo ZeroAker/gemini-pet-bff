@@ -323,6 +323,8 @@
       isAlarmRinging = false;
       if (proactiveBubbleEl) {
         proactiveBubbleEl.classList.remove('alarm-ringing');
+        proactiveBubbleEl.setAttribute('role', 'status');
+        proactiveBubbleEl.setAttribute('aria-live', 'polite');
       }
       if (proactiveStopAlarmBtnEl) {
         proactiveStopAlarmBtnEl.style.display = 'none';
@@ -395,6 +397,8 @@
         isAlarmRinging = true;
         if (proactiveBubbleEl && !isTest) {
           proactiveBubbleEl.classList.add('alarm-ringing');
+          proactiveBubbleEl.setAttribute('role', 'alert');
+          proactiveBubbleEl.setAttribute('aria-live', 'assertive');
         }
         var repeatCount = 0;
         var maxRepeats = isTest ? 1 : 30;
@@ -523,11 +527,11 @@
 
       if (store.rules.length === 0) {
         var emptyEl = document.createElement('div');
-        emptyEl.style.fontSize = '12px';
-        emptyEl.style.color = '#8c96b2';
-        emptyEl.style.padding = '8px';
-        emptyEl.textContent = '目前尚無排程，可由上方表單新增。';
+        emptyEl.className = 'proactive-empty-state';
+        emptyEl.textContent = '目前尚無排程，可展開下方「＋ 新增／編輯排程」建立。';
         proactiveRuleListEl.appendChild(emptyEl);
+        var emptyFormCollapseEl = document.getElementById('proactiveFormCollapse');
+        if (emptyFormCollapseEl) emptyFormCollapseEl.open = true;
         return;
       }
 
@@ -599,9 +603,16 @@
         };
 
         var delBtn = document.createElement('button');
+        delBtn.type = 'button';
         delBtn.className = 'btn-sm danger';
         delBtn.textContent = '刪除';
         delBtn.onclick = function () {
+          if (window.PetUiA11y && !window.PetUiA11y.consumeOrArmConfirm(delBtn, '確定刪除？', '刪除', 3000)) {
+            if (typeof showChatToast === 'function') {
+              showChatToast('請在 3 秒內再點一次「確定刪除？」');
+            }
+            return;
+          }
           deleteProactiveRule(rule.id);
         };
 
@@ -783,7 +794,7 @@
       log.push({ role: 'bot', text: finalMsg, meta: metaLabel, time: nowTs });
       saveLocalLog(log);
       renderMessage('bot', finalMsg, metaLabel, nowTs);
-      window.dispatchEvent(new CustomEvent('pet:proactive-bubble-shown', {
+      window.dispatchEvent(new CustomEvent(PET_UI_EVENTS.PROACTIVE_BUBBLE_SHOWN, {
         detail: { rule: rule, message: finalMsg, aiUsed: Boolean(aiUsed) }
       }));
     }
@@ -975,13 +986,21 @@
       unlockAlarmAudio();
       requestNotificationPermissionIfAppropriate(false);
       renderProactivePanel();
-      proactiveModalEl.classList.add('open');
+      if (window.PetUiA11y) {
+        window.PetUiA11y.openModal(proactiveModalEl);
+      } else {
+        proactiveModalEl.classList.add('open');
+      }
       fetchProactiveFromCloud(false);
     };
 
     document.getElementById('closeProactiveModalBtn').onclick = function () {
       resetProactiveForm();
-      proactiveModalEl.classList.remove('open');
+      if (window.PetUiA11y) {
+        window.PetUiA11y.closeModal(proactiveModalEl);
+      } else {
+        proactiveModalEl.classList.remove('open');
+      }
     };
 
     document.getElementById('toggleGlobalProactiveBtn').onclick = function () {
@@ -1136,13 +1155,21 @@
       if (!triggered) {
         await checkDueProactiveRules(true);
       }
-      proactiveModalEl.classList.remove('open');
+      if (window.PetUiA11y) {
+        window.PetUiA11y.closeModal(proactiveModalEl);
+      } else {
+        proactiveModalEl.classList.remove('open');
+      }
     };
 
     document.getElementById('syncProactiveCloudBtn').onclick = async function () {
       var cfg = getConfig();
       if (!cfg.token) {
-        proactiveModalEl.classList.remove('open');
+        if (window.PetUiA11y) {
+          window.PetUiA11y.closeModal(proactiveModalEl);
+        } else {
+          proactiveModalEl.classList.remove('open');
+        }
         openSettings();
         return;
       }
@@ -1172,7 +1199,7 @@
     };
 
     window.refreshProactiveScheduleFromCloud = fetchProactiveFromCloud;
-    window.addEventListener('pet:proactive-rules-updated', function () {
+    window.addEventListener(PET_UI_EVENTS.PROACTIVE_RULES_UPDATED, function () {
       requestNotificationPermissionIfAppropriate(false);
     });
     document.addEventListener('visibilitychange', function () {

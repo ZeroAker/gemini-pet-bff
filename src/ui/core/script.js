@@ -1,13 +1,13 @@
 // ==================== [CONFIG] ====================
-    var MOOD_STICKER_MAP = {
-      idle: '/stickers/happy.webp?v=1',
-      happy: '/stickers/happy.webp?v=1',
-      thinking: '/stickers/thinking.webp?v=1',
-      sleepy: '/stickers/sleep.webp?v=1',
-      caring: '/stickers/caring.webp?v=1'
+    // Mirrors src/ui/ui-events.ts (UI_EVENTS) for concatenated <script id="ui-script">
+    var PET_UI_EVENTS = {
+      PET_STATE_UPDATED: 'pet:state-updated',
+      PROACTIVE_BUBBLE_SHOWN: 'pet:proactive-bubble-shown',
+      PROACTIVE_RULES_UPDATED: 'pet:proactive-rules-updated',
+      CARE_ACTION_COMPLETED: 'pet:care-action-completed'
     };
 
-    var EMOJI_MAP = {
+    var MOOD_STICKER_MAP = {
       idle: '/stickers/happy.webp?v=1',
       happy: '/stickers/happy.webp?v=1',
       thinking: '/stickers/thinking.webp?v=1',
@@ -207,19 +207,154 @@
         });
         petEmojiEl.classList.add('mood-' + m);
       }
-      var careAvatarEl = document.getElementById('careStageAvatar');
-      if (careAvatarEl) {
-        renderMoodStickerInto(careAvatarEl, m, 'care-stage-sticker-img');
-        careAvatarEl.setAttribute('data-mood', m);
-        VALID_MOODS.forEach(function (k) {
-          careAvatarEl.classList.remove('mood-' + k);
-        });
-        careAvatarEl.classList.add('mood-' + m);
-      }
       if (window.DesktopAdapter && typeof window.DesktopAdapter.setMood === 'function') {
         window.DesktopAdapter.setMood(m);
       }
     }
+
+    var PetUiA11y = (function () {
+      var modalReturnFocusMap = new WeakMap();
+      var confirmTimers = new WeakMap();
+      var FOCUSABLE_SEL = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+      function isVisibleFocusable(el) {
+        if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+        var rect = el.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return false;
+        var st = window.getComputedStyle(el);
+        return st.visibility !== 'hidden' && st.display !== 'none';
+      }
+
+      function getFocusableIn(container) {
+        if (!container) return [];
+        var nodes = container.querySelectorAll(FOCUSABLE_SEL);
+        var list = [];
+        for (var i = 0; i < nodes.length; i++) {
+          if (isVisibleFocusable(nodes[i])) list.push(nodes[i]);
+        }
+        return list;
+      }
+
+      function openModal(modalNode, opts) {
+        if (!modalNode) return;
+        if (!modalNode.classList.contains('open')) {
+          var prev = document.activeElement;
+          if (prev && prev !== document.body && !modalNode.contains(prev)) {
+            modalReturnFocusMap.set(modalNode, prev);
+          }
+          modalNode.classList.add('open');
+        }
+        setTimeout(function () {
+          if (!modalNode.classList.contains('open')) return;
+          if (opts && opts.focusEl && isVisibleFocusable(opts.focusEl)) {
+            try { opts.focusEl.focus(); } catch (e) {}
+            return;
+          }
+          var closeBtn = modalNode.querySelector('.modal-close-btn, .modal-close-min-btn');
+          var focusables = getFocusableIn(modalNode);
+          var target = closeBtn && isVisibleFocusable(closeBtn) ? closeBtn : focusables[0];
+          if (target) {
+            try { target.focus(); } catch (e) {}
+          }
+        }, 0);
+      }
+
+      function closeModal(modalNode) {
+        if (!modalNode) return;
+        modalNode.classList.remove('open');
+        var returnEl = modalReturnFocusMap.get(modalNode);
+        modalReturnFocusMap.delete(modalNode);
+        if (returnEl && document.contains(returnEl) && typeof returnEl.focus === 'function') {
+          try { returnEl.focus(); } catch (e) {}
+        }
+      }
+
+      function handleTrapKeydown(e) {
+        if (e.key !== 'Tab') return;
+        var openModals = document.querySelectorAll('.modal.open');
+        if (!openModals || openModals.length === 0) return;
+        var topModal = openModals[openModals.length - 1];
+        var focusables = getFocusableIn(topModal);
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        var first = focusables[0];
+        var last = focusables[focusables.length - 1];
+        var active = document.activeElement;
+        if (e.shiftKey) {
+          if (!topModal.contains(active) || active === first) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (!topModal.contains(active) || active === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
+
+      function bindTabGroup(tabs, activateFn) {
+        if (!Array.isArray(tabs) || tabs.length === 0) return;
+        tabs.forEach(function (tab, idx) {
+          if (!tab) return;
+          tab.addEventListener('keydown', function (e) {
+            var nextIdx = -1;
+            if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+            else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+            else if (e.key === 'Home') nextIdx = 0;
+            else if (e.key === 'End') nextIdx = tabs.length - 1;
+            if (nextIdx >= 0 && tabs[nextIdx]) {
+              e.preventDefault();
+              activateFn(nextIdx);
+              try { tabs[nextIdx].focus(); } catch (err) {}
+            }
+          });
+        });
+      }
+
+      function resetConfirmButton(btn, idleText) {
+        if (!btn) return;
+        var t = confirmTimers.get(btn);
+        if (t) {
+          clearTimeout(t);
+          confirmTimers.delete(btn);
+        }
+        btn.removeAttribute('data-confirm-armed');
+        btn.classList.remove('confirm-danger');
+        if (typeof idleText === 'string') btn.textContent = idleText;
+      }
+
+      function consumeOrArmConfirm(btn, confirmText, idleText, timeoutMs) {
+        if (!btn) return true;
+        if (btn.getAttribute('data-confirm-armed') === '1') {
+          resetConfirmButton(btn, idleText);
+          return true;
+        }
+        btn.setAttribute('data-confirm-armed', '1');
+        btn.classList.add('confirm-danger');
+        btn.textContent = confirmText;
+        var oldTimer = confirmTimers.get(btn);
+        if (oldTimer) clearTimeout(oldTimer);
+        var wait = typeof timeoutMs === 'number' ? timeoutMs : 3000;
+        var timer = setTimeout(function () {
+          resetConfirmButton(btn, idleText);
+        }, wait);
+        confirmTimers.set(btn, timer);
+        return false;
+      }
+
+      return {
+        openModal: openModal,
+        closeModal: closeModal,
+        handleTrapKeydown: handleTrapKeydown,
+        bindTabGroup: bindTabGroup,
+        consumeOrArmConfirm: consumeOrArmConfirm,
+        resetConfirmButton: resetConfirmButton
+      };
+    })();
+    window.PetUiA11y = PetUiA11y;
 
     var isInitialHistoryHydrating = false;
 
@@ -543,6 +678,9 @@
         toastEl = document.createElement('div');
         toastEl.id = 'chatActionToast';
         toastEl.className = 'chat-action-toast';
+        toastEl.setAttribute('role', 'status');
+        toastEl.setAttribute('aria-live', 'polite');
+        toastEl.setAttribute('aria-atomic', 'true');
       }
       if (toastEl.parentNode !== hostEl) {
         hostEl.appendChild(toastEl);
@@ -1254,46 +1392,63 @@
       if (cfg.token) {
         loadCloudModelConfig();
       }
-      modalEl.classList.add('open');
+      PetUiA11y.openModal(modalEl);
     }
+
+    var clearUiBtnEl = document.getElementById('clearUiBtn');
+    var clearUiIdleLabel = clearUiBtnEl ? clearUiBtnEl.textContent : '清空畫面';
 
     document.getElementById('settingsBtn').onclick = openSettings;
     document.getElementById('closeModalBtn').onclick = function () {
-      modalEl.classList.remove('open');
+      PetUiA11y.resetConfirmButton(clearUiBtnEl, clearUiIdleLabel);
+      PetUiA11y.closeModal(modalEl);
     };
 
-    // Unified Modal & Message Dropdown UX: click outside or press Esc to close cleanly
+    // Unified Modal & Message Dropdown UX: click outside or press Esc to close cleanly, Tab trap inside open modal
     document.addEventListener('click', function (e) {
       closeAllMsgDropdowns();
       var target = e.target;
       if (target && target.classList && target.classList.contains('modal') && target.classList.contains('open')) {
-        var closeBtn = target.querySelector('.modal-close-min-btn');
+        var closeBtn = target.querySelector('.modal-close-btn, .modal-close-min-btn');
         if (closeBtn) {
           closeBtn.click();
         } else {
-          target.classList.remove('open');
+          PetUiA11y.closeModal(target);
         }
       }
     });
     document.addEventListener('keydown', function (e) {
+      if (e.key === 'Tab') {
+        PetUiA11y.handleTrapKeydown(e);
+        return;
+      }
       if (e.key !== 'Escape') return;
+      if (e.isComposing || (typeof isImeComposing !== 'undefined' && isImeComposing)) return;
       closeAllMsgDropdowns();
       var openModals = document.querySelectorAll('.modal.open');
       if (!openModals || openModals.length === 0) return;
       var topModal = openModals[openModals.length - 1];
-      var closeBtn = topModal.querySelector('.modal-close-min-btn');
+      var closeBtn = topModal.querySelector('.modal-close-btn, .modal-close-min-btn');
       if (closeBtn) {
         closeBtn.click();
       } else {
-        topModal.classList.remove('open');
+        PetUiA11y.closeModal(topModal);
       }
     });
-    document.getElementById('clearUiBtn').onclick = function () {
-      localStorage.removeItem('pet_ui_log');
-      chatEl.innerHTML = '';
-      modalEl.classList.remove('open');
-    };
+    if (clearUiBtnEl) {
+      clearUiBtnEl.onclick = function () {
+        if (!PetUiA11y.consumeOrArmConfirm(clearUiBtnEl, '確定清空？（再點一次）', clearUiIdleLabel, 3000)) {
+          showChatToast('請在 3 秒內再點一次「確定清空？」');
+          return;
+        }
+        localStorage.removeItem('pet_ui_log');
+        chatEl.innerHTML = '';
+        PetUiA11y.closeModal(modalEl);
+        showChatToast('已清空本機畫面紀錄');
+      };
+    }
     document.getElementById('saveSettingsBtn').onclick = function () {
+      PetUiA11y.resetConfirmButton(clearUiBtnEl, clearUiIdleLabel);
       localStorage.setItem('pet_bff_token', tokenInput.value.trim());
       localStorage.setItem('pet_user_id', uidInput.value.trim() || 'zero_main');
       if (window.DesktopAdapter && typeof window.DesktopAdapter.onSettingsSaved === 'function') {
@@ -1303,7 +1458,7 @@
         saveCloudModelConfig(true);
       }
       lastSyncedActiveAt = '';
-      modalEl.classList.remove('open');
+      PetUiA11y.closeModal(modalEl);
       if (typeof window.syncPetStateFromServer === 'function') {
         window.syncPetStateFromServer(true);
       }
@@ -1385,13 +1540,13 @@
       if (typeof statusNoteVal === 'string') {
         st.statusNote = statusNoteVal;
       }
-      if (moodVal && EMOJI_MAP[moodVal]) {
+      if (moodVal && MOOD_STICKER_MAP[moodVal]) {
         st.mood = normalizeMood(moodVal);
         setPetMood(st.mood);
       }
       saveCareLocalStore(st);
       updateHeaderStatsDisplay();
-      window.dispatchEvent(new CustomEvent('pet:state-updated', { detail: st }));
+      window.dispatchEvent(new CustomEvent(PET_UI_EVENTS.PET_STATE_UPDATED, { detail: st }));
     };
 
     function applyPetState(ps) {
@@ -1994,12 +2149,16 @@
       return await res.json();
     }
 
-    async function sendMessage(overrideStickerObj) {
-      var text = inputEl.value.trim();
-      var chosenSticker = overrideStickerObj || pendingAttachedSticker || null;
-      var chosenQuote = pendingQuotedReaction ? Object.assign({}, pendingQuotedReaction) : null;
-      var chosenQuotedMsg = (!chosenQuote && pendingQuotedMessage) ? Object.assign({}, pendingQuotedMessage) : null;
+    async function sendMessage(overrideStickerObj, retryOptions) {
+      var opts = retryOptions && typeof retryOptions === 'object' ? retryOptions : null;
+      var text = opts && typeof opts.text === 'string' ? opts.text : inputEl.value.trim();
+      var chosenSticker = overrideStickerObj || (opts && opts.sticker ? opts.sticker : pendingAttachedSticker) || null;
+      var chosenQuote = opts && opts.quote ? Object.assign({}, opts.quote) : (pendingQuotedReaction ? Object.assign({}, pendingQuotedReaction) : null);
+      var chosenQuotedMsg = (!chosenQuote && opts && opts.quotedMsg)
+        ? Object.assign({}, opts.quotedMsg)
+        : ((!chosenQuote && pendingQuotedMessage) ? Object.assign({}, pendingQuotedMessage) : null);
       if (!text && !chosenSticker) return;
+      if (sendBtn.disabled) return;
 
       var cfg = getConfig();
       if (!cfg.token) {
@@ -2008,15 +2167,19 @@
       }
 
       markUserActivity();
-      inputEl.value = '';
-      inputEl.style.height = 'auto';
-      clearPendingSticker();
-      clearPendingQuotedReaction();
+      if (!opts || !opts.skipUserAppend) {
+        inputEl.value = '';
+        inputEl.style.height = 'auto';
+        clearPendingSticker();
+        clearPendingQuotedReaction();
+      }
       if (stickerDrawerEl) stickerDrawerEl.style.display = 'none';
       if (reactionDrawerEl) reactionDrawerEl.style.display = 'none';
       sendBtn.disabled = true;
+      sendBtn.setAttribute('aria-busy', 'true');
+      sendBtn.textContent = '傳送中';
 
-      if (chosenSticker && chosenSticker.id) {
+      if (chosenSticker && chosenSticker.id && (!opts || !opts.skipUserAppend)) {
         recordRecentSticker(chosenSticker.id);
       }
 
@@ -2039,7 +2202,7 @@
             ts: chosenQuotedMsg.ts
           }
         : null;
-      if (!isProactiveTriggerPromptMessage('user', text)) {
+      if ((!opts || !opts.skipUserAppend) && !isProactiveTriggerPromptMessage('user', text)) {
         var log = loadLocalLog();
         log.push({
           role: 'user',
@@ -2184,7 +2347,7 @@
             if (typeof window.refreshProactiveScheduleFromCloud === 'function') {
               window.refreshProactiveScheduleFromCloud(true);
             }
-            window.dispatchEvent(new CustomEvent('pet:proactive-rules-updated', {
+            window.dispatchEvent(new CustomEvent(PET_UI_EVENTS.PROACTIVE_RULES_UPDATED, {
               detail: { at: Date.now() }
             }));
           }
@@ -2200,9 +2363,36 @@
       } catch (err) {
         loadingEl.remove();
         setPetMood('crashed');
-        renderMessage('bot', '⚠️ 連線失敗：' + err.message, '', Date.now());
+        var errWrap = renderMessage('bot', '⚠️ 連線失敗：' + (err && err.message ? err.message : String(err)), '', Date.now());
+        if (errWrap) {
+          errWrap.classList.add('error');
+          var errBubble = errWrap.querySelector('.bubble');
+          if (errBubble) {
+            var retryRow = document.createElement('div');
+            retryRow.className = 'msg-retry-row';
+            var retryBtn = document.createElement('button');
+            retryBtn.type = 'button';
+            retryBtn.className = 'msg-retry-btn';
+            retryBtn.textContent = '🔄 重試';
+            retryBtn.onclick = function () {
+              if (sendBtn.disabled) return;
+              errWrap.remove();
+              sendMessage(chosenSticker, {
+                skipUserAppend: true,
+                text: text,
+                sticker: chosenSticker,
+                quote: chosenQuote,
+                quotedMsg: chosenQuotedMsg
+              });
+            };
+            retryRow.appendChild(retryBtn);
+            errBubble.appendChild(retryRow);
+          }
+        }
       } finally {
         sendBtn.disabled = false;
+        sendBtn.removeAttribute('aria-busy');
+        sendBtn.textContent = '傳送';
         if (!isMobileTouchDevice()) {
           inputEl.focus();
         }
@@ -2483,6 +2673,7 @@
     });
 
     var initialLog = filterChatHistoryItems(loadLocalLog());
+    if (chatEl) chatEl.setAttribute('aria-live', 'off');
     if (initialLog.length === 0) {
       renderMessage('bot', '嗨主人！點右上角「設定」填入你的連線 Token 後，就可以正式開始聊天或點「🎮 餵食與遊戲」陪我玩囉！', '', Date.now());
     } else {
@@ -2492,6 +2683,7 @@
       });
       isInitialHistoryHydrating = false;
     }
+    if (chatEl) chatEl.setAttribute('aria-live', 'polite');
 
     if (window.DesktopAdapter && typeof window.DesktopAdapter.init === 'function') {
       window.DesktopAdapter.init();

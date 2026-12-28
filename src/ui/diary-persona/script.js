@@ -2,7 +2,6 @@
     var diaryPersonaBtnEl = document.getElementById('diaryPersonaBtn');
     var diaryPersonaModalEl = document.getElementById('diaryPersonaModal');
     var closeDiaryPersonaTopBtnEl = document.getElementById('closeDiaryPersonaTopBtn');
-    var closeDiaryPersonaModalBtnEl = document.getElementById('closeDiaryPersonaModalBtn');
     var tabDiaryBtnEl = document.getElementById('tabDiaryBtn');
     var tabPersonaBtnEl = document.getElementById('tabPersonaBtn');
     var diaryPersonaNoticeEl = document.getElementById('diaryPersonaNotice');
@@ -42,6 +41,10 @@
       diaryPersonaNoticeEl.innerHTML = '';
     }
 
+    var activeDiaryPersonaTab = 'diary';
+    var diaryTabLoaded = false;
+    var personaTabLoaded = false;
+
     function showDiaryPersonaNotice(text, level, linkUrl, linkLabel) {
       if (!diaryPersonaNoticeEl) return;
       var lvl = (level === 'success' || level === 'error') ? level : 'info';
@@ -51,13 +54,13 @@
       var span = document.createElement('span');
       span.textContent = text;
       diaryPersonaNoticeEl.appendChild(span);
-      if (linkUrl) {
+      var safeHref = typeof linkUrl === 'string' ? linkUrl.trim() : '';
+      if (safeHref && /^https?:\/\//i.test(safeHref)) {
         var link = document.createElement('a');
-        link.href = linkUrl;
+        link.href = safeHref;
         link.target = '_blank';
-        link.style.color = '#74b9ff';
-        link.style.marginLeft = '8px';
-        link.style.textDecoration = 'underline';
+        link.rel = 'noopener noreferrer';
+        link.className = 'diary-notice-link';
         link.textContent = linkLabel || '查看連結 ↗';
         diaryPersonaNoticeEl.appendChild(link);
       }
@@ -166,6 +169,7 @@
 
           diaryTimelineListEl.appendChild(card);
         });
+        diaryTabLoaded = true;
       } catch (e) {
         renderDiaryEmptyState('⚠️ 載入日記時發生網路錯誤：' + (e && e.message ? e.message : String(e)));
       } finally {
@@ -274,6 +278,7 @@
             : '尚無近期近況快照，待桌寵發夢整理記憶後會顯示於此 ✨';
           personaRecentSnapshotEl.textContent = snapStr;
         }
+        personaTabLoaded = true;
       } catch (e) {
         if (personaUpdatedLabelEl) personaUpdatedLabelEl.textContent = '載入異常';
         if (personaBondNoteEl) {
@@ -285,18 +290,24 @@
     }
 
     function switchDiaryPersonaTab(tabName) {
-      if (tabName === 'persona') {
-        if (tabDiaryBtnEl) tabDiaryBtnEl.classList.remove('active');
-        if (tabPersonaBtnEl) tabPersonaBtnEl.classList.add('active');
-        if (diaryTabPanelEl) diaryTabPanelEl.style.display = 'none';
-        if (personaTabPanelEl) personaTabPanelEl.style.display = 'flex';
-        fetchPetPersona();
+      var isPersona = tabName === 'persona';
+      activeDiaryPersonaTab = isPersona ? 'persona' : 'diary';
+      if (tabDiaryBtnEl) {
+        tabDiaryBtnEl.classList.toggle('active', !isPersona);
+        tabDiaryBtnEl.setAttribute('aria-selected', isPersona ? 'false' : 'true');
+        tabDiaryBtnEl.setAttribute('tabindex', isPersona ? '-1' : '0');
+      }
+      if (tabPersonaBtnEl) {
+        tabPersonaBtnEl.classList.toggle('active', isPersona);
+        tabPersonaBtnEl.setAttribute('aria-selected', isPersona ? 'true' : 'false');
+        tabPersonaBtnEl.setAttribute('tabindex', isPersona ? '0' : '-1');
+      }
+      if (diaryTabPanelEl) diaryTabPanelEl.style.display = isPersona ? 'none' : 'flex';
+      if (personaTabPanelEl) personaTabPanelEl.style.display = isPersona ? 'flex' : 'none';
+      if (isPersona) {
+        if (!personaTabLoaded) fetchPetPersona();
       } else {
-        if (tabDiaryBtnEl) tabDiaryBtnEl.classList.add('active');
-        if (tabPersonaBtnEl) tabPersonaBtnEl.classList.remove('active');
-        if (diaryTabPanelEl) diaryTabPanelEl.style.display = 'flex';
-        if (personaTabPanelEl) personaTabPanelEl.style.display = 'none';
-        fetchPetDiaries();
+        if (!diaryTabLoaded) fetchPetDiaries();
       }
     }
 
@@ -304,15 +315,26 @@
       markUserActivity();
       hideDiaryPersonaNotice();
       if (diaryPersonaModalEl) {
-        diaryPersonaModalEl.classList.add('open');
+        if (window.PetUiA11y) {
+          window.PetUiA11y.openModal(diaryPersonaModalEl);
+        } else {
+          diaryPersonaModalEl.classList.add('open');
+        }
       }
-      fetchPetDiaries();
-      fetchPetPersona();
+      if (activeDiaryPersonaTab === 'persona') {
+        if (!personaTabLoaded) fetchPetPersona();
+      } else {
+        if (!diaryTabLoaded) fetchPetDiaries();
+      }
     }
 
     function closeDiaryPersonaModal() {
       if (diaryPersonaModalEl) {
-        diaryPersonaModalEl.classList.remove('open');
+        if (window.PetUiA11y) {
+          window.PetUiA11y.closeModal(diaryPersonaModalEl);
+        } else {
+          diaryPersonaModalEl.classList.remove('open');
+        }
       }
     }
 
@@ -321,9 +343,6 @@
     }
     if (closeDiaryPersonaTopBtnEl) {
       closeDiaryPersonaTopBtnEl.onclick = closeDiaryPersonaModal;
-    }
-    if (closeDiaryPersonaModalBtnEl) {
-      closeDiaryPersonaModalBtnEl.onclick = closeDiaryPersonaModal;
     }
     if (tabDiaryBtnEl) {
       tabDiaryBtnEl.onclick = function () {
@@ -334,6 +353,11 @@
       tabPersonaBtnEl.onclick = function () {
         switchDiaryPersonaTab('persona');
       };
+    }
+    if (window.PetUiA11y) {
+      window.PetUiA11y.bindTabGroup([tabDiaryBtnEl, tabPersonaBtnEl], function (idx) {
+        switchDiaryPersonaTab(idx === 1 ? 'persona' : 'diary');
+      });
     }
     if (refreshDiariesBtnEl) {
       refreshDiariesBtnEl.onclick = function () {

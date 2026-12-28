@@ -882,7 +882,11 @@
         if (cleanText) {
           var txtNode = document.createElement('div');
           txtNode.className = 'avatar-comic-bubble-text';
-          txtNode.innerHTML = typeof renderMarkdownSafe === 'function' ? renderMarkdownSafe(cleanText) : cleanText;
+          if (typeof renderMarkdownSafe === 'function') {
+            txtNode.innerHTML = renderMarkdownSafe(cleanText);
+          } else {
+            txtNode.textContent = cleanText;
+          }
           avatarComicBubbleContentEl.appendChild(txtNode);
         }
 
@@ -1147,22 +1151,24 @@
           lastScreenY: 0
         };
 
+        var ctRafPending = false;
+        var lastCtEvent = null;
+        function flushClickThroughCheck() {
+          ctRafPending = false;
+          if (!lastCtEvent || dragState.active) return;
+          var targetEl = lastCtEvent.target && lastCtEvent.target.nodeType === 1 ? lastCtEvent.target : null;
+          var overStage = Boolean(targetEl && targetEl.closest && targetEl.closest('#petStage'));
+          var bubbleVisible = !document.body.classList.contains('panel-collapsed') && !document.body.classList.contains('panel-closing');
+          var overBubble = bubbleVisible && Boolean(targetEl && targetEl.closest && targetEl.closest('#desktopChatBubble'));
+          var comicVisible = Boolean(avatarComicBubbleEl && avatarComicBubbleEl.classList.contains('show'));
+          var overComicBubble = comicVisible && Boolean(targetEl && targetEl.closest && targetEl.closest('#avatarComicBubble'));
+          syncElectronClickThrough(!(overStage || overBubble || overComicBubble));
+        }
+
         if (supportsClickThrough) {
           syncElectronClickThrough(true);
-          window.addEventListener('mousemove', function (e) {
-            if (dragState.active) {
-              syncElectronClickThrough(false);
-              return;
-            }
-            var targetEl = e.target && e.target.nodeType === 1 ? e.target : null;
-            var overStage = Boolean(targetEl && targetEl.closest && targetEl.closest('#petStage'));
-            var bubbleVisible = !document.body.classList.contains('panel-collapsed') && !document.body.classList.contains('panel-closing');
-            var overBubble = bubbleVisible && Boolean(targetEl && targetEl.closest && targetEl.closest('#desktopChatBubble'));
-            var comicVisible = Boolean(avatarComicBubbleEl && avatarComicBubbleEl.classList.contains('show'));
-            var overComicBubble = comicVisible && Boolean(targetEl && targetEl.closest && targetEl.closest('#avatarComicBubble'));
-            syncElectronClickThrough(!(overStage || overBubble || overComicBubble));
-          });
           document.addEventListener('mouseleave', function () {
+            lastCtEvent = null;
             if (!dragState.active) {
               syncElectronClickThrough(true);
             }
@@ -1181,19 +1187,29 @@
         });
 
         window.addEventListener('mousemove', function (e) {
-          if (!dragState.active) return;
-          var totalDx = e.screenX - dragState.startScreenX;
-          var totalDy = e.screenY - dragState.startScreenY;
-          if (!dragState.moved && (Math.abs(totalDx) > 4 || Math.abs(totalDy) > 4)) {
-            dragState.moved = true;
+          if (dragState.active) {
+            if (supportsClickThrough) syncElectronClickThrough(false);
+            var totalDx = e.screenX - dragState.startScreenX;
+            var totalDy = e.screenY - dragState.startScreenY;
+            if (!dragState.moved && (Math.abs(totalDx) > 4 || Math.abs(totalDy) > 4)) {
+              dragState.moved = true;
+            }
+            if (dragState.moved) {
+              var stepDx = e.screenX - dragState.lastScreenX;
+              var stepDy = e.screenY - dragState.lastScreenY;
+              dragState.lastScreenX = e.screenX;
+              dragState.lastScreenY = e.screenY;
+              if (window.electronPet && typeof window.electronPet.moveWindowBy === 'function') {
+                window.electronPet.moveWindowBy(stepDx, stepDy);
+              }
+            }
+            return;
           }
-          if (dragState.moved) {
-            var stepDx = e.screenX - dragState.lastScreenX;
-            var stepDy = e.screenY - dragState.lastScreenY;
-            dragState.lastScreenX = e.screenX;
-            dragState.lastScreenY = e.screenY;
-            if (window.electronPet && typeof window.electronPet.moveWindowBy === 'function') {
-              window.electronPet.moveWindowBy(stepDx, stepDy);
+          if (supportsClickThrough) {
+            lastCtEvent = e;
+            if (!ctRafPending) {
+              ctRafPending = true;
+              window.requestAnimationFrame(flushClickThroughCheck);
             }
           }
         });
