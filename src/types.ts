@@ -7,12 +7,7 @@ export interface Env {
   MODEL_FAST?: string;
   MODEL_BALANCED?: string;
   MODEL_DEEP?: string;
-  MODEL_UPGRADER?: string;
   MODEL_DREAMER?: string;
-  GITHUB_TOKEN?: string;
-  GITHUB_OWNER?: string;
-  GITHUB_REPO?: string;
-  GITHUB_BRANCH?: string;
   UPSTASH_REDIS_REST_URL: string;
   UPSTASH_REDIS_REST_TOKEN: string;
   MEM0_API_KEY: string;
@@ -248,20 +243,6 @@ export interface PetSkill {
   updated_at: string;
 }
 
-export interface UpgradeStatus {
-  status: 'running' | 'pr_created' | 'merged' | 'rejected' | 'failed';
-  step?: string;
-  request: string;
-  summary?: string;
-  pr_url?: string;
-  actions_url?: string;
-  changed_files?: string[];
-  logs?: string[];
-  error?: string;
-  started_at?: string;
-  updated_at: string;
-}
-
 // 發夢記憶整理、日記與性格演化型別
 export interface DreamInboxItem {
   role: 'user' | 'assistant';
@@ -355,13 +336,12 @@ export interface WhatsAppAlert {
   ts: number;
 }
 
-export type ModelSlotKey = 'fast' | 'balanced' | 'deep' | 'upgrader' | 'dreamer';
+export type ModelSlotKey = 'fast' | 'balanced' | 'deep' | 'dreamer';
 
 export interface ModelConfigOverrides {
   fast?: string;
   balanced?: string;
   deep?: string;
-  upgrader?: string;
   dreamer?: string;
   updated_at?: string;
 }
@@ -370,7 +350,6 @@ export interface EffectiveModelConfig {
   fast: string;
   balanced: string;
   deep: string;
-  upgrader: string;
   dreamer: string;
 }
 

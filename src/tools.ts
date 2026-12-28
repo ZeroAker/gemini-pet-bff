@@ -2,7 +2,15 @@ import { CUSTOM_PLUGINS } from './plugins/registry';
 import type { StateService } from './services';
 import { executeBuiltinTool } from './tools/builtin-handlers';
 import type { ComplexityTier, Env, ToolDeclaration } from './types';
-import { PROTECTED_CORE_TOOLS } from './upgrader';
+
+const PROTECTED_CORE_TOOLS = [
+  'get_current_time',
+  'manage_todos',
+  'web_search',
+  'fetch_webpage',
+  'skill_view',
+  'skill_manage',
+] as const;
 
 const CORE_TOOL_DECLARATIONS: ToolDeclaration[] = [
   {
@@ -58,25 +66,6 @@ const CORE_TOOL_DECLARATIONS: ToolDeclaration[] = [
     },
   },
   {
-    name: 'request_self_upgrade',
-    description: '要求桌寵自我升級，可新增或修改後端程式碼、插件、路由服務或 PWA 前端 UI。',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        instruction: {
-          type: 'STRING',
-          description: '升級、插件或 UI 修改規格說明',
-        },
-      },
-      required: ['instruction'],
-    },
-  },
-  {
-    name: 'check_upgrade_status',
-    description: '查詢最近升級進度/PR 與已安裝自訂插件。',
-    parameters: { type: 'OBJECT', properties: {} },
-  },
-  {
     name: 'skill_view',
     description: '讀取指定程序性技能（Skill/SOP）完整內容；找不到時回傳可用技能清單。',
     parameters: {
@@ -111,11 +100,6 @@ const CORE_NAME_SET = new Set<string>(PROTECTED_CORE_TOOLS);
 const SAFE_CUSTOM_PLUGINS = CUSTOM_PLUGINS.filter((p) => !CORE_NAME_SET.has(p.declaration.name));
 
 const ALWAYS_ON_CORE_TOOLS = new Set(['get_current_time', 'manage_todos', 'web_search', 'fetch_webpage']);
-const UPGRADE_TOOL_NAMES = new Set([
-  'request_self_upgrade',
-  'check_upgrade_status',
-  'fetch_upgrade_actions_status',
-]);
 const PET_CARE_TOOL_NAMES = new Set(['manage_pet_care_game']);
 const PROACTIVE_TOOL_NAMES = new Set(['manage_proactive_messages']);
 const SKILL_TOOL_NAMES = new Set(['skill_view', 'skill_manage']);
@@ -128,7 +112,6 @@ export const DESKTOP_TOOL_NAMES = new Set([
   'pc_gui_action',
 ]);
 const SCOPED_TOOL_NAMES = new Set([
-  ...UPGRADE_TOOL_NAMES,
   ...PET_CARE_TOOL_NAMES,
   ...PROACTIVE_TOOL_NAMES,
   ...SKILL_TOOL_NAMES,
@@ -222,12 +205,10 @@ const DESKTOP_GUI_TOOL_DECLARATIONS: ToolDeclaration[] = [
   },
 ];
 
-const UPGRADE_INTENT_PATTERN =
-  /升級|upgrade|新增功能|加一個|修改功能|刪除功能|移除功能|插件|plugin|進度|介面|ui|外觀|配色|主題|排版|按鈕|畫面|貼圖規則|作息規則|github|actions|workflow|\bpr\b|部署|deploy/i;
 const PET_CARE_INTENT_PATTERN =
   /餵|吃|食|點心|零食|小魚乾|蛋糕|咖啡|肚子|餓|活力|能量|猜拳|石頭|剪刀|布|接愛心|愛心|小遊戲|玩遊戲|\bgame\b|\bfeed\b|\bsnack\b|\brps\b/i;
 const PROACTIVE_INTENT_PATTERN =
-  /提醒|排程|定時|鬧鐘|主動訊息|主動通知|閒置|追蹤升級|追蹤進度|回報升級|叫醒|幾點叫|分鐘後|proactive|schedule|remind|alarm|timer/i;
+  /提醒|排程|定時|鬧鐘|主動訊息|主動通知|閒置|叫醒|幾點叫|分鐘後|proactive|schedule|remind|alarm|timer/i;
 const SKILL_INTENT_PATTERN =
   /技能|\bskill\b|記住流程|\bsop\b|步驟|下次這樣做|照這個流程|工作流|標準流程|避坑/i;
 const CORE_ONLY_INTENT_PATTERN =
@@ -258,7 +239,6 @@ export function getToolDeclarationsForIntent(
   }
 
   const trimmed = userMessage.trim();
-  const wantsUpgrade = UPGRADE_INTENT_PATTERN.test(trimmed);
   const wantsPetCare = PET_CARE_INTENT_PATTERN.test(trimmed);
   const wantsProactive = PROACTIVE_INTENT_PATTERN.test(trimmed);
   const wantsSkillsIntent = SKILL_INTENT_PATTERN.test(trimmed);
@@ -266,17 +246,15 @@ export function getToolDeclarationsForIntent(
   const wantsCoreOnly = CORE_ONLY_INTENT_PATTERN.test(trimmed);
 
   // 無法明確分類時，安全回退掛載全部工具，避免漏判
-  if (!wantsUpgrade && !wantsPetCare && !wantsProactive && !wantsSkillsIntent && !wantsCoreOnly) {
+  if (!wantsPetCare && !wantsProactive && !wantsSkillsIntent && !wantsCoreOnly) {
     return allDeclarations;
   }
 
   return allDeclarations.filter((decl) => {
     if (ALWAYS_ON_CORE_TOOLS.has(decl.name)) return true;
-    if (UPGRADE_TOOL_NAMES.has(decl.name)) return wantsUpgrade;
     if (PET_CARE_TOOL_NAMES.has(decl.name)) return wantsPetCare;
     if (PROACTIVE_TOOL_NAMES.has(decl.name)) return wantsProactive;
     if (SKILL_TOOL_NAMES.has(decl.name)) return wantsSkills;
-    // 其他未分類的未來自訂插件預設保留，避免影響後續自我升級擴充
     return !SCOPED_TOOL_NAMES.has(decl.name);
   });
 }
@@ -292,7 +270,7 @@ export async function executeAgentTool(
   }
 ): Promise<Record<string, unknown>> {
   try {
-    const builtinResult = await executeBuiltinTool(name, args, ctx, SAFE_CUSTOM_PLUGINS);
+    const builtinResult = await executeBuiltinTool(name, args, ctx);
     if (builtinResult !== null) {
       return builtinResult;
     }

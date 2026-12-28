@@ -83,7 +83,7 @@ function resolveActivity(
   return '伸懶腰中，喺桌面四圍巡邏 🐾';
 }
 
-// 此函式由 Cloudflare Cron 每小時自動呼叫，亦可由 Self-Upgrade 修改規則
+// 此函式由 Cloudflare Cron 每小時自動呼叫
 export function computeNextLifecycleState(state: PetState, ctx: LifecycleContext): PetState {
   let energy = state.energy;
   let affection = state.affection;

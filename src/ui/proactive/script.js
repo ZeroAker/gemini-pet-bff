@@ -1,6 +1,5 @@
 // ==================== [PROACTIVE_MESSAGES] ====================
     var PROACTIVE_STORAGE_KEY = 'pet_proactive_store_v1';
-    var UPGRADE_TRACK_STORAGE_KEY = 'pet_upgrade_tracking_v1';
     var proactiveModalEl = document.getElementById('proactiveModal');
     var proactiveRuleListEl = document.getElementById('proactiveRuleList');
     var proactiveGlobalLabelEl = document.getElementById('proactiveGlobalLabel');
@@ -31,8 +30,6 @@
     var editingRuleId = null;
     var isGeneratingProactiveAi = false;
     var isCheckingDueRules = false;
-    var isCheckingUpgradeTrack = false;
-    var upgradeWatchTimer = null;
     var recentTriggeredProactiveKeys = {};
     var alarmAudioCtx = null;
     var alarmLoopTimer = null;
@@ -483,249 +480,6 @@
       }
     }
 
-    function loadUpgradeTrack() {
-      try {
-        var raw = localStorage.getItem(UPGRADE_TRACK_STORAGE_KEY);
-        if (!raw) {
-          return { tracking: false, lastStatus: 'idle', actionsUrl: '', prUrl: '', summary: '', startedAt: 0, reportedKeys: [] };
-        }
-        var parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object') {
-          return { tracking: false, lastStatus: 'idle', actionsUrl: '', prUrl: '', summary: '', startedAt: 0, reportedKeys: [] };
-        }
-        if (!Array.isArray(parsed.reportedKeys)) parsed.reportedKeys = [];
-        return parsed;
-      } catch (e) {
-        return { tracking: false, lastStatus: 'idle', actionsUrl: '', prUrl: '', summary: '', startedAt: 0, reportedKeys: [] };
-      }
-    }
-
-    function saveUpgradeTrack(track) {
-      if (Array.isArray(track.reportedKeys) && track.reportedKeys.length > 20) {
-        track.reportedKeys = track.reportedKeys.slice(-20);
-      }
-      localStorage.setItem(UPGRADE_TRACK_STORAGE_KEY, JSON.stringify(track));
-    }
-
-    function ensureUpgradeWatchTimer() {
-      var track = loadUpgradeTrack();
-      if (track.tracking && !upgradeWatchTimer) {
-        upgradeWatchTimer = setInterval(function () {
-          checkTrackedUpgradeProgress(false);
-        }, 12000);
-      } else if (!track.tracking && upgradeWatchTimer) {
-        clearInterval(upgradeWatchTimer);
-        upgradeWatchTimer = null;
-      }
-    }
-
-    function buildUpgradeKey(runId, actionsUrl, startedAt, verdictOrConclusion) {
-      var base = runId || actionsUrl || String(startedAt || 'latest');
-      return base + ':' + (verdictOrConclusion || 'completed');
-    }
-
-    function emitUpgradeProactiveReport(opts) {
-      var track = loadUpgradeTrack();
-      var verdict = opts.verdict || (opts.isSuccess ? 'success' : 'failure');
-      var reportKey = buildUpgradeKey(opts.runId, opts.actionsUrl, track.startedAt, verdict);
-      if (track.reportedKeys.indexOf(reportKey) >= 0) {
-        track.tracking = false;
-        saveUpgradeTrack(track);
-        ensureUpgradeWatchTimer();
-        return false;
-      }
-
-      track.tracking = false;
-      track.lastStatus = verdict === 'success' ? 'completed' : verdict;
-      track.reportedKeys.push(reportKey);
-      saveUpgradeTrack(track);
-      ensureUpgradeWatchTimer();
-      if (typeof window.refreshUpgradeStatusOnce === 'function') {
-        window.refreshUpgradeStatusOnce();
-      }
-
-      var nl = String.fromCharCode(10);
-      var isSuccess = Boolean(opts.isSuccess) && verdict === 'success';
-      var isRejected = verdict === 'rejected';
-      var titleText = isSuccess
-        ? '🎉 自我升級完成通知'
-        : (isRejected
-          ? '🚫 自我升級被拒絕通知'
-          : (verdict === 'cancelled'
-            ? '⚠️ 自我升級已取消通知'
-            : (verdict === 'timed_out' ? '⏱️ 自我升級逾時通知' : '❌ 自我升級失敗通知')));
-      var iconChar = isSuccess ? '🎉' : (isRejected ? '🚫' : (verdict === 'timed_out' ? '⏱️' : '❌'));
-      var lines = [];
-
-      if (isSuccess) {
-        lines.push('主人好消息！自我升級任務' + (opts.summary ? '「' + opts.summary + '」' : '') + '已通過 GitHub Actions 驗證（completed / success）並部署上線囉！✨');
-        if (opts.prUrl) lines.push('PR 連結：' + opts.prUrl);
-        if (opts.actionsUrl) lines.push('Actions 日誌：' + opts.actionsUrl);
-      } else {
-        if (isRejected) {
-          lines.push('主人注意：自我升級任務' + (opts.summary ? '「' + opts.summary + '」' : '') + '已被安全閘門拒絕（rejected），不可修改受保護的核心模組。');
-        } else {
-          lines.push('主人注意：自我升級任務' + (opts.summary ? '「' + opts.summary + '」' : '') + '未能成功（狀態：' + verdict + ' / 結論：' + (opts.conclusion || verdict) + '）。');
-        }
-        if (opts.failedSteps && opts.failedSteps.length > 0) {
-          lines.push('失敗步驟：' + opts.failedSteps.join('；'));
-        }
-        if (opts.annotations && opts.annotations.length > 0) {
-          lines.push('Annotations 摘要：' + opts.annotations.slice(0, 3).join(' | '));
-        }
-        if (opts.reason) {
-          lines.push((isRejected ? '拒絕原因：' : '失敗原因：') + opts.reason);
-        }
-        if (opts.actionsUrl) {
-          lines.push('Actions 連結：' + opts.actionsUrl);
-        }
-      }
-
-      var fullMsg = lines.join(nl);
-      activeBubbleRule = { title: titleText, message: fullMsg };
-      proactiveBubbleIconEl.textContent = iconChar;
-      proactiveBubbleTitleEl.textContent = titleText;
-      proactiveBubbleTextEl.textContent = fullMsg;
-      proactiveBubbleEl.classList.add('show');
-      setPetMood(isSuccess ? 'happy' : 'caring');
-      triggerAvatarBounce();
-      trySendSystemNotification(titleText, fullMsg);
-
-      var nowTs = Date.now();
-      var metaLabel = '主動回報 · 自我升級' + (isSuccess ? '成功' : (isRejected ? '被拒絕' : '失敗'));
-      var log = loadLocalLog();
-      log.push({ role: 'bot', text: fullMsg, meta: metaLabel, time: nowTs });
-      saveLocalLog(log);
-      renderMessage('bot', fullMsg, metaLabel, nowTs);
-      return true;
-    }
-
-    window.onSelfUpgradeTriggered = function (promptText) {
-      var track = loadUpgradeTrack();
-      track.tracking = true;
-      track.lastStatus = 'running';
-      track.actionsUrl = '';
-      track.prUrl = '';
-      track.summary = (promptText || '').trim().slice(0, 40);
-      track.startedAt = Date.now();
-      saveUpgradeTrack(track);
-      ensureUpgradeWatchTimer();
-      if (typeof window.notifyUpgradeStartedUI === 'function') {
-        window.notifyUpgradeStartedUI();
-      }
-      setTimeout(function () {
-        checkTrackedUpgradeProgress(true);
-      }, 4500);
-    };
-
-    window.syncUpgradeTrackingFromStatus = function (st) {
-      if (!st || typeof st !== 'object' || st.status === 'idle') return;
-      var track = loadUpgradeTrack();
-      if (st.actions_url) track.actionsUrl = st.actions_url;
-      if (st.pr_url) track.prUrl = st.pr_url;
-      if (st.summary && !track.summary) track.summary = st.summary;
-      var s = String(st.status || '').toLowerCase();
-      if (s === 'running' || s === 'in_progress' || s === 'queued' || s === 'waiting' || s === 'pending' || s === 'pr_created') {
-        var parsed = parseGitHubRunTarget(track.actionsUrl);
-        var doneKeys = ['success', 'failure', 'rejected', 'cancelled', 'timed_out'];
-        var alreadyDone = doneKeys.some(function (k) {
-          return track.reportedKeys.indexOf(buildUpgradeKey(parsed.runId, track.actionsUrl, track.startedAt, k)) >= 0;
-        });
-        if (!alreadyDone) {
-          track.tracking = true;
-          track.lastStatus = st.status;
-          if (!track.startedAt) track.startedAt = Date.now();
-        }
-      }
-      saveUpgradeTrack(track);
-      ensureUpgradeWatchTimer();
-    };
-
-    async function checkTrackedUpgradeProgress(forceCheck) {
-      var cfg = getConfig();
-      if (!cfg.token || isCheckingUpgradeTrack) return false;
-      var track = loadUpgradeTrack();
-      if (!track.tracking && !forceCheck) {
-        return false;
-      }
-      isCheckingUpgradeTrack = true;
-      try {
-        var res = await fetch('/v1/pet/upgrade/status?uid=' + encodeURIComponent(cfg.uid), {
-          headers: { 'Authorization': 'Bearer ' + cfg.token }
-        });
-        if (!res.ok) return false;
-        var st = await res.json();
-        if (!st || st.status === 'idle') return false;
-
-        track = loadUpgradeTrack();
-        if (st.actions_url) track.actionsUrl = st.actions_url;
-        if (st.pr_url) track.prUrl = st.pr_url;
-        if (st.summary && !track.summary) track.summary = st.summary;
-
-        var s = String(st.status || '').toLowerCase();
-        if (s === 'running' || s === 'in_progress' || s === 'queued' || s === 'waiting' || s === 'pending' || s === 'pr_created') {
-          var activeParsed = parseGitHubRunTarget(track.actionsUrl);
-          var terminalKeys = ['success', 'failure', 'rejected', 'cancelled', 'timed_out'];
-          var hasReported = terminalKeys.some(function (k) {
-            return track.reportedKeys.indexOf(buildUpgradeKey(activeParsed.runId, track.actionsUrl, track.startedAt, k)) >= 0;
-          });
-          if (!hasReported) {
-            track.tracking = true;
-            track.lastStatus = st.status;
-            if (!track.startedAt) track.startedAt = Date.now();
-            saveUpgradeTrack(track);
-            ensureUpgradeWatchTimer();
-          }
-        }
-
-        if (!track.tracking) return false;
-
-        var rawGhInfo = track.actionsUrl ? await window.fetchGitHubRunSummaryCached(track.actionsUrl, Boolean(forceCheck)) : null;
-        var validGh = getValidGhForState(st, rawGhInfo);
-        var v = resolveUpgradeVerdict(st, validGh);
-
-        if (v.isActive) {
-          if (validGh && validGh.status && validGh.status !== 'completed') {
-            track.lastStatus = validGh.status;
-            saveUpgradeTrack(track);
-          }
-          return false;
-        }
-
-        var reasonText = '';
-        if (!v.isSuccess) {
-          if (st.error) {
-            reasonText = st.error;
-          } else if (validGh && Array.isArray(validGh.annotations) && validGh.annotations.length > 0) {
-            reasonText = validGh.annotations[0];
-          } else if (st.is_stale && v.verdict === 'timed_out') {
-            reasonText = '升級任務超過 20 分鐘無心跳更新';
-          } else if (Array.isArray(st.logs) && st.logs.length > 0 && s !== 'running') {
-            reasonText = st.logs[st.logs.length - 1];
-          } else if (st.step && s !== 'running') {
-            reasonText = '停在步驟：' + st.step;
-          }
-        }
-
-        return emitUpgradeProactiveReport({
-          verdict: v.verdict,
-          isSuccess: v.isSuccess,
-          runId: (validGh && validGh.id) || parseGitHubRunTarget(track.actionsUrl).runId || '',
-          conclusion: v.conclusion || v.verdict,
-          actionsUrl: (validGh && validGh.htmlUrl) || track.actionsUrl,
-          prUrl: track.prUrl,
-          summary: st.summary || track.summary || (validGh && validGh.displayTitle) || '',
-          failedSteps: (validGh && validGh.failedSteps) || [],
-          annotations: (validGh && validGh.annotations) || [],
-          reason: reasonText
-        });
-      } catch (e) {
-        return false;
-      } finally {
-        isCheckingUpgradeTrack = false;
-      }
-    }
-
     function formatScheduleBadge(rule) {
       if (rule.scheduleType === 'once') {
         return '⏰ 單次 ' + (rule.date ? rule.date + ' ' : '') + (rule.time || '09:00');
@@ -764,9 +518,7 @@
         }
       }
       var idleMin = Math.floor((Date.now() - lastUserActivityAt) / 60000);
-      var track = loadUpgradeTrack();
-      var trackLabel = track.tracking ? ' ｜ 🔄 自我升級追蹤中' : '';
-      proactiveIdleInfoEl.textContent = '目前閒置約 ' + idleMin + ' 分鐘 ｜ 共 ' + store.rules.length + ' 筆排程' + trackLabel;
+      proactiveIdleInfoEl.textContent = '目前閒置約 ' + idleMin + ' 分鐘 ｜ 共 ' + store.rules.length + ' 筆排程';
       proactiveRuleListEl.innerHTML = '';
 
       if (store.rules.length === 0) {
@@ -1095,7 +847,6 @@
     }
 
     async function checkDueProactiveRules(forceTriggerFirst) {
-      checkTrackedUpgradeProgress(Boolean(forceTriggerFirst));
       if (isCheckingDueRules && !forceTriggerFirst) return false;
       if (isGeneratingProactiveAi && !forceTriggerFirst) return false;
       isCheckingDueRules = true;
@@ -1432,11 +1183,7 @@
     window.addEventListener('pointerdown', unlockAlarmAudio, { passive: true });
     window.addEventListener('keydown', unlockAlarmAudio, { passive: true });
     window.addEventListener('pointerdown', markUserActivity);
-    ensureUpgradeWatchTimer();
     fetchProactiveFromCloud(true);
-    setTimeout(function () {
-      checkTrackedUpgradeProgress(true);
-    }, 2500);
     setInterval(function () {
       checkDueProactiveRules(false);
     }, 30000);

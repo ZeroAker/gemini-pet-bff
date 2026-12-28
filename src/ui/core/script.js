@@ -959,7 +959,6 @@
     var MODEL_SLOT_DOM = {
       balanced: { select: document.getElementById('modelBalancedSelect'), custom: document.getElementById('modelBalancedCustom') },
       deep: { select: document.getElementById('modelDeepSelect'), custom: document.getElementById('modelDeepCustom') },
-      upgrader: { select: document.getElementById('modelUpgraderSelect'), custom: document.getElementById('modelUpgraderCustom') },
       fast: { select: document.getElementById('modelFastSelect'), custom: document.getElementById('modelFastCustom') },
       dreamer: { select: document.getElementById('modelDreamerSelect'), custom: document.getElementById('modelDreamerCustom') }
     };
@@ -975,7 +974,6 @@
         fast: 'gemini-3.5-flash-lite',
         balanced: 'gemini-helium',
         deep: 'gemini-4-neon',
-        upgrader: 'gemini-4-neon',
         dreamer: 'gemini-helium'
       },
       overrides: {},
@@ -997,7 +995,7 @@
     function updateModelConfigBadge(overrides) {
       if (!modelConfigBadgeEl) return;
       var count = 0;
-      ['fast', 'balanced', 'deep', 'upgrader', 'dreamer'].forEach(function (k) {
+      ['fast', 'balanced', 'deep', 'dreamer'].forEach(function (k) {
         if (overrides && overrides[k]) count += 1;
       });
       modelConfigBadgeEl.textContent = count > 0 ? '已自訂 ' + count + ' 項' : '預設';
@@ -1006,7 +1004,7 @@
     function renderModelSlotOptions(defaults, overrides, presets) {
       var list = Array.isArray(presets) && presets.length > 0 ? presets : modelConfigState.presets;
       var presetIds = list.map(function (p) { return p.id; });
-      ['balanced', 'deep', 'upgrader', 'fast', 'dreamer'].forEach(function (slot) {
+      ['balanced', 'deep', 'fast', 'dreamer'].forEach(function (slot) {
         var pair = MODEL_SLOT_DOM[slot];
         if (!pair || !pair.select || !pair.custom) return;
         var defId = (defaults && defaults[slot]) || modelConfigState.defaults[slot];
@@ -1049,7 +1047,7 @@
 
     function collectModelOverridesFromUI() {
       var out = {};
-      ['balanced', 'deep', 'upgrader', 'fast', 'dreamer'].forEach(function (slot) {
+      ['balanced', 'deep', 'fast', 'dreamer'].forEach(function (slot) {
         var pair = MODEL_SLOT_DOM[slot];
         if (!pair || !pair.select) return;
         var v = pair.select.value;
@@ -1066,14 +1064,14 @@
     function collectSelectedModelIdsForProbe() {
       var overrides = collectModelOverridesFromUI();
       var ids = [];
-      ['balanced', 'deep', 'upgrader', 'fast', 'dreamer'].forEach(function (slot) {
+      ['balanced', 'deep', 'fast', 'dreamer'].forEach(function (slot) {
         var id = overrides[slot] || (modelConfigState.defaults && modelConfigState.defaults[slot]) || '';
         if (id && ids.indexOf(id) < 0) ids.push(id);
       });
       return ids;
     }
 
-    ['balanced', 'deep', 'upgrader', 'fast', 'dreamer'].forEach(function (slot) {
+    ['balanced', 'deep', 'fast', 'dreamer'].forEach(function (slot) {
       var pair = MODEL_SLOT_DOM[slot];
       if (!pair || !pair.select || !pair.custom) return;
       pair.select.addEventListener('change', function () {
@@ -1117,7 +1115,7 @@
         modelConfigLoaded = true;
         var eff = data.effective || modelConfigState.defaults;
         setModelStatusText(
-          '目前生效：主力 ' + eff.balanced + ' ｜ 深度 ' + eff.deep + ' ｜ 升級 ' + eff.upgrader,
+          '目前生效：主力 ' + eff.balanced + ' ｜ 深度 ' + eff.deep,
           'ok'
         );
       } catch (e) {
@@ -1155,7 +1153,7 @@
         modelConfigDirty = false;
         var eff = data.effective || modelConfigState.defaults;
         setModelStatusText(
-          '✅ 已儲存生效：主力 ' + eff.balanced + ' ｜ 深度 ' + eff.deep + ' ｜ 升級 ' + eff.upgrader,
+          '✅ 已儲存生效：主力 ' + eff.balanced + ' ｜ 深度 ' + eff.deep,
           'ok'
         );
       } catch (e) {
@@ -1306,9 +1304,6 @@
       }
       lastSyncedActiveAt = '';
       modalEl.classList.remove('open');
-      if (typeof window.refreshUpgradeStatusOnce === 'function') {
-        window.refreshUpgradeStatusOnce();
-      }
       if (typeof window.syncPetStateFromServer === 'function') {
         window.syncPetStateFromServer(true);
       }
@@ -2185,14 +2180,6 @@
         if (data.meta && data.meta.model_used) metaParts.push(data.meta.model_used);
         if (data.meta && data.meta.tools_used && data.meta.tools_used.length > 0) {
           metaParts.push('工具: ' + data.meta.tools_used.join(', '));
-          if (data.meta.tools_used.indexOf('request_self_upgrade') >= 0) {
-            if (typeof window.onSelfUpgradeTriggered === 'function') {
-              window.onSelfUpgradeTriggered(text);
-            }
-            window.dispatchEvent(new CustomEvent('pet:upgrade-triggered', {
-              detail: { promptText: text, startedAt: Date.now() }
-            }));
-          }
           if (data.meta.tools_used.indexOf('manage_proactive_messages') >= 0) {
             if (typeof window.refreshProactiveScheduleFromCloud === 'function') {
               window.refreshProactiveScheduleFromCloud(true);

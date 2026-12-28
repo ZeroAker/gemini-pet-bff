@@ -5,7 +5,6 @@ export const DEFAULT_FALLBACK_MODELS: EffectiveModelConfig = {
   fast: 'gemini-3.5-flash-lite',
   balanced: 'gemini-helium',
   deep: 'gemini-4-neon',
-  upgrader: 'gemini-4-neon',
   dreamer: 'gemini-helium',
 };
 
@@ -63,7 +62,7 @@ export function sanitizeModelConfigOverrides(raw: unknown): ModelConfigOverrides
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const src = raw as Record<string, unknown>;
   const out: ModelConfigOverrides = {};
-  const keys: ModelSlotKey[] = ['fast', 'balanced', 'deep', 'upgrader', 'dreamer'];
+  const keys: ModelSlotKey[] = ['fast', 'balanced', 'deep', 'dreamer'];
   for (const key of keys) {
     const clean = sanitizeModelId(src[key]);
     if (clean) {
@@ -108,7 +107,6 @@ export function getDefaultModelConfig(env: Env): EffectiveModelConfig {
     fast: (env.MODEL_FAST || DEFAULT_FALLBACK_MODELS.fast).trim(),
     balanced: (env.MODEL_BALANCED || DEFAULT_FALLBACK_MODELS.balanced).trim(),
     deep: (env.MODEL_DEEP || DEFAULT_FALLBACK_MODELS.deep).trim(),
-    upgrader: (env.MODEL_UPGRADER || DEFAULT_FALLBACK_MODELS.upgrader).trim(),
     dreamer: (env.MODEL_DREAMER || DEFAULT_FALLBACK_MODELS.dreamer).trim(),
   };
 }
@@ -123,7 +121,6 @@ export function mergeEffectiveModelConfig(
     fast: sanitizeModelId(overrides.fast) || defaults.fast,
     balanced: sanitizeModelId(overrides.balanced) || defaults.balanced,
     deep: sanitizeModelId(overrides.deep) || defaults.deep,
-    upgrader: sanitizeModelId(overrides.upgrader) || defaults.upgrader,
     dreamer: sanitizeModelId(overrides.dreamer) || defaults.dreamer,
   };
 }
@@ -138,7 +135,6 @@ export function applyModelOverridesToEnv(
     MODEL_FAST: effective.fast,
     MODEL_BALANCED: effective.balanced,
     MODEL_DEEP: effective.deep,
-    MODEL_UPGRADER: effective.upgrader,
     MODEL_DREAMER: effective.dreamer,
   };
 }

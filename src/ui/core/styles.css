@@ -1511,9 +1511,7 @@
     body.mode-desktop .avatar-comic-bubble,
     body.mode-desktop .avatar-comic-bubble-content,
     body.mode-desktop .comic-bubble,
-    body.mode-desktop .pet-comic-bubble,
-    body.mode-desktop #upgradeBar,
-    body.mode-desktop #titleProgressSlot {
+    body.mode-desktop .pet-comic-bubble {
       -webkit-app-region: no-drag;
     }
     body.mode-desktop #petStage {

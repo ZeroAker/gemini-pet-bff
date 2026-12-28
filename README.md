@@ -1,8 +1,8 @@
 # 🐱 Gemini Pet BFF (`gemini-pet-bff`)
 
-一個建構於 **Cloudflare Workers + TypeScript (Hono) + Vertex AI Gemini + Upstash Redis + Mem0 + GitHub Actions** 的跨裝置 AI Agent 桌寵後端與 PWA 介面。
+一個建構於 **Cloudflare Workers + TypeScript (Hono) + Vertex AI Gemini + Upstash Redis + Mem0** 的跨裝置 AI Agent 桌寵後端與 PWA 介面。
 
-支援 **PC / Android 無縫同步記憶與狀態**、**動態複雜度模型路由**、**每小時生理時鐘演化**、**深夜發夢記憶整理與性格成長**、**遊戲視覺認知雲端輔助（Stage A 自動框選／角色與多 Boss 辨識 + Stage B Teacher 標註蒸餾）**，以及**受安全沙盒保護的多步驟自主升級（Self-Upgrade）系統**。
+支援 **PC / Android 無縫同步記憶與狀態**、**動態複雜度模型路由**、**每小時生理時鐘演化**、**深夜發夢記憶整理與性格成長**，以及**遊戲視覺認知雲端輔助（Stage A 自動框選／角色與多 Boss 辨識 + Stage B Teacher 標註蒸餾）**。
 
 > 本倉庫僅保留需 `wrangler deploy` 部署至雲端的 Cloudflare Workers 與 PWA 程式碼；Electron 桌面端、本機 GPU Vision Sidecar 與 WoW Bridge 插件統一維護於 `gemini-pet-desktop`。
 
@@ -14,7 +14,7 @@
 - **三級自動模型切換（支援於設定面板動態覆寫）**：根據訊息複雜度與意圖自動分派模型，並內建跨世代參數相容與自動降級備援鏈：
   - `simple`（路由器 / 網頁搜尋 / 主動關懷）：`gemini-3.5-flash-lite` → `gemini-helium` (`MINIMAL`) → `gemini-4-hydrogen`
   - `medium`（日常對話 / 工具呼叫 / 桌面反應 / 遊戲視覺）：`gemini-helium` → `gemini-4-hydrogen` → `gemini-3.5-flash-lite`
-  - `complex`（深度分析 / Self-Upgrade 修復）：`gemini-4-neon` → `gemini-helium` → `gemini-4-hydrogen` → `gemini-3.5-flash-lite`
+  - `complex`（深度分析）：`gemini-4-neon` → `gemini-helium` → `gemini-4-hydrogen` → `gemini-3.5-flash-lite`
 - **多輪 Function Calling（最多 4 輪）**：完整保留 Gemini 3 / 4 工具呼叫所需的 `thoughtSignature`，並支援桌面端本機動作中斷續傳（`/v1/pet/interact/resume`）。
 - **工具宣告與執行解耦**：`src/tools.ts` 專責工具 Schema 宣告與按意圖動態掛載，內建核心工具實作獨立於 `src/tools/builtin-handlers.ts`，自訂插件則由 `src/plugins/registry.ts` 統一註冊。
 
@@ -40,24 +40,13 @@
 - 依香港時區區分**平日與週末作息**（深夜睡眠回血、週末賴床、上班打氣、放工關懷）。
 - 追蹤**無聊度（`boredom`）**（無互動每小時 +8，互動即歸零）與即時廣東話小動作（`activity`），超過 24 小時未互動會觸發想念狀態。
 
-### 4. 安全沙盒化多步自主升級（Agentic Self-Upgrade）
-- 當使用者透過對話要求新增／修改／刪除功能或調整 PWA 介面時，Worker 於 1 秒內派發 `workflow_dispatch` 至 GitHub Actions（`self-upgrade-runner.yml`），徹底避開 Serverless 逾時限制。
-- **20 輪自主工程師 Agent（`scripts/self-upgrade.mjs`）**：
-  - 內建 `list_files`、`read_file`、`search_in_file`、`write_file`、`patch_file`、`delete_file`、`run_checks`、`finish_upgrade`、`reject_upgrade` 工具，並具備舊輪次長輸出自動摺疊（Context Pruning）機制。
-  - 使用 `node:https` 原生 SSE 串流搭配 **5 分鐘 Idle Watchdog**、逾時自動原地重試，與 **20 秒 Redis 即時心跳**同步給 PWA 進度面板。
-- **多層核心保護防線**：
-  - **白名單隔離**：僅允許修改 `src/plugins/*.ts`、`src/ui.ts` 與 `src/ui/**`（包含各功能子資料夾下的 `.ts`、`.html`、`.css`、`.js`）；核心架構檔案僅供唯讀參考。
-  - **核心不可破壞**：嚴禁刪除 `src/plugins/registry.ts`、`src/plugins/lifecycle.ts`、`src/plugins/stickers.ts`、`src/ui.ts`、`src/ui/ui-module-types.ts`、`src/ui/ui-events.ts` 與 `src/ui/core/desktop-adapter.js`，禁止覆寫核心保留工具名稱與使用 `eval` / `new Function`。
-  - **自動驗證閘門**：合併前強制通過跨檔 VM 沙盒 UI 契約檢查、所有內嵌 `<script>` 語法驗證與全專案 `npx tsc --noEmit`，通過後自動建分支、開 PR 並 Squash Merge 觸發 Cloudflare 部署。
-
-### 5. 模組化 PWA 與桌面端適配介面
+### 4. 模組化 PWA 與桌面端適配介面
 - 採用**按功能垂直拆分的子資料夾架構（`src/ui/<module>/`）**：每個功能模組獨立一個子資料夾（內含原生 `.html`、`.css`、`script.js` 與組裝定義檔 `service.ts`），透過 `src/ui/ui-module-types.ts` 定義統一插槽介面、`src/ui/ui-events.ts` 定義跨模組 `CustomEvent` 事件匯流排合約，最後由 `src/ui.ts` 匯總組裝輸出於根路由 `/`。
-- 內建五大功能模組資料夾 + 桌面端橋接層：
+- 內建四大功能模組資料夾 + 桌面端橋接層：
   1. **`src/ui/core/`（核心骨架、聊天與桌面橋接）**：全域與動態主題樣式、頂部狀態列、聊天視窗、快捷互動列、貼圖抽屜、連線設定彈窗，以及專責 Electron IPC 整合的 `desktop-adapter.js`（透明懸浮氣泡、螢幕視覺設定、背景雲端任務中繼、WhatsApp 與本機動作）。
-  2. **`src/ui/upgrade/`（🪵 Log Cabin 升級日誌面板）**：即時輪詢進度條、步驟日誌、PR 與 GitHub Actions 雙源狀態校準。
-  3. **`src/ui/proactive/`（🔔 主動關懷排程面板）**：每日／固定間隔／閒置提醒規則、AI 隨機生成句子開關、主動關懷氣泡與升級完成通知。
-  4. **`src/ui/care-game/`（🎮 餵食與互動小遊戲）**：香烤小魚乾／草莓蛋糕／星光特調咖啡餵食、猜拳大作戰、10 秒點擊接愛心挑戰。
-  5. **`src/ui/diary-persona/`（📖 日記與性格演化面板）**：時間軸日記本、四軸性格條、共同梗標籤、對主人的印象、一鍵還原性格與手動「立即發夢」。
+  2. **`src/ui/proactive/`（🔔 主動關懷排程面板）**：每日／單次鬧鐘／固定間隔／閒置提醒規則、AI 隨機生成句子開關與主動關懷氣泡。
+  3. **`src/ui/care-game/`（🎮 餵食與互動小遊戲）**：香烤小魚乾／草莓蛋糕／星光特調咖啡餵食、猜拳大作戰、10 秒點擊接愛心挑戰。
+  4. **`src/ui/diary-persona/`（📖 日記與性格演化面板）**：時間軸日記本、四軸性格條、共同梗標籤、對主人的印象、一鍵還原性格與手動「立即發夢」。
 
 ---
 
@@ -76,7 +65,6 @@
 | `/v1/pet/state` / `/v1/pet/lifecycle/tick` | `GET` / `POST` | 讀取狀態或觸發每小時生理時鐘更新 |
 | `/v1/pet/dream/trigger` / `/v1/pet/diaries` / `/v1/pet/persona` | `POST` / `GET` | 手動發夢、查詢日記本與性格演化（含回滾） |
 | `/v1/pet/proactive` / `/v1/pet/proactive/claim` | `GET` / `POST` / `PUT` | 主動關懷排程管理與去重認領 |
-| `/v1/pet/upgrade/status` | `GET` | 查詢自主升級進度與心跳日誌 |
 
 ---
 
@@ -86,11 +74,9 @@
 gemini-pet-bff/
 ├── .github/
 │   └── workflows/
-│       ├── nightly-dream.yml            # 每日 03:00 HKT 發夢記憶整理與性格演化排程
-│       └── self-upgrade-runner.yml      # Agentic 自主升級遠端執行環境（含 concurrency 鎖）
+│       └── nightly-dream.yml            # 每日 03:00 HKT 發夢記憶整理與性格演化備援排程
 ├── scripts/
-│   ├── nightly-dream.mjs                # 深宵反思、日記生成、性格微調與 Mem0 精煉腳本
-│   └── self-upgrade.mjs                 # 20 輪多步自主寫碼、沙盒檢查、PR 與自動合併引擎
+│   └── nightly-dream.mjs                # 深宵反思、日記生成、性格微調與 Mem0 精煉腳本
 ├── src/
 │   ├── index.ts                         # Hono 路由掛載入口與 Cloudflare Cron Handler
 │   ├── middleware/
@@ -106,9 +92,8 @@ gemini-pet-bff/
 │   │   └── web-search.service.ts        # WebSearchService：聯網搜尋與即時資訊查詢
 │   ├── tools.ts                         # 工具 Schema 宣告、按意圖動態掛載與統一派發器
 │   ├── tools/
-│   │   └── builtin-handlers.ts          # 內建核心工具（時間、待辦、網頁、自我升級、Skills）實作
+│   │   └── builtin-handlers.ts          # 內建核心工具（時間、待辦、網頁搜尋／讀取、Skills）實作
 │   ├── dream.ts                         # 深夜發夢引擎（日記生成、性格微調與 Mem0 精煉）
-│   ├── upgrader.ts                      # 自我升級任務派發器與核心保護工具清單
 │   ├── types.ts                         # 全專案 TypeScript Strict 核心型別定義
 │   ├── types/
 │   │   └── electron-pet.d.ts            # Electron 桌面端 window.electronPet 橋接型別合約
@@ -118,17 +103,16 @@ gemini-pet-bff/
 │   │   ├── ui-module-types.ts           # UI 功能模組共用插槽介面定義（核心受保護）
 │   │   ├── ui-events.ts                 # UI 跨模組 CustomEvent 事件名稱與 Payload 合約（核心受保護）
 │   │   ├── core/                        # 核心骨架、聊天、貼圖、設定與 desktop-adapter.js
-│   │   ├── upgrade/                     # 頂部進度條與 Log Cabin 升級日誌面板
 │   │   ├── proactive/                   # 主動關懷氣泡與排程管理面板
 │   │   ├── care-game/                   # 點心餵食、猜拳與 10 秒接愛心小遊戲
 │   │   └── diary-persona/               # 桌寵日記時間軸與四軸性格演化面板
-│   └── plugins/                         # 可由自我升級維護的後端插件沙盒
+│   └── plugins/                         # 後端擴充插件
 │       ├── registry.ts                  # 插件註冊表（禁止刪除）
 │       ├── lifecycle.ts                 # 每小時生理時鐘作息與無聊度規則（禁止刪除）
 │       ├── stickers.ts                  # 貼圖註冊表與提示目錄（禁止刪除）
-│       ├── github-actions-upgrade-status.ts
 │       ├── proactive-messages.ts
-│       └── pet-care-game.ts
+│       ├── pet-care-game.ts
+│       └── weather.ts
 ├── public/stickers/                     # 桌寵貼圖靜態資產
 ├── package.json
 ├── tsconfig.json

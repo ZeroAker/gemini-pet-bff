@@ -1143,9 +1143,6 @@ app.put('/v1/pet/models/config', async (c) => {
       ? { balanced: cleanOverrides.balanced }
       : {}),
     ...(cleanOverrides.deep && cleanOverrides.deep !== defaults.deep ? { deep: cleanOverrides.deep } : {}),
-    ...(cleanOverrides.upgrader && cleanOverrides.upgrader !== defaults.upgrader
-      ? { upgrader: cleanOverrides.upgrader }
-      : {}),
     ...(cleanOverrides.dreamer && cleanOverrides.dreamer !== defaults.dreamer
       ? { dreamer: cleanOverrides.dreamer }
       : {}),
@@ -1195,25 +1192,6 @@ app.post('/v1/pet/models/probe', async (c) => {
       500
     );
   }
-});
-
-app.get('/v1/pet/upgrade/status', async (c) => {
-  const userId = c.req.query('uid') || 'zero_main';
-  const stateSvc = new StateService(c.env.UPSTASH_REDIS_REST_URL, c.env.UPSTASH_REDIS_REST_TOKEN);
-  const status = await stateSvc.getUpgradeStatus(userId);
-
-  if (!status) {
-    return c.json({ status: 'idle', logs: [] });
-  }
-
-  const ageMs = Date.now() - Date.parse(status.updated_at);
-  const isStale = status.status === 'running' && ageMs > 1_200_000;
-
-  return c.json({
-    ...status,
-    elapsed_sec: status.started_at ? Math.floor((Date.now() - Date.parse(status.started_at)) / 1000) : 0,
-    is_stale: isStale,
-  });
 });
 
 app.get('/v1/pet/proactive', async (c) => {

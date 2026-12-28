@@ -267,8 +267,8 @@ export class GeminiService {
       return { tier: 'simple', needsTools: false, reason: '純貼圖日常鬥圖互動' };
     }
 
-    if (/升級|upgrade|新增功能|加一個|修改功能|刪除功能|移除功能|插件|進度|介面|ui|外觀|配色|主題|排版|按鈕|畫面|技能|\bskill\b|記住流程|\bsop\b|步驟|下次這樣做|https?:\/\//i.test(trimmed)) {
-      return { tier: 'medium', needsTools: true, reason: '偵測到自我升級、技能管理、UI 調整或工具指令' };
+    if (/技能|\bskill\b|記住流程|\bsop\b|步驟|下次這樣做|https?:\/\//i.test(trimmed)) {
+      return { tier: 'medium', needsTools: true, reason: '偵測到技能管理或網頁工具指令' };
     }
 
     if (
@@ -380,7 +380,6 @@ export class GeminiService {
     customModels?: string[]
   ): Promise<Array<{ model: string; ok: boolean; status: number; latency_ms: number; detail?: string }>> {
     if (!this.apiKey) throw new Error('找不到環境變數 GOOGLE_CLOUD_API_KEY');
-    const upgrader = (this.env.MODEL_UPGRADER || 'gemini-4-neon').trim();
     const dreamer = (this.env.MODEL_DREAMER || 'gemini-helium').trim();
     const allModels =
       Array.isArray(customModels) && customModels.length > 0
@@ -390,7 +389,6 @@ export class GeminiService {
               ...this.models.simple,
               ...this.models.medium,
               ...this.models.complex,
-              upgrader,
               dreamer,
             ])
           );
@@ -541,7 +539,7 @@ export class GeminiService {
       activeCantoneseRule,
       chatExtraStyleLine,
       lengthGuideline,
-      '【工具與能力規則】你具備自我升級與多工具能力：行為規則、SOP 或固定格式優先用 skill_manage 儲存為技能；只有需要修改專案程式碼、擴充後端服務／插件或修改 PWA 前端 UI 時才呼叫 request_self_upgrade；查升級進度或已安裝插件用 check_upgrade_status。',
+      '【工具與能力規則】行為規則、SOP 或固定格式優先用 skill_manage 儲存為技能；遇到即時外部資訊請用 web_search 查證。',
       '遇到即時新聞、天氣、股價／匯率、最新軟體或遊戲版本更新、攻略或不確定的外部事實時，請主動呼叫 web_search 上網查證，切勿憑舊記憶臆測；使用 web_search 後請用自然廣東話整理重點，並在回覆末尾附上 1–3 個精簡 Markdown 來源連結（格式 `[來源標題](https://...)`，僅使用工具回傳的真實網址，不可編造連結）。',
       '遇到與已存技能相關的任務時，先呼叫 skill_view 讀取完整步驟再執行；完成複雜任務或被主人糾正流程後，可主動提議或透過 skill_manage 建立/修補技能。',
       '當主人要求新增、查詢、開關或刪除鬧鐘／提醒／定時排程時，請使用 manage_proactive_messages：單次鬧鐘／提醒請設 schedule_type="once"（可用 delay_minutes、datetime 或 date+time，觸發一次後會自動完成並停用）；每日固定排程請設 schedule_type="daily"。',

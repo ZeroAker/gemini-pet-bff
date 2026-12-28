@@ -1,7 +1,6 @@
 import type { StateService } from '../services';
 import { WebSearchService, type SearchFreshness } from '../services/web-search.service';
-import type { Env, PluginTool } from '../types';
-import { SelfUpgradeService } from '../upgrader';
+import type { Env } from '../types';
 
 const FETCH_WEBPAGE_TIMEOUT_MS = 8_000;
 
@@ -42,8 +41,7 @@ export interface BuiltinToolContext {
 export async function executeBuiltinTool(
   name: string,
   args: Record<string, unknown>,
-  ctx: BuiltinToolContext,
-  installedPlugins: PluginTool[]
+  ctx: BuiltinToolContext
 ): Promise<Record<string, unknown> | null> {
   if (name === 'get_current_time') {
     const formatted = new Intl.DateTimeFormat('zh-HK', {
@@ -181,25 +179,6 @@ export async function executeBuiltinTool(
     } finally {
       clearTimeout(timer);
     }
-  }
-
-  if (name === 'request_self_upgrade') {
-    const instruction = String(args.instruction || '').trim();
-    if (!instruction) return { error: '請提供具體的升級需求說明' };
-
-    const upgrader = new SelfUpgradeService(ctx.env);
-    return await upgrader.dispatchUpgradeJob(ctx.userId, instruction, ctx.stateSvc);
-  }
-
-  if (name === 'check_upgrade_status') {
-    const latest = await ctx.stateSvc.getUpgradeStatus(ctx.userId);
-    return {
-      latest_upgrade: latest || '尚無升級紀錄',
-      installed_custom_plugins: installedPlugins.map((p) => ({
-        name: p.declaration.name,
-        description: p.declaration.description,
-      })),
-    };
   }
 
   if (name === 'skill_view') {

@@ -3,11 +3,9 @@ import { moduleCore } from './ui/core/service';
 import { moduleDiaryPersona } from './ui/diary-persona/service';
 import { moduleProactive } from './ui/proactive/service';
 import type { UiFeatureModule } from './ui/ui-module-types';
-import { moduleUpgrade } from './ui/upgrade/service';
 
 const FEATURE_MODULES: UiFeatureModule[] = [
   moduleCore,
-  moduleUpgrade,
   moduleProactive,
   moduleCareGame,
   moduleDiaryPersona,

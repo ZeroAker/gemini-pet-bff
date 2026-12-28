@@ -11,7 +11,6 @@ import type {
   ScreenReactionRecord,
   TodoItem,
   TopicLedgerEntry,
-  UpgradeStatus,
   WhatsAppAlert,
 } from '../types';
 import { sanitizeModelConfigOverrides } from './model-config.service';
@@ -157,15 +156,6 @@ export class StateService {
       updatedAt: new Date().toISOString(),
     };
     await this.command(['SET', `pet_care:${userId}`, JSON.stringify(trimmed)]);
-  }
-
-  async getUpgradeStatus(userId: string): Promise<UpgradeStatus | null> {
-    const raw = await this.command<string | null>(['GET', `upgrade:${userId}`]);
-    return raw ? (JSON.parse(raw) as UpgradeStatus) : null;
-  }
-
-  async saveUpgradeStatus(userId: string, status: UpgradeStatus): Promise<void> {
-    await this.command(['SET', `upgrade:${userId}`, JSON.stringify(status)]);
   }
 
   async appendDreamInbox(userId: string, items: DreamInboxItem[]): Promise<void> {
@@ -686,7 +676,7 @@ export class StateService {
   ): Promise<ModelConfigOverrides> {
     const clean = sanitizeModelConfigOverrides(overrides);
     const hasAnyOverride = Boolean(
-      clean.fast || clean.balanced || clean.deep || clean.upgrader || clean.dreamer
+      clean.fast || clean.balanced || clean.deep || clean.dreamer
     );
     if (!hasAnyOverride) {
       await this.resetModelConfig(userId);
