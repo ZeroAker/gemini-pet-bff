@@ -165,6 +165,17 @@ export interface AtlasAutomationJob {
   thinking_level?: 'LOW' | 'MEDIUM' | 'HIGH';
 }
 
+export interface ProactiveOutcomePayload {
+  log_id?: string;
+  frame_id?: string;
+  status: string;
+  reason?: string;
+  reply?: string;
+  model_used?: string;
+  latency_ms?: number;
+  reaction_id?: string;
+}
+
 export interface ElectronPetBridge {
   isElectron: boolean;
   setExpanded: (expanded: boolean) => void;
@@ -224,13 +235,15 @@ export interface ElectronPetBridge {
     elapsed_ms?: number;
     error?: string;
   }>;
+  reportProactiveOutcome?: (payload: ProactiveOutcomePayload) => Promise<{ ok?: boolean; error?: string }>;
   onProactiveVisionCandidate: (cb: (candidate: ProactiveVisionCandidate) => void) => () => void;
   onVisionConfigUpdated: (cb: (cfg: ScreenVisionConfig) => void) => () => void;
   onGamePerfMode?: (cb: (payload: { active: boolean; process?: string }) => void) => () => void;
   onAtlasJob?: (cb: (job: AtlasAutomationJob) => void) => () => void;
   completeAtlasJob?: (jobId: string, result: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
-  executeDesktopActions: (actions: DesktopActionItem[]) => Promise<DesktopActionResult[]>;
-  getActionsConfig: () => Promise<DesktopActionsConfig | null>;
-  saveActionsConfig: (cfg: Partial<DesktopActionsConfig>) => Promise<DesktopActionsConfig | null>;
-  onActionProgress: (cb: (payload: DesktopActionProgressPayload) => void) => () => void;
+  // Gated behind DESKTOP_CONTROL_ENABLED in gemini-pet-desktop/preload.js & main.js
+  executeDesktopActions?: (actions: DesktopActionItem[]) => Promise<DesktopActionResult[]>;
+  getActionsConfig?: () => Promise<DesktopActionsConfig | null>;
+  saveActionsConfig?: (cfg: Partial<DesktopActionsConfig>) => Promise<DesktopActionsConfig | null>;
+  onActionProgress?: (cb: (payload: DesktopActionProgressPayload) => void) => () => void;
 }

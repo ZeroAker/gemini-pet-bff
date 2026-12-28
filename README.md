@@ -60,8 +60,10 @@
 | `/v1/pet/interact/resume` | `POST` | 桌面端本機動作執行完成後回傳結果並續行對話 |
 | `/v1/pet/screen-react` | `POST` | 依本機視覺觀察結果決定是否主動吐槽並生成廣東話氣泡 |
 | `/v1/pet/atlas/auto-calibrate` | `POST` | 雲端自動辨識並回傳遊戲 HUD 槽位座標（Stage A） |
-| `/v1/pet/atlas/identify` | `POST` | 雲端聯網辨識遊戲角色／1–4 隻 Boss／物件並回傳知識卡（Stage A） |
+| `/v1/pet/atlas/identify` / `/v1/pet/atlas/identify-batch` | `POST` | 雲端聯網辨識單一或批次遊戲角色／1–4 隻 Boss／物件並回傳知識卡（Stage A） |
 | `/v1/pet/samples/teacher-label` | `POST` | 雲端 Teacher 標註遊戲畫面供本地模型訓練飛輪使用（Stage B） |
+| `/v1/pet/models/config` / `/v1/pet/models/probe` | `GET` / `PUT` / `POST` | 查詢／動態覆寫四槽模型設定與探測模型可用性 |
+| `/v1/pet/reactions` / `/v1/pet/reactions/log` | `GET` / `POST` | 讀取或記錄主動螢幕反應紀錄與精華摘要 |
 | `/v1/pet/state` / `/v1/pet/lifecycle/tick` | `GET` / `POST` | 讀取狀態或觸發每小時生理時鐘更新 |
 | `/v1/pet/dream/trigger` / `/v1/pet/diaries` / `/v1/pet/persona` | `POST` / `GET` | 手動發夢、查詢日記本與性格演化（含回滾） |
 | `/v1/pet/proactive` / `/v1/pet/proactive/claim` | `GET` / `POST` / `PUT` | 主動關懷排程管理與去重認領 |
@@ -89,6 +91,8 @@ gemini-pet-bff/
 │   │   ├── mem0-memory.service.ts       # MemoryService：Mem0 v3 長期語意記憶檢索與寫入
 │   │   ├── gemini-agent.service.ts      # GeminiService：動態複雜度路由、對話工具迴圈與主動螢幕吐槽
 │   │   ├── game-vision.service.ts       # GameVisionService：遊戲 HUD 自動校準、角色/多 Boss 辨識與 Teacher 標註
+│   │   ├── model-config.service.ts      # 四槽模型預設值、覆寫過濾與 thinkingLevel 解析
+│   │   ├── reaction-distiller.service.ts # 主動螢幕反應摘要與話題蒸餾
 │   │   └── web-search.service.ts        # WebSearchService：聯網搜尋與即時資訊查詢
 │   ├── tools.ts                         # 工具 Schema 宣告、按意圖動態掛載與統一派發器
 │   ├── tools/
@@ -124,7 +128,10 @@ gemini-pet-bff/
 ## 🛠️ 本地驗證與部署
 
 ```bash
-# TypeScript 嚴格型別檢查
+# 完整本地驗證（TypeScript + UI 拼接語法與核心錨點 + 模型設定一致性）
+npm run check
+
+# 單獨 TypeScript 嚴格型別檢查
 npx tsc --noEmit
 
 # 部署至 Cloudflare Workers

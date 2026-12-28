@@ -3,6 +3,10 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
+    "typecheck": "tsc --noEmit",
+    "check:ui": "node scripts/check-ui-bundle.mjs",
+    "check:models": "node scripts/check-models-sync.mjs",
+    "check": "tsc --noEmit && node scripts/check-ui-bundle.mjs && node scripts/check-models-sync.mjs",
     "deploy": "wrangler deploy"
   },
   "dependencies": {
