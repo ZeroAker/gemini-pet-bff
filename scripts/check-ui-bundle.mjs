@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const UI_TS_PATH = path.join(ROOT, 'src', 'ui.ts');
+const WRANGLER_TOML_PATH = path.join(ROOT, 'wrangler.toml');
 const NIGHTLY_SCRIPT = path.join(ROOT, 'scripts', 'nightly-dream.mjs');
 
 const REQUIRED_HTML_ANCHORS = [
@@ -107,6 +108,34 @@ function checkSyntax(filePath, label) {
   }
 }
 
+function checkWranglerTextGlobs(individualScripts) {
+  const toml = readText(WRANGLER_TOML_PATH);
+  const rulesMatch = toml.match(/\[\[rules\]\][\s\S]*?type\s*=\s*["']Text["'][\s\S]*?globs\s*=\s*\[([\s\S]*?)\]/);
+  if (!rulesMatch) {
+    fail('Could not find [[rules]] Text globs in wrangler.toml');
+    return;
+  }
+  const globs = [...rulesMatch[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
+  const patterns = globs
+    .filter((g) => g.startsWith('**/') && !g.slice(3).includes('/'))
+    .map((g) => new RegExp('^' + g.slice(3).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$'));
+
+  const unmatched = [];
+  for (const s of individualScripts) {
+    const base = path.basename(s.filePath);
+    if (!patterns.some((re) => re.test(base))) {
+      unmatched.push(s.rel);
+    }
+  }
+  if (unmatched.length > 0) {
+    fail(
+      `UI JS files do not match any Wrangler Text basename glob (${globs.join(', ')}):\n  ${unmatched.join('\n  ')}`
+    );
+  } else {
+    console.log(`[check-ui-bundle] OK wrangler Text globs matched ${individualScripts.length}/${individualScripts.length} UI JS files`);
+  }
+}
+
 function main() {
   for (const markerFile of REQUIRED_ADAPTER_MARKERS) {
     const rel = path.relative(ROOT, markerFile);
@@ -149,6 +178,7 @@ function main() {
   for (const s of individualScripts) {
     checkSyntax(s.filePath, s.rel);
   }
+  checkWranglerTextGlobs(individualScripts);
 
   const combinedScript = scriptChunks.join('\n');
   const tmpFile = path.join(os.tmpdir(), `gemini-pet-ui-bundle-${process.pid}-${Date.now()}.js`);

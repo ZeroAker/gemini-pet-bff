@@ -19,5 +19,5 @@ directory = "./public"
 
 [[rules]]
 type = "Text"
-globs = ["**/*.html", "**/*.css", "src/ui/**/*.js"]
+globs = ["**/*.html", "**/*.css", "**/script.js", "**/desktop-adapter*.js", "**/core-*.js", "**/proactive-*.js"]
 fallthrough = true

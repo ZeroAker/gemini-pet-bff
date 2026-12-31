@@ -32,7 +32,7 @@ Cloudflare Workers (Hono + TypeScript strict mode) AI desktop-pet BFF and concat
 - New HTTP endpoint → existing domain file under `src/routes/` (or a new registrar mounted from `src/index.ts`).
 - New custom tool plugin → `src/plugins/<name>.ts` (or `<name>/` facade) and register in `src/plugins/registry.ts`.
 - New Redis state key → appropriate `src/services/redis-state/*-store.ts`, then expose on `redis-state.service.ts`.
-- New UI feature → vertical folder under `src/ui/<feature>/`; keep UI `.js` flat inside the module folder so `check-ui-bundle.mjs` and `wrangler.toml` (`src/ui/**/*.js`) pick it up.
+- New UI feature → vertical folder under `src/ui/<feature>/`; keep UI `.js` named to match the Text `globs` in `wrangler.toml` (`**/script.js`, `**/desktop-adapter*.js`, `**/core-*.js`, `**/proactive-*.js` — Wrangler 3.x matches basename globs, not `src/ui/**/*.js`).
 - New model slot default → sync `wrangler.toml`, `src/services/model-config.service.ts`, and `.github/workflows/nightly-dream.yml`.
 
 ## Modularity Rules
