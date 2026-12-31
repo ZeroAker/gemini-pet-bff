@@ -1,5 +1,9 @@
 import type { EffectiveModelConfig, Env, ModelConfigOverrides, ModelSlotKey } from '../types';
-import type { StateService } from './redis-state.service';
+
+/** Narrow read port satisfied by StateService to avoid a cycle with redis-state.service. */
+export interface ModelConfigReader {
+  getModelConfig(userId: string): Promise<ModelConfigOverrides | null>;
+}
 
 export const DEFAULT_FALLBACK_MODELS: EffectiveModelConfig = {
   fast: 'gemini-3.5-flash-lite',
@@ -141,7 +145,7 @@ export function applyModelOverridesToEnv(
 
 export async function resolveEffectiveEnvForUser(
   env: Env,
-  stateSvc: StateService,
+  stateSvc: ModelConfigReader,
   userId: string
 ): Promise<Env> {
   try {

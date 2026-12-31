@@ -1,4 +1,3 @@
-import type { StateService } from './services';
 export interface Env {
   GOOGLE_CLOUD_API_KEY: string;
   GCP_PROJECT_ID?: string;
@@ -316,9 +315,19 @@ export interface PetCareMeta {
   updatedAt: string;
 }
 
+export interface PluginStatePort {
+  getPetState(userId: string): Promise<PetState>;
+  savePetState(userId: string, state: PetState): Promise<void>;
+  registerActiveUser(userId: string): Promise<void>;
+  getCareMeta(userId: string): Promise<PetCareMeta>;
+  saveCareMeta(userId: string, meta: PetCareMeta): Promise<void>;
+  getProactiveStore<T = unknown>(userId: string): Promise<T | null>;
+  saveProactiveStore(userId: string, store: unknown): Promise<void>;
+}
+
 export interface PluginContext {
   userId: string;
-  stateSvc: StateService;
+  stateSvc: PluginStatePort;
 }
 
 export interface PluginTool {

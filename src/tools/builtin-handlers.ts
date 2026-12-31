@@ -1,4 +1,4 @@
-import type { StateService } from '../services';
+import type { StateService } from '../services/redis-state.service';
 import { WebSearchService, type SearchFreshness } from '../services/web-search.service';
 import type { Env } from '../types';
 

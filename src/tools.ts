@@ -1,5 +1,5 @@
 import { CUSTOM_PLUGINS } from './plugins/registry';
-import type { StateService } from './services';
+import type { StateService } from './services/redis-state.service';
 import { executeBuiltinTool } from './tools/builtin-handlers';
 import type { ComplexityTier, Env, ToolDeclaration } from './types';
 
